@@ -1,0 +1,342 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/medivhc/certwarden/internal/cryptox"
+	"github.com/medivhc/certwarden/internal/recovery"
+)
+
+// doctor status values are stable for scripts and JSON consumers.
+const (
+	doctorPass = "pass"
+	doctorWarn = "warn"
+	doctorFail = "fail"
+)
+
+type doctorCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type doctorReport struct {
+	OK     bool          `json:"ok"`
+	Checks []doctorCheck `json:"checks"`
+}
+
+type doctorOptions struct {
+	DataDir      string
+	MasterKey    string
+	Config       string
+	BackupDir    string
+	AllowExpired bool
+	Now          func() time.Time
+}
+
+func (r *doctorReport) add(name, status, detail string) {
+	r.Checks = append(r.Checks, doctorCheck{Name: name, Status: status, Detail: detail})
+	if status == doctorFail {
+		r.OK = false
+	}
+}
+
+func (r *doctorReport) pass(name, format string, args ...any) {
+	r.add(name, doctorPass, fmt.Sprintf(format, args...))
+}
+
+func (r *doctorReport) warn(name, format string, args ...any) {
+	r.add(name, doctorWarn, fmt.Sprintf(format, args...))
+}
+
+func (r *doctorReport) fail(name, format string, args ...any) {
+	r.add(name, doctorFail, fmt.Sprintf(format, args...))
+}
+
+// runDoctor checks a live installation: permissions, master key, database
+// integrity, certificate usability, configuration sanity, and backup recency.
+// It exits non-zero when any check fails so it can gate upgrades and CI smoke
+// tests.
+func runDoctor(args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")
+	masterKey := fs.String("master-key", "/etc/certwarden/master.key", "master key file used to decrypt certificate private keys")
+	configPath := fs.String("config", "", "optional server.yaml to inspect")
+	backupDir := fs.String("backup-dir", "/var/backups/certwarden", "backup directory to inspect (empty string disables the check)")
+	allowExpired := fs.Bool("allow-expired", false, "treat expired certificates as warnings")
+	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	report := collectDoctor(doctorOptions{
+		DataDir:      *dataDir,
+		MasterKey:    *masterKey,
+		Config:       *configPath,
+		BackupDir:    *backupDir,
+		AllowExpired: *allowExpired,
+	})
+	if *jsonOut {
+		if err := writeJSON(report); err != nil {
+			return err
+		}
+	} else {
+		printDoctorReport(report)
+	}
+	if !report.OK {
+		return errors.New("doctor: one or more checks failed")
+	}
+	return nil
+}
+
+func collectDoctor(opts doctorOptions) *doctorReport {
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn().UTC()
+	report := &doctorReport{OK: true}
+
+	var master *cryptox.MasterKey
+	if opts.MasterKey == "" {
+		report.fail("master-key", "未指定 master key；使用 --master-key 指向密钥文件")
+	} else if info, err := os.Stat(opts.MasterKey); err != nil {
+		report.fail("master-key", "无法读取 %s: %v", opts.MasterKey, err)
+	} else {
+		perm := info.Mode().Perm()
+		if perm&0o077 != 0 {
+			report.warn("master-key", "%s 权限为 %04o，建议 0600（仅 root 可读）", opts.MasterKey, perm)
+		}
+		key, err := cryptox.LoadMasterKey(opts.MasterKey)
+		if err != nil {
+			report.fail("master-key", "解析失败: %v", err)
+		} else {
+			master = key
+			report.pass("master-key", "已加载 %s（%s）", opts.MasterKey, key.ID)
+		}
+	}
+
+	checkDir(report, "data-dir", opts.DataDir, true)
+	checkDir(report, "backup-dir", opts.BackupDir, false)
+
+	if opts.Config != "" {
+		checkServerConfig(report, opts.Config)
+	}
+
+	dbPath := filepath.Join(opts.DataDir, "certwarden.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		report.fail("database", "未找到 %s；先运行 warden-server migrate 或 install.sh install", dbPath)
+	} else {
+		verifyOpts := recovery.VerifyOptions{
+			MasterKey:             master,
+			AllowMissingMasterKey: master == nil,
+			AllowExpired:          opts.AllowExpired,
+			Now:                   nowFn,
+		}
+		verifyReport, err := recovery.Verify(context.Background(), opts.DataDir, verifyOpts)
+		switch {
+		case err != nil:
+			report.fail("recovery", "%v", err)
+		case !verifyReport.OK:
+			report.fail("recovery", "恢复校验失败: %s", firstOr(verifyReport.Errors, "unknown error"))
+		default:
+			report.pass("recovery", "数据库 schema %d，证书 %d 个，签名密钥 %d 个",
+				verifyReport.SchemaVersion, len(verifyReport.Certificates), verifyReport.SigningKeys)
+			if len(verifyReport.Certificates) == 0 {
+				report.warn("certificates", "尚无证书；签发/续期链路尚未验证")
+			}
+			for _, warning := range verifyReport.Warnings {
+				report.warn("recovery", "%s", warning)
+			}
+		}
+	}
+
+	if opts.BackupDir != "" {
+		checkBackups(report, opts.BackupDir, now)
+	}
+
+	if free, err := freeDisk(opts.DataDir); err == nil {
+		switch {
+		case free < 512<<20:
+			report.fail("disk", "可用空间仅 %s，低于 512 MiB", humanBytes(free))
+		case free < 2<<30:
+			report.warn("disk", "可用空间 %s，建议至少 2 GiB", humanBytes(free))
+		default:
+			report.pass("disk", "可用空间 %s", humanBytes(free))
+		}
+	} else {
+		report.warn("disk", "无法读取磁盘空间: %v", err)
+	}
+
+	report.pass("version", "warden-server %s", version)
+	return report
+}
+
+func checkDir(report *doctorReport, name, path string, required bool) {
+	if path == "" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if required {
+			report.fail(name, "目录不可用 %s: %v", path, err)
+		} else {
+			report.warn(name, "目录不可用 %s: %v", path, err)
+		}
+		return
+	}
+	if !info.IsDir() {
+		report.fail(name, "%s 不是目录", path)
+		return
+	}
+	perm := info.Mode().Perm()
+	if perm&0o002 != 0 {
+		report.fail(name, "%s 权限 %04o 允许任意用户写入", path, perm)
+		return
+	}
+	if perm&0o020 != 0 {
+		report.warn(name, "%s 权限 %04o 允许组写入", path, perm)
+		return
+	}
+	report.pass(name, "%s（%04o）", path, perm)
+}
+
+func checkServerConfig(report *doctorReport, path string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		report.fail("config", "无法读取 %s: %v", path, err)
+		return
+	}
+	perm := info.Mode().Perm()
+	if perm&0o004 != 0 {
+		report.warn("config", "%s 权限 %04o 允许其他用户读取", path, perm)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		report.fail("config", "读取失败: %v", err)
+		return
+	}
+	text := string(raw)
+	if strings.Contains(text, "PRIVATE KEY") {
+		report.fail("config", "配置文件中出现私钥材料；凭据必须通过文件或 systemd credential 注入")
+		return
+	}
+	if v, ok := scalarValue(text, "public_url"); !ok || v == "" {
+		report.warn("config", "未设置 public_url")
+	}
+	if _, ok := scalarValue(text, "listen"); !ok {
+		report.warn("config", "未设置 listen")
+	}
+	report.pass("config", "%s 可读（解析器尚为骨架，仅做静态检查）", path)
+
+	if v, ok := scalarValue(text, "webhook_url"); !ok || v == "" {
+		report.warn("alerts", "未配置 webhook_url；续期失败不会通知")
+	} else {
+		report.pass("alerts", "webhook 已配置")
+	}
+}
+
+// scalarValue extracts a top-level-ish `key: value` scalar. It is deliberately
+// small: the real YAML parser is not implemented yet, and doctor only needs to
+// flag empty critical fields.
+func scalarValue(text, key string) (string, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, key+":") {
+			continue
+		}
+		value := strings.TrimSpace(strings.TrimPrefix(trimmed, key+":"))
+		if idx := strings.Index(value, " #"); idx >= 0 {
+			value = strings.TrimSpace(value[:idx])
+		}
+		return strings.Trim(value, `"'`), true
+	}
+	return "", false
+}
+
+func checkBackups(report *doctorReport, dir string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		report.warn("backups", "无法读取 %s: %v", dir, err)
+		return
+	}
+	var newest time.Time
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".tar.gz") && !strings.HasSuffix(name, ".tar.gz.age") {
+			continue
+		}
+		count++
+		if info, err := entry.Info(); err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+	}
+	if count == 0 {
+		report.warn("backups", "%s 中没有备份归档；确认 certwarden-backup.timer 已启用", dir)
+		return
+	}
+	age := now.Sub(newest.UTC())
+	if age > 48*time.Hour {
+		report.warn("backups", "最新归档为 %s 前（%d 份）；检查备份 timer", roundDuration(age), count)
+		return
+	}
+	report.pass("backups", "%d 份归档，最新 %s 前", count, roundDuration(age))
+}
+
+func roundDuration(d time.Duration) string {
+	if d < time.Minute {
+		return d.Round(time.Second).String()
+	}
+	if d < time.Hour {
+		return d.Round(time.Minute).String()
+	}
+	return d.Round(time.Hour).String()
+}
+
+func humanBytes(n uint64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := uint64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+func firstOr(values []string, fallback string) string {
+	if len(values) > 0 {
+		return values[0]
+	}
+	return fallback
+}
+
+func printDoctorReport(report *doctorReport) {
+	fmt.Println("warden-server doctor")
+	for _, check := range report.Checks {
+		label := strings.ToUpper(check.Status)
+		if check.Detail == "" {
+			fmt.Printf("  [%s] %s\n", label, check.Name)
+			continue
+		}
+		fmt.Printf("  [%s] %s: %s\n", label, check.Name, check.Detail)
+	}
+	if report.OK {
+		fmt.Println("doctor: OK")
+		return
+	}
+	fmt.Println("doctor: FAILED")
+}

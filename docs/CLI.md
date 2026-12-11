@@ -1,0 +1,350 @@
+# certwarden CLI 使用手册
+
+> 适用版本：当前 `main`。命令以 `warden-server <command> [flags]` 形式调用。
+> 部署、systemd、Caddy 与升级回滚见 [`DEPLOY.md`](DEPLOY.md)；本手册只聚焦 CLI。
+
+## 1. 命令状态
+
+| 命令 | 状态 | 用途 |
+|---|---|---|
+| `warden-server migrate` | 已实现 | 创建/升级 SQLite schema |
+| `warden-server backup` | 已实现 | 一致性备份（DB + 证书 + ACME + token 密钥） |
+| `warden-server verify` | 已实现 | 校验 DB、证书文件、私钥解密、SAN、链、有效期 |
+| `warden-server restore` | 已实现 | 恢复备份到数据目录，默认恢复后自动校验 |
+| `warden-server restore-drill` | 已实现 | 恢复到临时目录并校验，结束清理 |
+| `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB、证书、配置、备份、磁盘 |
+| `warden-server alert-test` | 已实现 | 同步发送一条合成 webhook 告警 |
+| `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
+| `warden-server version` | 已实现 | 打印构建版本 |
+| `warden-server help` | 已实现 | 打印命令列表 |
+| `warden-server serve` | 骨架 | 目标形态见 `DEPLOY.md` |
+| `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` | 未实现 | 预留管理命令，当前返回 `not implemented` |
+| `warden-agent run/once/enroll/doctor/status/sync` | 骨架 | 目标形态见 `docs/DESIGN.md` §7 |
+
+状态含义：
+
+- **已实现**：可执行、有测试、错误路径返回非零退出码；
+- **骨架**：命令存在但返回 `not implemented`，不得用于生产；
+- **未实现**：仅占位。
+
+## 2. 通用约定
+
+### 2.1 退出码
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 成功；`doctor`/`verify`/`restore`/`drill` 的所有硬性检查通过 |
+| `1` | 命令失败或检查未通过；stderr 给出原因 |
+| `2` | 用法错误（缺参数、未知 flag、未知命令等） |
+
+`-h`/`--help` 打印帮助后以 `0` 退出。`warden-server` 不带参数时打印用法并以 `1` 退出。
+
+### 2.2 路径约定
+
+| 路径 | 默认值 | 说明 |
+|---|---|---|
+| 数据目录 | `/var/lib/certwarden` | `certwarden.db`、`certs/`、`acme/`、`token-signing/` |
+| master key | `/etc/certwarden/master.key` | 32 字节原始内容或 base64；权限 `0600` |
+| 服务配置 | `/etc/certwarden/server.yaml` | `serve`/`doctor` 使用 |
+| 备份目录 | `/var/backups/certwarden` | 定时备份与升级前备份 |
+
+除 `doctor` 外，`--master-key` 没有默认值；不传时 `verify` 会失败，`restore`/`restore-drill` 会降级为“跳过私钥检查”。生产恢复演练必须传 master key。
+
+### 2.3 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `CERTWARDEN_MASTER_KEY_FILE` | systemd 单元注入 master key 的方式；CLI 不自动读取，需显式 `--master-key` |
+| `CERTWARDEN_TRACE` | `off` 完全关闭 trace |
+| `CERTWARDEN_TRACE_PATH` | NDJSON trace 路径，默认 `./out/trace.ndjson` |
+| `CERTWARDEN_TRACE_DIR` | trace 分段目录（优先于 `CERTWARDEN_TRACE_PATH`） |
+| `CERTWARDEN_TRACE_LEVEL` | `trace`/`debug`/`info`/`warn`/`error`/`fatal` |
+| `CERTWARDEN_TRACE_CAPACITY` | trace ring 容量 |
+
+CI 或前台排障可设 `CERTWARDEN_TRACE=off` 避免写 `./out`。
+
+## 3. 数据库与版本
+
+### 3.1 `migrate`
+
+```text
+warden-server migrate [--data-dir DIR] [--db PATH]
+```
+
+| Flag | 默认 | 说明 |
+|---|---|---|
+| `--data-dir` | `/var/lib/certwarden` | 数据目录 |
+| `--db` | `<data-dir>/certwarden.db` | 显式数据库路径 |
+
+```bash
+sudo -u certwarden warden-server migrate --data-dir /var/lib/certwarden
+```
+
+成功输出 `migrated <path>`。重复执行是幂等的。
+
+### 3.2 `version`
+
+```bash
+warden-server version
+# warden-server v1.2.3
+```
+
+版本由构建参数 `-ldflags "-X main.version=..."` 注入；`make build` 使用 `git describe`。
+
+### 3.3 `help`
+
+```bash
+warden-server help
+warden-server backup -h
+```
+
+## 4. 证书全链路演练（drill）
+
+```text
+warden-server drill [--work-dir DIR] [--domain NAME] [--keep] [--json]
+```
+
+| Flag | 默认 | 说明 |
+|---|---|---|
+| `--work-dir` | 临时目录 | 存放 data、backup、restored；显式指定时永不自动删除 |
+| `--domain` | `drill.certwarden.internal` | 演练证书主域名，自动附加 `www.` |
+| `--keep` | `false` | 保留自动创建的临时目录 |
+| `--json` | `false` | 输出机器可读报告 |
+
+演练步骤：
+
+1. 生成/复用 master key；
+2. 初始化 SQLite schema；
+3. 用**本地临时 CA**签发一张 5 天期证书；
+4. 用真实续期调度器把证书续到 90 天；
+5. 渲染 `/metrics` 文本并确认续期/到期序列存在；
+6. 生成备份；
+7. 恢复到第二目录；
+8. 用 master key 校验恢复后的私钥、SAN、链和有效期。
+
+它不访问公网 ACME、不需要 DNS 凭据，也不读写生产数据目录；适合 staging、CI 和发布前验收。
+
+```bash
+# 默认临时目录，成功后清理
+warden-server drill
+
+# 保留现场，便于检查备份/恢复结果
+warden-server drill --work-dir /var/tmp/certwarden-drill --keep
+
+# 机器可读
+warden-server drill --json
+```
+
+JSON 关键字段：`ok`、`steps[]`（`name`/`status`/`duration_ms`/`detail`）、`certificate_id`、`initial_version`、`renewed_version`、`backup_files`、`restored_certificates`、`kept`、`errors[]`。
+
+一键“部署 + 演练”：
+
+```bash
+deploy/drill.sh                     # 临时 staging，自动清理
+deploy/drill.sh --stage /var/tmp/cw-drill --json
+```
+
+脚本会构建二进制、执行 `install.sh install --no-start`、`install.sh doctor`，再用已安装的 `warden-server drill` 跑全链路。无需 root/systemd/Caddy。
+
+## 5. 备份
+
+```text
+warden-server backup --data-dir DIR --out FILE [--db PATH]
+```
+
+| Flag | 必填 | 说明 |
+|---|---|---|
+| `--out` | 是 | 输出 `.tar.gz` |
+| `--data-dir` | 否 | 默认 `/var/lib/certwarden` |
+| `--db` | 否 | 显式数据库路径 |
+
+```bash
+sudo -u certwarden warden-server backup \
+  --data-dir /var/lib/certwarden \
+  --out /var/backups/certwarden/certwarden-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
+```
+
+备份包含一致性 DB 快照、证书版本文件、ACME 账号材料和 token 签名密钥；**不包含 master key**。成功后打印文件数和清单时间。
+
+## 6. 校验
+
+```text
+warden-server verify [--data-dir DIR] [--master-key FILE] [--json]
+                     [--skip-key-check] [--allow-expired]
+```
+
+| Flag | 说明 |
+|---|---|
+| `--master-key` | 解密每张当前证书的私钥；不传则私钥检查失败 |
+| `--skip-key-check` | 把私钥检查降级为 WARN（仅诊断） |
+| `--allow-expired` | 过期/未生效证书记为 WARN 而非 FAIL |
+| `--json` | 输出 `VerifyReport` |
+
+```bash
+warden-server verify --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key --json
+```
+
+检查项：DB integrity、schema 版本、证书指纹/serial/有效期与 DB 一致、SAN、私钥可解密且匹配、fullchain 签名关系、token 签名密钥可加载。任一硬性检查失败返回 `1`。
+
+## 7. 恢复
+
+### 7.1 `restore`
+
+```text
+warden-server restore --backup FILE --data-dir DIR [--master-key FILE]
+                      [--force] [--skip-path-rewrite] [--allow-expired]
+                      [--max-bytes N] [--json] [--verify=true|false]
+```
+
+| Flag | 说明 |
+|---|---|
+| `--backup` | 必填，备份归档 |
+| `--data-dir` | 必填，目标数据目录 |
+| `--force` | 允许覆盖已有 DB/非空目录；旧 DB 会保留为 `.pre-restore-<UTC>` |
+| `--skip-path-rewrite` | 保留源绝对路径（仅诊断） |
+| `--verify` | 默认 `true`，恢复后自动 `verify` |
+| `--master-key` | 不传则跳过私钥检查并打印警告 |
+
+```bash
+sudo -u certwarden warden-server restore \
+  --backup /var/backups/certwarden/certwarden-20261212T030000Z.tar.gz \
+  --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key
+```
+
+恢复会先安全解包并校验 manifest 校验和，再激活 DB、按目标目录重写绝对路径，最后校验证书可用性。归档损坏时不会破坏现有 DB。
+
+### 7.2 `restore-drill`
+
+```text
+warden-server restore-drill --backup FILE [--work-dir DIR] [--master-key FILE]
+                            [--keep] [--skip-key-check] [--allow-expired]
+                            [--max-bytes N] [--json]
+```
+
+```bash
+# 临时目录，结束清理
+warden-server restore-drill --backup /backup/certwarden.tar.gz \
+  --master-key /etc/certwarden/master.key --json
+
+# 保留现场
+warden-server restore-drill --backup /backup/certwarden.tar.gz \
+  --master-key /etc/certwarden/master.key --work-dir /var/tmp/cw-restore --keep
+```
+
+`--work-dir` 指向的目录由操作者拥有，命令不会自动删除；只有自动创建的临时目录才会清理。
+
+## 8. 安装后自检（doctor）
+
+```text
+warden-server doctor [--data-dir DIR] [--master-key FILE] [--config FILE]
+                     [--backup-dir DIR] [--allow-expired] [--json]
+```
+
+| Flag | 默认 | 说明 |
+|---|---|---|
+| `--data-dir` | `/var/lib/certwarden` | 数据目录 |
+| `--master-key` | `/etc/certwarden/master.key` | master key |
+| `--config` | 空 | 可选 `server.yaml` 静态检查 |
+| `--backup-dir` | `/var/backups/certwarden` | 备份时效；传空字符串禁用 |
+| `--allow-expired` | `false` | 过期证书降级为 WARN |
+| `--json` | `false` | 输出检查明细 |
+
+```bash
+sudo warden-server doctor \
+  --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key \
+  --config /etc/certwarden/server.yaml \
+  --backup-dir /var/backups/certwarden
+```
+
+检查项：
+
+| 检查 | FAIL | WARN |
+|---|---|---|
+| master key | 缺失、无法解析 | 权限非 `0600` |
+| 数据/备份目录 | 缺失、world-writable | 备份目录组可写 |
+| 数据库/证书 | DB 缺失、integrity 失败、schema 不支持、证书/私钥不匹配、过期 | 无证书、无 token 签名密钥 |
+| 配置 | `--config` 不可读、内嵌私钥材料 | 未设置 `public_url`、无 `webhook_url` |
+| 备份 | — | 目录无归档或最新归档超过 48h |
+| 磁盘 | 可用空间 < 512 MiB | 可用空间 < 2 GiB |
+
+`deploy/install.sh doctor` 还会检查二进制版本指针、systemd unit、安装脚本、Caddy 导入和磁盘，并调用本命令。两者均以非零退出码表示失败。
+
+## 9. 告警自检（alert-test）
+
+```text
+warden-server alert-test (--url URL | --dry-run) [--header 'Name: value']...
+                           [--type T] [--severity S] [--title T] [--message M]
+                           [--cert-id ID] [--domain D] [--renewal-id ID]
+                           [--trigger T] [--error E] [--days-left N]
+                           [--timeout DURATION] [--max-retries N] [--retry-delay DURATION]
+```
+
+```bash
+# 只打印 payload
+warden-server alert-test --dry-run
+
+# 真实发送
+warden-server alert-test \
+  --url https://ntfy.example.com/certwarden \
+  --header 'Authorization: Bearer tk_...' \
+  --domain warden.example.com --days-left 5
+```
+
+`--header` 可重复。发送成功输出 `alert-test: webhook delivered`；鉴权、网络、非 2xx 或重试耗尽均返回非零。
+
+## 10. 骨架命令
+
+以下命令当前返回 `not implemented`，不要在自动化中依赖：
+
+```text
+serve
+keys dns domain agent issue order cert dashboard audit
+warden-agent run once enroll doctor status sync
+```
+
+`serve` 的目标形态、配置和 systemd 单元见 [`DEPLOY.md`](DEPLOY.md) §2；`warden-agent` 见 [`DESIGN.md`](DESIGN.md) §7。
+
+## 11. 排障速查
+
+```bash
+# 当前版本与路径
+command -v warden-server && warden-server version
+
+# 数据库是否可打开、schema 是否最新
+warden-server migrate --data-dir /var/lib/certwarden
+
+# 最小可用性检查
+warden-server verify --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key
+
+# 全链路隔离演练（不碰生产数据）
+warden-server drill
+
+# 检查安装资产
+sudo deploy/install.sh doctor
+
+# 查看服务日志
+journalctl -u certwarden-server -n 200 --no-pager
+```
+
+常见错误：
+
+| 错误 | 原因 | 处理 |
+|---|---|---|
+| `cryptox: load master key ... invalid master key` | 文件不是 32 字节，也不是合法 base64 | 从离线备份恢复正确 key；不要重新生成 |
+| `verify: recovery checks failed` | 证书文件/私钥/DB 不一致或过期 | 用 `--json` 定位证书，按备份恢复 |
+| `restore: ... already exists (use --force)` | 目标目录已有 DB | 换空目录，或确认后 `--force` |
+| `doctor: one or more checks failed` | 权限、磁盘、配置或数据问题 | 看 `[FAIL]` 行逐项处理 |
+| `unknown command` | 命令未实现或拼写错误 | `warden-server help` |
+
+---
+
+相关文档：
+
+- [`DEPLOY.md`](DEPLOY.md)：部署、Caddy、systemd、备份恢复、升级回滚；
+- [`DESIGN.md`](DESIGN.md)：目标架构与数据模型；
+- [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)：`/metrics` 抓取与告警规则；
+- [`../deploy/README.md`](../deploy/README.md)：部署工件与安装器。

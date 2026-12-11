@@ -17,12 +17,14 @@
 | `warden-server restore` | 已实现 | 真实恢复并自动执行完整性校验 |
 | `warden-server restore-drill` | 已实现 | 恢复到临时目录并验证证书可用，结束后清理 |
 | `warden-server verify` | 已实现 | 校验 DB、证书文件、私钥解密、SAN、链、有效期 |
+| `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB/证书、配置、备份时效、磁盘 |
+| `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成告警，验证 webhook 鉴权/网络/格式 |
 | `warden-server version` | 已实现 | 打印构建版本（`-ldflags -X main.version`） |
 | `warden-server serve` | 骨架 | 目标形态见本手册；上线前以 release notes 为准 |
 | `warden-agent run/enroll/...` | 骨架 | 同上 |
 
-因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练和续期失败告警是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
+因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练、全链路 drill 和续期失败告警是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
 
 ---
 
@@ -50,6 +52,8 @@ git clone https://github.com/medivhc/certwarden.git
 cd certwarden
 make check          # gofmt + vet + go test
 make build          # 输出 bin/warden-server、bin/warden-agent
+make install-test   # 安装器 staging 端到端（无需 root）
+make product-drill  # 一键部署 + 签发/续期/备份/恢复全链路演练
 # 或直接：
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-server ./cmd/warden-server
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-agent  ./cmd/warden-agent
@@ -66,7 +70,66 @@ docker run --rm certwarden:dev version
 
 ## 2. 服务端部署
 
+### 2.0 一键安装（推荐）
+
+`deploy/install.sh` 把用户、目录权限、master key、示例配置、版本化二进制、systemd 单元、备份/演练脚本、Caddy 反代片段和 schema 初始化一次完成：
+
+```bash
+git clone https://github.com/medivhc/certwarden.git
+cd certwarden
+make check build
+
+# 安装 + 配置 Caddy 站点 + 启动
+sudo deploy/install.sh install \
+  --domain warden.example.com \
+  --binary bin/warden-server
+
+# 安装后自检
+sudo deploy/install.sh doctor
+```
+
+常用变体：
+
+```bash
+# 先只落盘、不启动，便于人工审阅配置
+sudo deploy/install.sh install --domain warden.example.com --no-start
+
+# 同时安装节点 agent（同一台机器或镜像构建场景）
+sudo deploy/install.sh install --domain warden.example.com \
+  --binary bin/warden-server --agent-binary bin/warden-agent
+
+# 不使用 Caddy（已有 nginx/其他反代）
+sudo deploy/install.sh install --domain warden.example.com --no-caddy
+
+# 覆盖已存在的 server.yaml（会先备份为 .bak.<时间戳>）
+sudo deploy/install.sh install --domain warden.example.com --force
+
+# 预演：只打印动作；或把文件布局落到临时根目录
+sudo deploy/install.sh install --domain warden.example.com --dry-run
+CERTWARDEN_ROOT=/tmp/stage deploy/install.sh install --domain test.example.com --no-start
+```
+
+安装器行为：
+
+| 项目 | 默认值 / 行为 |
+|---|---|
+| 服务账户 | 创建 `certwarden` system 用户/组 |
+| `/etc/certwarden` | `0750 root:certwarden` |
+| `server.yaml` | 从 `deploy/examples/server.yaml` 渲染；Caddy 模式监听 `127.0.0.1:8443`；已存在则保留（`--force` 覆盖并备份） |
+| master key | 仅在缺失时生成；已存在则保留并强制 `0600` |
+| 数据目录 | `/var/lib/certwarden` `0750 certwarden:certwarden`，随后执行 `migrate` |
+| 二进制 | `/usr/local/lib/certwarden/versions/` 下按版本+校验和保存，`/usr/local/bin` 为相对符号链接 |
+| 回滚记录 | `warden-server.current` / `.previous` 指针文件 |
+| systemd | 安装服务端、备份、恢复演练的 unit/timer 并 enable/start（`--no-start` 只 enable） |
+| 备份/演练 | 脚本安装到 `/usr/local/sbin`，env 模板渲染到 `/etc/certwarden/*.env`（不覆盖已有） |
+| Caddy | 渲染 `/etc/caddy/certwarden.caddy`，幂等追加 `import` 到 Caddyfile，`caddy validate` 通过才保留 |
+| 自检 | `deploy/install.sh doctor` 结合 `warden-server doctor` |
+
+> 安装器不会覆盖已有 master key 和配置；`--force` 只影响 `server.yaml`/`agent.yaml`，并会先写 `.bak.<时间戳>`。务必离线备份 master key。
+
 ### 2.1 用户与目录
+
+> 使用 `deploy/install.sh install` 时本节命令已由安装器执行，以下内容用于审阅或手工部署。
 
 ```bash
 sudo useradd --system --home /var/lib/certwarden --shell /usr/sbin/nologin certwarden
@@ -88,9 +151,10 @@ sudo install -d -m 0700 -o certwarden -g certwarden /var/backups/certwarden-stag
 │       ├── fullchain.pem            # leaf + chain
 │       └── privkey.pem.enc          # AES-256-GCM 信封，CW1.<kid>.<nonce>.<ct>
 ├── acme/<ca>/<account>/             # ACME 账号材料
-├── token-signing/<kid>.key          # 访问 token 签名密钥
-└── master.key                     # 主密钥，单独离线保管，绝不进备份
+└── token-signing/<kid>.key          # 访问 token 签名密钥
 ```
+
+master key 不在数据目录：默认 `/etc/certwarden/master.key`，`0600 root:root`，单独离线保管，绝不进备份。
 
 ### 2.2 安装二进制
 
@@ -99,9 +163,11 @@ sudo install -m 0755 -o root -g root /tmp/warden-server /usr/local/bin/warden-se
 sudo install -m 0755 -o root -g root /tmp/warden-agent  /usr/local/bin/warden-agent
 ```
 
-升级时先 `install` 到临时名，再 `mv` 原子替换，避免执行中的二进制被截断。
+推荐直接用 `deploy/install.sh upgrade`（版本目录 + 符号链接 + 自动回滚），见 §6.5。手工方式仍是先 `install` 到临时名，再 `mv` 原子替换。
 
 ### 2.3 生成并保管 master key
+
+> `deploy/install.sh` 在 key 缺失时会生成一份 base64 master key，权限 `0600 root:root`；已存在时不会覆盖。生产环境仍应使用离线生成的密钥并妥善备份。
 
 master key 是 32 字节 AES-256 密钥，可用两种文件形式：
 
@@ -220,7 +286,7 @@ sudo -u certwarden sqlite3 /var/lib/certwarden/certwarden.db \
 
 ### 2.6 systemd 单元
 
-仓库已提供可直接安装的单元文件：`deploy/systemd/certwarden-server.service`、`certwarden-agent.service`、`certwarden-backup.{service,timer}`、`certwarden-restore-drill.{service,timer}`。安装方法见 `deploy/README.md`。下面给出服务端单元的核心内容，便于审阅：
+仓库已提供可直接安装的单元文件：`deploy/systemd/certwarden-server.service`、`certwarden-agent.service`、`certwarden-backup.{service,timer}`、`certwarden-restore-drill.{service,timer}`。`deploy/install.sh install` 会自动安装并 enable；下面给出服务端单元的核心内容，便于审阅：
 
 `/etc/systemd/system/certwarden-server.service`：
 
@@ -267,6 +333,8 @@ sudo systemctl status certwarden-server --no-pager
 ### 2.7 TLS 反代
 
 推荐 Caddy 自动证书，或 nginx + certbot 前置。只反代到 `127.0.0.1:8443`，不要直接暴露 8443。
+
+`deploy/install.sh install --domain warden.example.com` 会渲染仓库内 [`deploy/caddy/certwarden.caddy`](../deploy/caddy/certwarden.caddy) 到 `/etc/caddy/certwarden.caddy`，并幂等地向 `/etc/caddy/Caddyfile` 追加 `import`；校验失败会恢复原 Caddyfile。手工方式见下面的示例。
 
 Caddy 示例：
 
@@ -359,6 +427,39 @@ docker compose exec server warden-server restore-drill \
 ```
 
 注意：bind mount 的宿主机目录需要 `chown 10001:10001`；命名卷首次创建时会继承镜像目录属主，通常无需手工处理。
+
+### 2.10 安装后自检（doctor）
+
+两层自检都返回非零退出码，可直接放进 CI 或上线检查单：
+
+```bash
+# 资产层：目录/权限、unit、脚本、Caddy 导入、磁盘、版本指针
+sudo deploy/install.sh doctor
+
+# 数据层：master key、DB 完整性/schema、每张证书的私钥/链/SAN/有效期、备份时效
+sudo warden-server doctor \
+  --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key \
+  --config /etc/certwarden/server.yaml \
+  --backup-dir /var/backups/certwarden
+
+# 机器可读
+sudo warden-server doctor --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key --json
+```
+
+检查项与预期：
+
+| 检查 | FAIL 条件 | WARN 示例 |
+|---|---|---|
+| 目录权限 | 数据/配置目录缺失、world-writable | 备份目录不存在、组可写 |
+| master key | 缺失、无法解析 | 权限非 `0600` |
+| 数据库/恢复校验 | DB 缺失、integrity 失败、schema 不支持、证书/私钥不匹配、证书过期 | 尚无证书、无 token 签名密钥 |
+| 配置 | 指定了 `--config` 但不可读、内嵌私钥材料 | 未设置 `public_url`、未配置 `webhook_url` |
+| 备份 | — | 目录无归档或最新归档超过 48h |
+| 磁盘 | 可用空间 < 512 MiB | 可用空间 < 2 GiB |
+
+`deploy/install.sh doctor` 在不使用 `CERTWARDEN_ROOT` 时会额外检查 unit 是否 enable、服务是否 active、Caddy 配置是否可校验。切换 staging 根目录或 CI 中可跳过 systemd 检查。
 
 ---
 
@@ -758,6 +859,23 @@ curl -fsS https://warden.example.com/readyz
 - 看板不是唯一告警通道；Prometheus 指标应接 Alertmanager；
 - 关键指标：证书剩余天数、续期失败次数、ACME 错误率、agent 离线数、备份年龄、最近一次恢复演练结果。
 
+`/metrics` 使用 Prometheus 文本格式。仓库提供可直接加载的告警规则与抓取示例：
+
+```bash
+# Prometheus 规则
+deploy/prometheus/certwarden.rules.yaml
+
+# 抓取/blackbox/Alertmanager 示例与指标清单
+deploy/prometheus/README.md
+
+# 如果本机有 promtool
+promtool check rules deploy/prometheus/certwarden.rules.yaml
+```
+
+规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。
+
+当前 `serve` 仍为骨架，部分业务指标（订单、DNS、分发、看板）尚未接到调度器；规则可安全加载，待对应子系统接线后自动生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
+
 ### 6.4 日志与审计
 
 - 服务日志进 journald：`journalctl -u certwarden-server -f`；
@@ -765,25 +883,76 @@ curl -fsS https://warden.example.com/readyz
 - 审计事件覆盖签发、分发、续期、恢复、配置变更；
 - 日志中不得出现私钥、token、DNS 凭据；发现后立即轮换。
 
-### 6.5 升级与回滚
+### 6.5 一键升级与回滚
+
+`deploy/install.sh` 使用不可变版本目录 + 符号链接，升级与回滚都是一条命令，并带自动保护：
 
 ```bash
-# 1) 升级前备份
-STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-sudo -u certwarden warden-server backup --data-dir /var/lib/certwarden \
-  --out /var/backups/certwarden-staging/pre-upgrade-$STAMP.tar.gz
+# 升级：自动预备份 -> 安装新版本 -> 切换链接 -> restart -> verify 门禁
+sudo deploy/install.sh upgrade --binary /tmp/warden-server
 
-# 2) 替换二进制（原子 mv）
-sudo install -m 0755 /tmp/warden-server /usr/local/bin/warden-server.new
-sudo mv /usr/local/bin/warden-server.new /usr/local/bin/warden-server
+# 可选：升级后 HTTP 健康检查（失败自动回滚）
+sudo deploy/install.sh upgrade --binary /tmp/warden-server \
+  --health-url https://warden.example.com/healthz
 
-# 3) 迁移 + 校验 + 重启
-sudo -u certwarden warden-server migrate --data-dir /var/lib/certwarden
-sudo warden-server verify --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
-sudo systemctl restart certwarden-server
+# 当前 serve 仍为骨架、unit 无法常驻时，可跳过 active 检查（verify 门禁仍生效）
+sudo deploy/install.sh upgrade --binary /tmp/warden-server --skip-service-check
+
+# 回滚到上一个版本
+sudo deploy/install.sh rollback
+
+# 回滚到指定版本（版本号或版本文件名均可）
+sudo deploy/install.sh rollback --to v1-8bd0308af79b
+
+# 查看当前/上一版
+cat /usr/local/lib/certwarden/warden-server.current
+cat /usr/local/lib/certwarden/warden-server.previous
 ```
 
-回滚：恢复上一版二进制和升级前备份，按第 4 章流程恢复；不要只回滚二进制而保留已迁移的 schema。
+升级流程：
+
+1. 若 DB 存在，先用**当前二进制**在 `/var/backups/certwarden/pre-upgrade-<UTC>.tar.gz` 生成升级前备份；
+2. 新二进制安装到 `versions/warden-server-<version>-<sha256前12位>`；
+3. 更新 `.previous`/`.current` 指针并原子切换 `/usr/local/bin/warden-server`；
+4. `systemctl restart certwarden-server`；
+5. 用新二进制执行 `verify`（有 `--health-url` 时再探测 HTTP）；
+6. 任一步失败自动切回上一版并再次校验，命令返回非零。
+
+回滚只切换二进制，不自动恢复数据库。若 schema 已发生不兼容迁移，仍需按第 4 章用升级前备份做真实恢复；升级前备份路径会在升级日志中打印。unit、配置、脚本的变更用幂等的 `deploy/install.sh install` 同步（不会覆盖已有 master key 和配置）。
+
+保留策略：默认保留 `--keep 3` 个旧版本，`.current`/`.previous` 永不清理。手工排障时可直接执行：
+
+```bash
+sudo /usr/local/lib/certwarden/versions/warden-server-<version>-<sum> version
+sudo /usr/local/lib/certwarden/versions/warden-server-<version>-<sum> verify \
+  --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
+```
+
+### 6.6 全链路产品演练（drill）
+
+发布前或每季度用一条命令验证“安装 → 签发 → 续期 → 备份 → 恢复 → 校验”：
+
+```bash
+# 临时 staging：构建、安装、doctor、drill，成功后自动清理
+deploy/drill.sh
+
+# 保留现场，便于检查备份和恢复目录
+deploy/drill.sh --stage /var/tmp/cw-drill --json
+
+# 只用已安装的二进制在隔离目录演练（不碰生产数据）
+sudo warden-server drill --work-dir /var/tmp/cw-drill --keep
+```
+
+`deploy/drill.sh` 不要求 root、systemd、Caddy、DNS 或公网 ACME：它在 staging 根目录执行 `install.sh install --no-start` 和 `install.sh doctor`，再用已安装的 `warden-server drill` 跑完整生命周期。
+
+`warden-server drill` 使用本地临时 CA，签发一张 5 天期证书，然后由真实续期调度器续到 90 天，生成备份并恢复到第二目录，最后用 master key 校验私钥、SAN、链和有效期。它验证的是仓库内真实的 `certrepo`、`renewal`、`backup`、`recovery` 实现，而不是 mock HTTP 接口。
+
+注意：
+
+- drill 会写入指定的 `--work-dir`；自动创建的临时目录成功后删除，失败时保留便于排障；
+- 显式 `--work-dir` 永不自动删除；
+- 不要把 drill 证书导入生产信任链；它只用于验证产品链路；
+- 真实 ACME/DNS 链路仍需在 staging 用真实域名和凭据验证。
 
 ---
 
@@ -801,7 +970,10 @@ sudo systemctl restart certwarden-server
 - [ ] SSH 仅密钥登录，防火墙默认拒绝入站；
 - [ ] DNS/ACME 凭据通过文件或 systemd credential 注入，不在 YAML 中；
 - [ ] 日志、审计、看板中无敏感材料；
-- [ ] 升级前备份、升级后 `verify` 已纳入流程；
+- [ ] `deploy/install.sh doctor` 与 `warden-server doctor` 均通过；
+- [ ] 升级前备份、升级后 `verify`/doctor 已纳入流程，回滚路径已演练；
+- [ ] `deploy/drill.sh` 或 `warden-server drill` 已通过，`/metrics` 告警规则已加载；
+- [ ] Caddy 片段已 `caddy validate`，8443 仍只监听 `127.0.0.1`；
 - [ ] 灾难恢复手册已实际演练，而不是只读文档。
 
 ---
@@ -838,6 +1010,21 @@ warden-server verify --data-dir /var/lib/certwarden \
 warden-server verify --data-dir /var/lib/certwarden \
   --master-key /etc/certwarden/master.key --json
 
+# 安装后自检（数据层）
+warden-server doctor --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key \
+  --config /etc/certwarden/server.yaml
+
+# 安装后自检（资产层 + 数据层）
+sudo deploy/install.sh doctor
+
+# 全链路演练（本地 CA，隔离目录）
+warden-server drill
+deploy/drill.sh --stage /var/tmp/cw-drill
+
+# 查看 Prometheus 规则
+less deploy/prometheus/certwarden.rules.yaml
+
 # 告警自检（dry-run 只打印 payload）
 warden-server alert-test --dry-run
 warden-server alert-test --url https://ntfy.example.com/certwarden \
@@ -847,6 +1034,8 @@ warden-server alert-test --url https://ntfy.example.com/certwarden \
 warden-server version
 warden-agent version
 ```
+
+完整命令、flag、退出码和 JSON 输出见 [`CLI.md`](CLI.md)。
 
 ---
 
@@ -872,12 +1061,21 @@ warden-agent version
 | `/var/lib/certwarden` | 0750 | certwarden:certwarden |
 | `/var/lib/certwarden/certwarden.db` | 0600 | certwarden:certwarden |
 | `/var/backups/certwarden` | 0700 | root:root |
+| `/usr/local/lib/certwarden/versions` | 0755 | root:root |
+| `/usr/local/sbin/certwarden-*.sh` | 0750 | root:root |
+| `/etc/caddy/certwarden.caddy` | 0644 | root:root |
 
 ### 9.3 参考
 
 - `docs/DESIGN.md` §5.7 备份与恢复
 - `docs/DESIGN.md` §4.2 配置
-- `deploy/README.md`：systemd、容器、脚本和示例配置清单
+- `deploy/README.md`：安装器、systemd、容器、脚本和示例配置清单
+- `deploy/install.sh`：一键安装/升级/回滚/doctor
+- `deploy/caddy/certwarden.caddy`：反代片段
+- `deploy/drill.sh`：一键部署 + 全链路演练
+- `deploy/prometheus/certwarden.rules.yaml`：Prometheus 告警规则
+- `docs/CLI.md`：CLI 完整使用手册
+- `internal/drill`：离线签发/续期/恢复演练实现
 - `internal/recovery` 恢复/校验实现与测试
 - `internal/alerts` webhook 实现与测试
 - `internal/config/alerts.go` 告警配置装配
