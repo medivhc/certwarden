@@ -1,0 +1,21 @@
+[Unit]
+Description=certwarden restore drill
+Documentation=file:///usr/share/doc/certwarden/DEPLOY.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/certwarden/restore-drill.env
+ExecStart=/usr/local/sbin/certwarden-restore-drill.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/backups /var/lib/certwarden /run/lock
+# Hook this service into your alerting path, for example:
+# OnFailure=your-alert@%n.service

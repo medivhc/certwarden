@@ -1,0 +1,31 @@
+# certwarden agent configuration example.
+server_url: "https://warden.example.com:8443"
+fallback_url: ""
+agent_name: "vps-sg-1"
+state_dir: "/var/lib/certwarden-agent"
+output_dir: "/etc/certwarden/certs"
+check_interval: "6h"
+jitter: "10m"
+renew_before: "720h"
+http_timeout: "30s"
+
+tls:
+  ca_file: ""
+  server_name: "warden.example.com"
+  pin_sha256: ""
+
+nexus:
+  enabled: false
+  expected_node_id: ""
+  use_http_proxy: false
+  proxy_url: ""
+
+manage: []
+
+files:
+  key_mode: "0600"
+  cert_mode: "0644"
+  owner: "root:root"
+  keep_versions: 2
+
+hooks: []

@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily certwarden encrypted backup
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+AccuracySec=1m
+Unit=certwarden-backup.service
+
+[Install]
+WantedBy=timers.target

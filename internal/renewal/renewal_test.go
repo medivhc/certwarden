@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/certrepo"
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/model"
@@ -79,6 +80,24 @@ func (m *fakeMetrics) count(result string) int {
 		}
 	}
 	return n
+}
+
+type fakeAlerts struct {
+	mu     sync.Mutex
+	events []alerts.Event
+}
+
+func (f *fakeAlerts) Notify(_ context.Context, event alerts.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, event)
+	return nil
+}
+
+func (f *fakeAlerts) snapshot() []alerts.Event {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]alerts.Event(nil), f.events...)
 }
 
 type fakeARI struct {
@@ -293,6 +312,57 @@ func TestFailedRenewalSchedulesBackoffRetry(t *testing.T) {
 	}
 	if loaded.Status != model.RenewalSucceeded {
 		t.Fatalf("retry result = %+v", loaded)
+	}
+}
+
+func TestFailedRenewalSendsWebhookAlert(t *testing.T) {
+	f := newFixture(t, time.Now().UTC().Add(10*24*time.Hour))
+	issuer := &fakeIssuer{err: errors.New("CA unavailable")}
+	notifier := &fakeAlerts{}
+	s := newTestScheduler(t, f, issuer, Options{Alerts: notifier})
+
+	if err := s.Tick(context.Background(), f.now); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if err := s.ProcessDue(context.Background(), f.now); err == nil {
+		t.Fatal("ProcessDue expected failure")
+	}
+	events := notifier.snapshot()
+	if len(events) != 1 {
+		t.Fatalf("alerts = %d, want 1", len(events))
+	}
+	got := events[0]
+	if got.Type != alerts.EventRenewalFailed || got.CertificateID != f.cert.ID {
+		t.Fatalf("alert = %+v", got)
+	}
+	if got.PrimaryDomain != f.cert.PrimaryDomain || got.RenewalID == "" || got.Error == "" {
+		t.Fatalf("alert missing context: %+v", got)
+	}
+	if got.NotAfter == nil || got.DaysLeft == nil {
+		t.Fatalf("alert missing expiry context: %+v", got)
+	}
+	if got.Severity != "error" {
+		t.Fatalf("severity = %q, want error", got.Severity)
+	}
+}
+
+func TestSuccessfulRenewalDoesNotSendAlert(t *testing.T) {
+	f := newFixture(t, time.Now().UTC().Add(10*24*time.Hour))
+	issuer := &fakeIssuer{}
+	issuer.issueFn = func(req acme.IssueRequest) (*acme.IssueResult, error) {
+		return issueResult(t, req.Names, f.now.Add(-time.Hour), f.now.Add(90*24*time.Hour)), nil
+	}
+	notifier := &fakeAlerts{}
+	s := newTestScheduler(t, f, issuer, Options{Alerts: notifier})
+
+	if err := s.Tick(context.Background(), f.now); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if err := s.ProcessDue(context.Background(), f.now); err != nil {
+		t.Fatalf("ProcessDue: %v", err)
+	}
+	if events := notifier.snapshot(); len(events) != 0 {
+		t.Fatalf("alerts = %+v, want none", events)
 	}
 }
 

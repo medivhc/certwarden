@@ -15,6 +15,9 @@ import (
 	"github.com/medivhc/certwarden/internal/tracing"
 )
 
+// version is overridden at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
 	if err := runWithTracing(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "warden-server: %v\n", err)
@@ -40,7 +43,7 @@ func runWithTracing(args []string) error {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: warden-server <serve|migrate|verify|backup|keys|dns|domain|agent|issue|order|cert|dashboard|audit>")
+		return errors.New("usage: warden-server <serve|migrate|verify|backup|restore|restore-drill|alert-test|version|keys|dns|domain|agent|issue|order|cert|dashboard|audit>")
 	}
 	switch args[0] {
 	case "serve":
@@ -49,7 +52,18 @@ func run(args []string) error {
 		return runMigrate(args[1:])
 	case "backup":
 		return runBackup(args[1:])
-	case "verify", "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard", "audit":
+	case "verify":
+		return runVerify(args[1:])
+	case "restore":
+		return runRestore(args[1:])
+	case "restore-drill":
+		return runRestoreDrill(args[1:])
+	case "alert-test":
+		return runAlertTest(args[1:])
+	case "version":
+		fmt.Printf("warden-server %s\n", version)
+		return nil
+	case "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard", "audit":
 		return errs.ErrNotImplemented
 	default:
 		return fmt.Errorf("unknown command %q", args[0])

@@ -1,0 +1,19 @@
+[Unit]
+Description=certwarden encrypted backup
+Documentation=file:///usr/share/doc/certwarden/DEPLOY.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/certwarden/backup.env
+ExecStart=/usr/local/sbin/certwarden-backup.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/backups /var/lib/certwarden /run/lock

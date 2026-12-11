@@ -1,0 +1,92 @@
+name: certwarden
+
+# Production-oriented compose example.
+#
+# The server data directory is a named volume; the master key comes from a
+# Docker secret. The server config is read-only and must be prepared from
+# deploy/examples/server.yaml before first start.
+#
+#   install -d -m 0700 deploy/secrets
+#   head -c 32 /dev/urandom | base64 > deploy/secrets/master.key
+#   chmod 0600 deploy/secrets/master.key
+#   cp deploy/examples/server.yaml deploy/server.yaml
+#   cd deploy/docker && docker compose up -d --build server
+
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${CERTWARDEN_VERSION:-dev}
+    image: certwarden:${CERTWARDEN_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      CERTWARDEN_ROLE: server
+      CERTWARDEN_DATA_DIR: /var/lib/certwarden
+      CERTWARDEN_TRACE_DIR: /var/lib/certwarden/traces
+      CERTWARDEN_MASTER_KEY_FILE: /run/secrets/master_key
+      TZ: ${TZ:-UTC}
+    command: ["serve", "--config", "/etc/certwarden/server.yaml"]
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - certwarden-data:/var/lib/certwarden
+      - certwarden-backups:/var/backups/certwarden
+      - ${CERTWARDEN_SERVER_CONFIG:-../examples/server.yaml}:/etc/certwarden/server.yaml:ro
+    secrets:
+      - master_key
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8443/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Optional agent profile. Containerised agents cannot run host reload hooks,
+  # so use this only for testing or for agents that write certificates to a
+  # volume consumed by another container.
+  agent:
+    profiles: ["agent"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${CERTWARDEN_VERSION:-dev}
+    image: certwarden:${CERTWARDEN_VERSION:-dev}
+    restart: unless-stopped
+    environment:
+      CERTWARDEN_ROLE: agent
+      CERTWARDEN_DATA_DIR: /var/lib/certwarden-agent
+      CERTWARDEN_TRACE_DIR: /var/lib/certwarden-agent/traces
+      TZ: ${TZ:-UTC}
+    command: ["run", "--config", "/etc/certwarden/agent.yaml"]
+    volumes:
+      - certwarden-agent-state:/var/lib/certwarden-agent
+      - certwarden-agent-certs:/etc/certwarden/certs
+      - ${CERTWARDEN_AGENT_CONFIG:-../examples/agent.yaml}:/etc/certwarden/agent.yaml:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  master_key:
+    file: ${CERTWARDEN_MASTER_KEY_FILE:-../secrets/master.key}
+
+volumes:
+  certwarden-data:
+  certwarden-backups:
+  certwarden-agent-state:
+  certwarden-agent-certs:

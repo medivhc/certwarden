@@ -22,6 +22,36 @@
 - Go 1.22+；ACME 库 eval：golang.org/x/crypto/acme vs lego
 - 存储：SQLite + 文件系统；分发走 HTTPS + nexus 网络
 
+## 构建与部署
+
+```bash
+make check          # gofmt + vet + go test
+make build          # bin/warden-server、bin/warden-agent
+make docker         # 多角色容器镜像
+```
+
+- 裸机 systemd、Docker Compose、备份/演练脚本与示例配置见 [`deploy/README.md`](deploy/README.md)。
+- 完整部署、备份、恢复演练、续期失败告警与故障排查见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
+
+## 运维
+
+已实现的恢复与告警链路：
+
+```bash
+# 恢复到临时目录并验证证书可用，结束后自动清理
+warden-server restore-drill --backup certwarden.tar.gz --master-key /etc/certwarden/master.key --json
+
+# 真实恢复（默认恢复后自动验证）
+warden-server restore --backup certwarden.tar.gz --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
+
+# 单独校验当前数据目录
+warden-server verify --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
+
+# 告警自检
+warden-server alert-test --dry-run
+warden-server alert-test --url https://ntfy.example.com/certwarden --header 'Authorization: Bearer tk_...'
+```
+
 ## 工作包
 
 见 docs/coordinator/00-overview.md 与 issues。

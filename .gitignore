@@ -1,1 +1,10 @@
 /out/
+/bin/
+/deploy/secrets/*
+!/deploy/secrets/README.md
+/deploy/server.yaml
+/deploy/agent.yaml
+/deploy/agent-output/
+*.db-wal
+*.db-shm
+coverage.out

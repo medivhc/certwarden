@@ -1,0 +1,18 @@
+# Build artifacts and local state must not enter the image context.
+.git
+.gitignore
+out/
+bin/
+dist/
+*.tar.gz
+*.age
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+*.enc
+deploy/secrets/
+deploy/agent-output/
+dashboard/status.json
+coverage.out

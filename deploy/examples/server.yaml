@@ -1,0 +1,60 @@
+# certwarden server configuration example.
+#
+# Container deployments must listen on 0.0.0.0 inside the container; the
+# compose example publishes only 127.0.0.1:8443 on the host.
+listen: "0.0.0.0:8443"
+public_url: "https://warden.example.com"
+data_dir: "/var/lib/certwarden"
+admin_socket: "/var/lib/certwarden/admin.sock"
+
+tls:
+  cert_file: ""
+  key_file: ""
+  min_version: "1.3"
+
+acme:
+  email: "ops@example.com"
+  challenge: "dns-01"
+  key_type: "ecdsa-p256"
+  accept_tos: true
+  cas:
+    - name: "letsencrypt"
+      directory_url: "https://acme-v02.api.letsencrypt.org/directory"
+
+dns:
+  default_provider: "manual"
+  providers:
+    manual:
+      type: "manual"
+      timeout: "24h"
+
+renewal:
+  before: "720h"
+  check_interval: "5m"
+  retry_backoff: ["15m", "1h", "6h", "24h"]
+  ari: true
+
+distribution:
+  token_ttl: "15m"
+  refresh_ttl: "720h"
+  enroll_ttl: "24h"
+  encrypt_bundles: true
+  request_signature_skew: "120s"
+
+dashboard:
+  enabled: true
+  refresh_interval: "60s"
+  thresholds: { warning: "720h", critical: "168h" }
+  publish:
+    mode: "dir"
+    dir: "/var/lib/certwarden/dashboard"
+
+# Leave webhook_url empty to disable alerts. The payload is documented in
+# docs/DEPLOY.md and internal/alerts.
+alerts:
+  webhook_url: ""
+  min_interval: "1h"
+  timeout: "10s"
+  max_retries: 3
+  queue_size: 128
+  headers: {}

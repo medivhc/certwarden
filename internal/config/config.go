@@ -101,9 +101,16 @@ type PublishConfig struct {
 }
 
 // AlertsConfig configures optional webhook notifications.
+//
+// The webhook receives the JSON schema defined by internal/alerts. Repeated
+// failures for the same certificate are suppressed for MinInterval.
 type AlertsConfig struct {
-	WebhookURL  string `yaml:"webhook_url"`
-	MinInterval string `yaml:"min_interval"`
+	WebhookURL  string            `yaml:"webhook_url"`
+	MinInterval string            `yaml:"min_interval"`
+	Timeout     string            `yaml:"timeout"`
+	MaxRetries  int               `yaml:"max_retries"`
+	QueueSize   int               `yaml:"queue_size"`
+	Headers     map[string]string `yaml:"headers"`
 }
 
 // AgentConfig mirrors /etc/certwarden/agent.yaml in docs/DESIGN.md §7.2.

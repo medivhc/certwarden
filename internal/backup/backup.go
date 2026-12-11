@@ -27,10 +27,13 @@ const Format = "certwarden.backup/v1"
 
 // Manifest describes the contents of one backup archive.
 type Manifest struct {
-	Format        string            `json:"format"`
-	CreatedAt     time.Time         `json:"created_at"`
-	SchemaVersion int               `json:"schema_version"`
-	Files         map[string]string `json:"files"`
+	Format        string    `json:"format"`
+	CreatedAt     time.Time `json:"created_at"`
+	SchemaVersion int       `json:"schema_version"`
+	// DataDir is the absolute source directory. Restore uses it to rewrite
+	// absolute certificate paths when the target directory differs.
+	DataDir string            `json:"data_dir,omitempty"`
+	Files   map[string]string `json:"files"`
 }
 
 // Snapshotter produces a consistent database snapshot at dest.
@@ -120,10 +123,15 @@ func Create(ctx context.Context, st Snapshotter, dataDir, outPath string) (_ *Ma
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
 
+	absDataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("backup: resolve data directory: %w", err)
+	}
 	manifest := &Manifest{
 		Format:        Format,
 		CreatedAt:     time.Now().UTC(),
 		SchemaVersion: 1,
+		DataDir:       absDataDir,
 		Files:         make(map[string]string, len(entries)),
 	}
 	for _, entry := range entries {

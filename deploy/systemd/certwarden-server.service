@@ -1,0 +1,37 @@
+[Unit]
+Description=certwarden central server
+Documentation=file:///usr/share/doc/certwarden/DEPLOY.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=certwarden
+Group=certwarden
+UMask=0077
+EnvironmentFile=-/etc/certwarden/server.env
+Environment=CERTWARDEN_MASTER_KEY_FILE=/run/credentials/certwarden-server.service/master-key
+LoadCredential=master-key:/etc/certwarden/master.key
+ExecStart=/usr/local/bin/warden-server serve --config /etc/certwarden/server.yaml
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+
+StateDirectory=certwarden
+StateDirectoryMode=0750
+RuntimeDirectory=certwarden
+RuntimeDirectoryMode=0750
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

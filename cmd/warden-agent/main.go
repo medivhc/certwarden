@@ -12,6 +12,9 @@ import (
 	"github.com/medivhc/certwarden/internal/tracing"
 )
 
+// version is overridden at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
 	if err := runWithTracing(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "warden-agent: %v\n", err)
@@ -52,6 +55,9 @@ func run(args []string) error {
 		return runWithConfig("status", args[1:])
 	case "sync":
 		return runWithConfig("sync", args[1:])
+	case "version":
+		fmt.Printf("warden-agent %s\n", version)
+		return nil
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}

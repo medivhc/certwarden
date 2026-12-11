@@ -365,8 +365,12 @@ dashboard:
     commit_timeout: "30s"
 
 alerts:
-  webhook_url: ""                 # 可选：ntfy/Telegram/Discord 网关
-  min_interval: "1h"
+  webhook_url: ""                 # 可选：ntfy/Telegram/Discord 网关；空=关闭
+  min_interval: "1h"              # 同一证书同类事件去重窗口
+  timeout: "10s"                  # 单次投递超时
+  max_retries: 3                  # 首次失败后的额外重试次数
+  queue_size: 128                 # 异步队列上限，满则丢弃且不阻塞续期
+  headers: {}                     # 静态鉴权头，例如 ntfy token
 ```
 
 > 所有密钥/凭据只允许通过环境变量、`*_FILE`、systemd `LoadCredential` 注入；配置文件本身不含明文密钥。
@@ -871,8 +875,10 @@ WHERE c.status = 'active'
   1. `VACUUM INTO '/tmp/snapshot.db'`（一致性快照）；
   2. 打包 `snapshot.db`、`certs/`、`acme/`、`token-signing/`（可选）、`meta.json`、manifest（版本/校验和）；
   3. **不打包** `master.key`；备份包用 age/restic 加密后异地存放。
-- 恢复：停止服务 → 还原文件 → 放入 master key → `warden-server migrate` → `warden-server verify`（校验所有 current version 文件存在且可解密）→ 启动。
-- 每季度演练一次；恢复后 agent 会按 ETag 重新拉取（无需手动通知）。
+- 恢复：`warden-server restore --backup <tar.gz> --data-dir <dir> --master-key <key>` 会安全解包、校验 manifest、激活数据库、按需重写绝对路径并自动验证；也可在临时目录执行 `warden-server restore-drill --backup <tar.gz> --master-key <key>`，校验所有 current version 的证书/私钥/SAN/链/有效期后自动清理。
+- `warden-server verify` 可单独复核 DB 完整性、schema、证书文件存在性、指纹/序列号/SAN 匹配、私钥解密与链签名。
+- 每季度演练一次，并保留 JSON 报告；恢复后 agent 会按 ETag 重新拉取（无需手动通知）。
+- 可复制的 systemd、Docker Compose、备份/演练脚本与示例配置见 `deploy/README.md`；完整运维手册见 `docs/DEPLOY.md`。
 - 灾难场景：master key 丢失 = 所有私钥不可用，只能全部重签；因此 master key 必须离线保管两份。
 
 ---

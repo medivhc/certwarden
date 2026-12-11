@@ -150,6 +150,54 @@ func (s *SQLiteStore) Snapshot(ctx context.Context, dest string) error {
 	return nil
 }
 
+// SchemaVersion returns the highest applied migration version.
+func (s *SQLiteStore) SchemaVersion(ctx context.Context) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("store: database is not open")
+	}
+	var version int
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
+		return 0, fmt.Errorf("store: read schema version: %w", err)
+	}
+	return version, nil
+}
+
+// IntegrityCheck verifies the database page structure and foreign keys. It is
+// used by the recovery drill before trusting a restored snapshot.
+func (s *SQLiteStore) IntegrityCheck(ctx context.Context) error {
+	if s == nil || s.db == nil {
+		return errors.New("store: database is not open")
+	}
+	var result string
+	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&result); err != nil {
+		return fmt.Errorf("store: integrity check: %w", err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("store: integrity check: %s", result)
+	}
+	rows, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("store: foreign key check: %w", err)
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return fmt.Errorf("store: foreign key check columns: %w", err)
+	}
+	if rows.Next() {
+		values := make([]any, len(columns))
+		targets := make([]any, len(columns))
+		for i := range values {
+			targets[i] = &values[i]
+		}
+		if err := rows.Scan(targets...); err != nil {
+			return fmt.Errorf("store: foreign key check scan: %w", err)
+		}
+		return fmt.Errorf("store: foreign key violation: %v", values)
+	}
+	return rows.Err()
+}
+
 func formatTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }

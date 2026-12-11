@@ -1,0 +1,10 @@
+> 本目录存放服务端/agent 示例配置，不包含任何真实密钥或凭据。
+>
+> 生产使用前请复制到 `/etc/certwarden/` 并修改域名、路径、DNS provider 和告警地址。
+
+# certwarden 示例配置
+
+- `server.yaml`：服务端目标配置（含续期失败 webhook 字段）
+- `agent.yaml`：agent 目标配置
+- `backup.env.example`：备份 systemd 服务环境变量
+- `restore-drill.env.example`：恢复演练 systemd 服务环境变量

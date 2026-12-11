@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/certrepo"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
@@ -97,6 +98,8 @@ type Options struct {
 	GC CertificateGC
 	// Metrics receives renewal counters.
 	Metrics Metrics
+	// Alerts receives failure notifications. Nil disables alerting.
+	Alerts alerts.Notifier
 	// ARI optionally supplies RFC 9773 suggested windows.
 	ARI ARIProvider
 	// Logger receives scheduler diagnostics. Nil uses slog.Default().
@@ -120,6 +123,7 @@ type Scheduler struct {
 	saver           CertificateSaver
 	gc              CertificateGC
 	metrics         Metrics
+	alerts          alerts.Notifier
 	ari             ARIProvider
 	logger          *slog.Logger
 	now             func() time.Time
@@ -178,6 +182,7 @@ func NewSchedulerWithOptions(s store.Store, issuer acme.Issuer, opts Options) *S
 		saver:           opts.Saver,
 		gc:              opts.GC,
 		metrics:         opts.Metrics,
+		alerts:          opts.Alerts,
 		ari:             opts.ARI,
 		logger:          logger,
 		now:             now,
@@ -196,6 +201,9 @@ func (s *Scheduler) SetCertificateSaver(saver CertificateSaver) { s.saver = save
 
 // SetMetrics wires renewal metrics after construction.
 func (s *Scheduler) SetMetrics(metrics Metrics) { s.metrics = metrics }
+
+// SetAlerts wires failure notifications after construction.
+func (s *Scheduler) SetAlerts(notifier alerts.Notifier) { s.alerts = notifier }
 
 // SetARI wires an ARI provider after construction.
 func (s *Scheduler) SetARI(ari ARIProvider) { s.ari = ari }
@@ -592,16 +600,50 @@ func (s *Scheduler) fail(ctx context.Context, r *model.Renewal, now time.Time, c
 	)
 	s.logger.Warn("renewal failed", "cert_id", r.CertificateID, "renewal_id", r.ID, "error", cause)
 
+	// Load the certificate before alerting so the payload can include the
+	// expiry information operators need to triage the failure.
+	cert, certErr := s.store.GetCertificate(ctx, r.CertificateID)
+	if certErr == nil {
+		s.notifyFailure(ctx, r, cert, cause, now)
+	}
+
 	// Schedule a retry unless the certificate is already expired. The failed
 	// row no longer occupies the unique active slot.
-	cert, err := s.store.GetCertificate(ctx, r.CertificateID)
-	if err == nil && cert.Status == model.CertificateActive && cert.NotAfter.After(now) {
+	if certErr == nil && cert.Status == model.CertificateActive && cert.NotAfter.After(now) {
 		delay := s.retryDelay(ctx, r.CertificateID)
 		if _, retryErr := s.Schedule(ctx, r.CertificateID, r.Trigger, now.Add(delay)); retryErr != nil {
 			s.logger.Warn("renewal: schedule retry failed", "cert_id", r.CertificateID, "error", retryErr)
 		}
 	}
 	return cause
+}
+
+func (s *Scheduler) notifyFailure(ctx context.Context, r *model.Renewal, cert *model.Certificate, cause error, now time.Time) {
+	if s.alerts == nil || r == nil || cert == nil {
+		return
+	}
+	daysLeft := int(cert.NotAfter.Sub(now).Hours() / 24)
+	severity := "error"
+	if daysLeft <= 7 {
+		severity = "critical"
+	}
+	notAfter := cert.NotAfter.UTC()
+	event := alerts.Event{
+		Type:          alerts.EventRenewalFailed,
+		Severity:      severity,
+		Title:         "certwarden renewal failed: " + cert.PrimaryDomain,
+		Message:       fmt.Sprintf("renewal %s for %s failed: %v", r.ID, cert.PrimaryDomain, cause),
+		CertificateID: cert.ID,
+		PrimaryDomain: cert.PrimaryDomain,
+		RenewalID:     r.ID,
+		Trigger:       string(r.Trigger),
+		Error:         clip(cause.Error(), 1000),
+		NotAfter:      &notAfter,
+		DaysLeft:      &daysLeft,
+	}
+	if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
+		s.logger.Warn("renewal: alert notification failed", "cert_id", cert.ID, "error", err)
+	}
 }
 
 func (s *Scheduler) retryDelay(ctx context.Context, certID string) time.Duration {
