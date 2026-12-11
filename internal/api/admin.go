@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/tracing"
 )
 
 // AdminAPI is served only on the Unix socket. It is never bound to a network
@@ -31,7 +32,7 @@ func (a *AdminAPI) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/admin/dashboard/publish", a.PublishDashboard)
 	mux.HandleFunc("POST /v1/admin/backup", a.Backup)
 	mux.HandleFunc("POST /v1/admin/verify", a.Verify)
-	return mux
+	return tracing.Middleware(mux)
 }
 
 // AddDNSProvider implements POST /v1/admin/providers.

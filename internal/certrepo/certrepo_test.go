@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -21,12 +22,15 @@ import (
 	"testing"
 	"time"
 
+	"medivhc/tracekit"
+
 	"golang.org/x/crypto/nacl/box"
 
 	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -302,6 +306,51 @@ func TestSaveIssuedValidation(t *testing.T) {
 	}
 	if _, err := st.GetCertificate(ctx, "cert_0123456789abcdefghij"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("unexpected certificate in store: %v", err)
+	}
+}
+
+func TestSaveIssuedEmitsTraceEvents(t *testing.T) {
+	traceDir := t.TempDir()
+	rt, err := tracing.Init(tracing.Config{Dir: traceDir, FlushInterval: 5 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("tracing.Init: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	svc, _, _, _ := newTestService(t)
+	now := svc.now()
+	fix := makeIssued(t, []string{"example.com"}, now.Add(-time.Hour), now.Add(90*24*time.Hour))
+	meta := IssueMeta{PrimaryDomain: "example.com", Names: []string{"example.com"}, KeyType: protocol.KeyTypeECDSAP256}
+	cert, err := svc.SaveIssued(ctx, fix.result, meta)
+	if err != nil {
+		t.Fatalf("SaveIssued: %v", err)
+	}
+	if err := rt.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	events, err := tracekit.Query(tracekit.QueryFilter{Dir: traceDir, Event: "cert.save.*"})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	var start, done bool
+	for _, event := range events {
+		if event.TraceID == 0 {
+			t.Fatalf("event %s has no trace id", event.Name)
+		}
+		switch event.Name {
+		case "cert.save.start":
+			start = true
+		case "cert.save.done":
+			done = true
+			if event.KV["cert_id"] != cert.ID || fmt.Sprint(event.KV["version"]) != "1" {
+				t.Fatalf("done kv = %#v", event.KV)
+			}
+		}
+	}
+	if !start || !done {
+		t.Fatalf("missing cert.save events: %+v", events)
 	}
 }
 

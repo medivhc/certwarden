@@ -12,13 +12,30 @@ import (
 	"github.com/medivhc/certwarden/internal/backup"
 	"github.com/medivhc/certwarden/internal/errs"
 	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/tracing"
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := runWithTracing(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "warden-server: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func runWithTracing(args []string) error {
+	rt, err := tracing.InitFromEnv()
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	ctx, _ := tracing.Start(context.Background(), "process")
+	defer tracing.End(ctx)
+	tracing.Emit(ctx, tracing.LevelInfo, "process.start",
+		tracing.Str("role", "warden-server"),
+		tracing.Int("pid", int64(os.Getpid())),
+	)
+	defer tracing.Emit(ctx, tracing.LevelInfo, "process.stop", tracing.Str("role", "warden-server"))
+	return run(args)
 }
 
 func run(args []string) error {
