@@ -1,0 +1,178 @@
+// Package config loads and validates server and agent YAML configuration.
+// Secrets are never stored in the YAML itself; only file paths or environment
+// variable names are accepted.
+package config
+
+import "github.com/medivhc/certwarden/internal/errs"
+
+// ServerConfig mirrors /etc/certwarden/server.yaml in docs/DESIGN.md §4.2.
+type ServerConfig struct {
+	Listen       string             `yaml:"listen"`
+	PublicURL    string             `yaml:"public_url"`
+	DataDir      string             `yaml:"data_dir"`
+	AdminSocket  string             `yaml:"admin_socket"`
+	TLS          ServerTLSConfig    `yaml:"tls"`
+	ACME         ACMEConfig         `yaml:"acme"`
+	DNS          DNSConfig          `yaml:"dns"`
+	Renewal      RenewalConfig      `yaml:"renewal"`
+	Distribution DistributionConfig `yaml:"distribution"`
+	Dashboard    DashboardConfig    `yaml:"dashboard"`
+	Alerts       AlertsConfig       `yaml:"alerts"`
+}
+
+// ServerTLSConfig configures the server listener. TLS termination normally
+// happens in Caddy/nginx, but the server can also listen directly.
+type ServerTLSConfig struct {
+	CertFile   string `yaml:"cert_file"`
+	KeyFile    string `yaml:"key_file"`
+	MinVersion string `yaml:"min_version"`
+}
+
+// ACMEConfig configures the ACME account and default challenge behavior.
+type ACMEConfig struct {
+	Email     string     `yaml:"email"`
+	Challenge string     `yaml:"challenge"`
+	KeyType   string     `yaml:"key_type"`
+	AcceptTOS bool       `yaml:"accept_tos"`
+	CAs       []CAConfig `yaml:"cas"`
+}
+
+// CAConfig describes one ACME certificate authority.
+type CAConfig struct {
+	Name         string `yaml:"name"`
+	DirectoryURL string `yaml:"directory_url"`
+	EABKID       string `yaml:"eab_kid"`
+	EABHMACFile  string `yaml:"eab_hmac_file"`
+}
+
+// DNSConfig lists configured DNS providers.
+type DNSConfig struct {
+	DefaultProvider string                       `yaml:"default_provider"`
+	Providers       map[string]DNSProviderConfig `yaml:"providers"`
+}
+
+// DNSProviderConfig is one provider entry. Its type selects the implementation
+// in internal/dns.
+type DNSProviderConfig struct {
+	Type            string `yaml:"type"`
+	Zone            string `yaml:"zone"`
+	CredentialsFile string `yaml:"credentials_file"`
+	Timeout         string `yaml:"timeout"`
+}
+
+// RenewalConfig controls the renewal scheduler.
+type RenewalConfig struct {
+	Before        string   `yaml:"before"`
+	CheckInterval string   `yaml:"check_interval"`
+	RetryBackoff  []string `yaml:"retry_backoff"`
+	ARI           bool     `yaml:"ari"`
+}
+
+// DistributionConfig controls token lifetimes and bundle encryption.
+type DistributionConfig struct {
+	TokenTTL             string `yaml:"token_ttl"`
+	RefreshTTL           string `yaml:"refresh_ttl"`
+	EnrollTTL            string `yaml:"enroll_ttl"`
+	EncryptBundles       bool   `yaml:"encrypt_bundles"`
+	RequestSignatureSkew string `yaml:"request_signature_skew"`
+}
+
+// DashboardConfig controls snapshot generation and publication.
+type DashboardConfig struct {
+	Enabled         bool            `yaml:"enabled"`
+	RefreshInterval string          `yaml:"refresh_interval"`
+	Thresholds      ThresholdConfig `yaml:"thresholds"`
+	Publish         PublishConfig   `yaml:"publish"`
+}
+
+// ThresholdConfig sets warning/critical expiry thresholds.
+type ThresholdConfig struct {
+	Warning  string `yaml:"warning"`
+	Critical string `yaml:"critical"`
+}
+
+// PublishConfig selects where dashboard files are written.
+type PublishConfig struct {
+	Mode          string   `yaml:"mode"`
+	Dir           string   `yaml:"dir"`
+	Anchor        string   `yaml:"anchor"`
+	CommitCommand []string `yaml:"commit_command"`
+	CommitTimeout string   `yaml:"commit_timeout"`
+}
+
+// AlertsConfig configures optional webhook notifications.
+type AlertsConfig struct {
+	WebhookURL  string `yaml:"webhook_url"`
+	MinInterval string `yaml:"min_interval"`
+}
+
+// AgentConfig mirrors /etc/certwarden/agent.yaml in docs/DESIGN.md §7.2.
+type AgentConfig struct {
+	ServerURL     string          `yaml:"server_url"`
+	FallbackURL   string          `yaml:"fallback_url"`
+	AgentName     string          `yaml:"agent_name"`
+	StateDir      string          `yaml:"state_dir"`
+	OutputDir     string          `yaml:"output_dir"`
+	CheckInterval string          `yaml:"check_interval"`
+	Jitter        string          `yaml:"jitter"`
+	RenewBefore   string          `yaml:"renew_before"`
+	HTTPTimeout   string          `yaml:"http_timeout"`
+	TLS           ClientTLSConfig `yaml:"tls"`
+	Nexus         NexusConfig     `yaml:"nexus"`
+	Manage        []string        `yaml:"manage"`
+	Files         FilesConfig     `yaml:"files"`
+	Hooks         []HookConfig    `yaml:"hooks"`
+}
+
+// ClientTLSConfig configures agent-side TLS verification.
+type ClientTLSConfig struct {
+	CAFile     string `yaml:"ca_file"`
+	ServerName string `yaml:"server_name"`
+	PinSHA256  string `yaml:"pin_sha256"`
+}
+
+// NexusConfig controls optional Nexus-aware transport behavior.
+type NexusConfig struct {
+	Enabled        bool   `yaml:"enabled"`
+	ExpectedNodeID string `yaml:"expected_node_id"`
+	UseHTTPProxy   bool   `yaml:"use_http_proxy"`
+	ProxyURL       string `yaml:"proxy_url"`
+}
+
+// FilesConfig controls installed certificate file permissions.
+type FilesConfig struct {
+	KeyMode      string `yaml:"key_mode"`
+	CertMode     string `yaml:"cert_mode"`
+	Owner        string `yaml:"owner"`
+	KeepVersions int    `yaml:"keep_versions"`
+}
+
+// HookConfig is a local, argv-only command executed around installation.
+type HookConfig struct {
+	Name    string   `yaml:"name"`
+	Command []string `yaml:"command"`
+	Timeout string   `yaml:"timeout"`
+	On      []string `yaml:"on"`
+	Shell   bool     `yaml:"shell"`
+}
+
+// LoadServer reads and validates a server configuration file.
+func LoadServer(path string) (*ServerConfig, error) {
+	return nil, errs.ErrNotImplemented
+}
+
+// Validate checks required fields, secret-source rules, and production safety
+// constraints.
+func (c *ServerConfig) Validate() error {
+	return errs.ErrNotImplemented
+}
+
+// LoadAgent reads and validates an agent configuration file.
+func LoadAgent(path string) (*AgentConfig, error) {
+	return nil, errs.ErrNotImplemented
+}
+
+// Validate checks required fields and safety constraints.
+func (c *AgentConfig) Validate() error {
+	return errs.ErrNotImplemented
+}
