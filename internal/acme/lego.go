@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/go-acme/lego/v4/certcrypto"
 	"github.com/go-acme/lego/v4/certificate"
@@ -15,6 +16,7 @@ import (
 	"github.com/go-acme/lego/v4/lego"
 	"github.com/go-acme/lego/v4/registration"
 	"github.com/medivhc/certwarden/internal/model"
+	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -64,7 +66,18 @@ func NewLegoIssuerWithConfig(cfg Config) (*LegoIssuer, error) {
 
 // EnsureAccount implements AccountManager. It reuses an account for
 // (ca_name, email) or registers a new one, optionally with EAB.
-func (l *LegoIssuer) EnsureAccount(ctx context.Context, req AccountRequest) (*Account, error) {
+func (l *LegoIssuer) EnsureAccount(ctx context.Context, req AccountRequest) (_ *Account, err error) {
+	ctx, _ = tracing.Start(ctx, "acme.account.ensure")
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.account.ensure.start",
+		tracing.Str("ca", req.CAName),
+		tracing.Str("email", req.Email),
+	)
+	defer func() {
+		if err != nil {
+			tracing.EmitError(ctx, "acme.account.ensure.error", err, tracing.Str("ca", req.CAName))
+		}
+		tracing.End(ctx)
+	}()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -95,7 +108,13 @@ func (l *LegoIssuer) EnsureAccount(ctx context.Context, req AccountRequest) (*Ac
 		return nil, fmt.Errorf("acme: load account: %w", err)
 	}
 	if existing != nil && existing.KID != "" {
-		return accountFromStored(existing), nil
+		account := accountFromStored(existing)
+		tracing.Emit(ctx, tracing.LevelInfo, "acme.account.ensure.done",
+			tracing.Str("ca", ca.Name),
+			tracing.Str("account_id", account.ID),
+			tracing.Bool("reused", true),
+		)
+		return account, nil
 	}
 
 	accountKey, err := certcrypto.GeneratePrivateKey(certcrypto.EC256)
@@ -159,11 +178,31 @@ func (l *LegoIssuer) EnsureAccount(ctx context.Context, req AccountRequest) (*Ac
 	if err := l.accounts.Save(ctx, stored); err != nil {
 		return nil, fmt.Errorf("acme: save account: %w", err)
 	}
-	return accountFromStored(stored), nil
+	account := accountFromStored(stored)
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.account.ensure.done",
+		tracing.Str("ca", ca.Name),
+		tracing.Str("account_id", account.ID),
+		tracing.Bool("reused", false),
+	)
+	return account, nil
 }
 
 // Issue implements Issuer using DNS-01 by default.
-func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (*IssueResult, error) {
+func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (_ *IssueResult, err error) {
+	ctx, _ = tracing.Start(ctx, "acme.issue")
+	issueStart := time.Now()
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.issue.start",
+		tracing.Int("domains", int64(len(req.Names))),
+		tracing.Str("challenge", string(req.Challenge)),
+		tracing.Str("key_type", string(req.KeyType)),
+		tracing.Str("account_id", req.AccountID),
+	)
+	defer func() {
+		if err != nil {
+			tracing.EmitError(ctx, "acme.issue.error", err, tracing.Int("domains", int64(len(req.Names))))
+		}
+		tracing.End(ctx)
+	}()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -208,6 +247,11 @@ func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (*IssueResult,
 	if err != nil {
 		return nil, fmt.Errorf("acme: generate certificate key: %w", err)
 	}
+	obtainStart := time.Now()
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.obtain.start",
+		tracing.Str("ca", ca.Name),
+		tracing.Int("domains", int64(len(names))),
+	)
 	resource, err := client.Certificate.Obtain(certificate.ObtainRequest{
 		Domains:        names,
 		PrivateKey:     privateKey,
@@ -216,8 +260,16 @@ func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (*IssueResult,
 		Profile:        ca.Profile,
 	})
 	if err != nil {
+		tracing.EmitError(ctx, "acme.obtain.error", err,
+			tracing.Str("ca", ca.Name),
+			tracing.Dur("dur", time.Since(obtainStart)),
+		)
 		return nil, fmt.Errorf("acme: obtain certificate for %v: %w", names, err)
 	}
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.obtain.done",
+		tracing.Str("ca", ca.Name),
+		tracing.Dur("dur", time.Since(obtainStart)),
+	)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -230,7 +282,7 @@ func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (*IssueResult,
 		return nil, err
 	}
 	leaf := validated.leaf
-	return &IssueResult{
+	result := &IssueResult{
 		CertPEM:       append([]byte(nil), resource.Certificate...),
 		ChainPEM:      append([]byte(nil), validated.chainPEM...),
 		FullchainPEM:  validated.fullchain,
@@ -242,12 +294,36 @@ func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (*IssueResult,
 		// lego's Certifier does not expose the ACME order URL. The certificate
 		// URL is available on the resource but must not be mistaken for it.
 		ACMEOrderURL: "",
-	}, nil
+	}
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.issue.done",
+		tracing.Str("ca", ca.Name),
+		tracing.Str("serial", result.Serial),
+		tracing.Str("fingerprint_sha256", result.Fingerprint),
+		tracing.Int("domains", int64(len(names))),
+		tracing.Dur("dur", time.Since(issueStart)),
+	)
+	return result, nil
 }
 
 // Revoke implements Issuer. The current leaf PEM is supplied through
 // Config.CertificatePEM because model.Certificate contains only metadata.
-func (l *LegoIssuer) Revoke(ctx context.Context, cert *model.Certificate, reason RevocationReason) error {
+func (l *LegoIssuer) Revoke(ctx context.Context, cert *model.Certificate, reason RevocationReason) (err error) {
+	ctx, _ = tracing.Start(ctx, "acme.revoke")
+	revokeStart := time.Now()
+	subject := ""
+	if cert != nil {
+		subject = cert.ID
+	}
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.revoke.start",
+		tracing.Str("cert_id", subject),
+		tracing.Int("reason", int64(reason)),
+	)
+	defer func() {
+		if err != nil {
+			tracing.EmitError(ctx, "acme.revoke.error", err, tracing.Str("cert_id", subject))
+		}
+		tracing.End(ctx)
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -281,6 +357,11 @@ func (l *LegoIssuer) Revoke(ctx context.Context, cert *model.Certificate, reason
 	if err := client.Certificate.RevokeWithReason(certPEM, &revocationReason); err != nil {
 		return fmt.Errorf("acme: revoke certificate %s: %w", cert.ID, err)
 	}
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.revoke.done",
+		tracing.Str("cert_id", cert.ID),
+		tracing.Int("reason", int64(reason)),
+		tracing.Dur("dur", time.Since(revokeStart)),
+	)
 	return nil
 }
 

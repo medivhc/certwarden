@@ -8,6 +8,7 @@ require (
 	github.com/go-acme/lego/v4 v4.35.2
 	golang.org/x/crypto v0.50.0
 	golang.org/x/net v0.53.0
+	medivhc/tracekit v0.1.0
 	modernc.org/sqlite v1.34.5
 )
 
@@ -29,3 +30,5 @@ require (
 	modernc.org/mathutil v1.6.0 // indirect
 	modernc.org/memory v1.8.0 // indirect
 )
+
+replace medivhc/tracekit => github.com/medivhc/tracekit v0.1.0

@@ -2,19 +2,37 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 
 	"github.com/medivhc/certwarden/internal/errs"
+	"github.com/medivhc/certwarden/internal/tracing"
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := runWithTracing(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "warden-agent: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func runWithTracing(args []string) error {
+	rt, err := tracing.InitFromEnv()
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	ctx, _ := tracing.Start(context.Background(), "process")
+	defer tracing.End(ctx)
+	tracing.Emit(ctx, tracing.LevelInfo, "process.start",
+		tracing.Str("role", "warden-agent"),
+		tracing.Int("pid", int64(os.Getpid())),
+	)
+	defer tracing.Emit(ctx, tracing.LevelInfo, "process.stop", tracing.Str("role", "warden-agent"))
+	return run(args)
 }
 
 func run(args []string) error {

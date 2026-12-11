@@ -4,7 +4,33 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"medivhc/tracekit"
 )
+
+func TestRunWithTracingEmitsProcessEvents(t *testing.T) {
+	dir := t.TempDir()
+	tracePath := filepath.Join(dir, "trace.ndjson")
+	t.Setenv("CERTWARDEN_TRACE_PATH", tracePath)
+	if err := runWithTracing([]string{"migrate", "--data-dir", dir, "--db", filepath.Join(dir, "certwarden.db")}); err != nil {
+		t.Fatalf("runWithTracing: %v", err)
+	}
+	events, err := tracekit.Query(tracekit.QueryFilter{Dir: dir, Event: "process.*"})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("process events = %d, want start+stop", len(events))
+	}
+	for _, event := range events {
+		if event.TraceID == 0 {
+			t.Fatalf("event %s has no trace id", event.Name)
+		}
+		if event.KV["role"] != "warden-server" {
+			t.Fatalf("role = %#v", event.KV["role"])
+		}
+	}
+}
 
 func TestRunMigrateAndBackup(t *testing.T) {
 	dir := t.TempDir()

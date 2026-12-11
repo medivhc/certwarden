@@ -13,10 +13,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
+	"medivhc/tracekit"
+
 	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/tracing"
 )
 
 func setupDataDir(t *testing.T) (*store.SQLiteStore, string) {
@@ -120,6 +124,46 @@ func TestCreateBackupIncludesEncryptedStateButNotMasterKey(t *testing.T) {
 	}
 	if version != 1 {
 		t.Fatalf("snapshot schema version = %d, want 1", version)
+	}
+}
+
+func TestCreateEmitsTraceEvents(t *testing.T) {
+	st, dataDir := setupDataDir(t)
+	traceDir := t.TempDir()
+	rt, err := tracing.Init(tracing.Config{Dir: traceDir, FlushInterval: 5 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("tracing.Init: %v", err)
+	}
+	defer rt.Close()
+
+	out := filepath.Join(t.TempDir(), "backup.tar.gz")
+	if _, err := Create(context.Background(), st, dataDir, out); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := rt.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	events, err := tracekit.Query(tracekit.QueryFilter{Dir: traceDir, Event: "backup.*"})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	var start, done bool
+	for _, event := range events {
+		if event.TraceID == 0 {
+			t.Fatalf("event %s has no trace id", event.Name)
+		}
+		switch event.Name {
+		case "backup.create.start":
+			start = true
+		case "backup.create.done":
+			done = true
+			if event.KV["files"] == nil {
+				t.Fatalf("done event has no file count: %#v", event.KV)
+			}
+		}
+	}
+	if !start || !done {
+		t.Fatalf("missing backup.create events: %+v", events)
 	}
 }
 

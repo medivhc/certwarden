@@ -32,6 +32,7 @@ import (
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -68,7 +69,19 @@ func NewService(s store.Store, master *cryptox.MasterKey, dataDir string) *Servi
 
 // SaveIssued validates an issuance result, encrypts the key, writes immutable
 // files, and switches the current version in one transaction.
-func (s *Service) SaveIssued(ctx context.Context, result *acme.IssueResult, meta IssueMeta) (*model.Certificate, error) {
+func (s *Service) SaveIssued(ctx context.Context, result *acme.IssueResult, meta IssueMeta) (_ *model.Certificate, err error) {
+	ctx, _ = tracing.Start(ctx, "cert.save")
+	tracing.Emit(ctx, tracing.LevelInfo, "cert.save.start",
+		tracing.Str("cert_id", meta.CertificateID),
+		tracing.Str("primary_domain", meta.PrimaryDomain),
+		tracing.Int("names", int64(len(meta.Names))),
+	)
+	defer func() {
+		if err != nil {
+			tracing.EmitError(ctx, "cert.save.error", err, tracing.Str("cert_id", meta.CertificateID))
+		}
+		tracing.End(ctx)
+	}()
 	if s == nil || s.store == nil {
 		return nil, errors.New("certrepo: store is not configured")
 	}
@@ -197,6 +210,12 @@ func (s *Service) SaveIssued(ctx context.Context, result *acme.IssueResult, meta
 	for i := range result.PrivateKeyPEM {
 		result.PrivateKeyPEM[i] = 0
 	}
+	tracing.Emit(ctx, tracing.LevelInfo, "cert.save.done",
+		tracing.Str("cert_id", saved.ID),
+		tracing.Int("version", int64(version)),
+		tracing.Str("primary_domain", saved.PrimaryDomain),
+		tracing.Str("fingerprint_sha256", saved.FingerprintSHA256),
+	)
 	return saved, nil
 }
 
@@ -240,7 +259,22 @@ func (s *Service) ListExpiring(ctx context.Context, before time.Time) ([]*model.
 
 // GC removes old versions according to the retention policy. keep is the total
 // number of versions to keep and is at least 2 (current + previous).
-func (s *Service) GC(ctx context.Context, certID string, keep int) error {
+func (s *Service) GC(ctx context.Context, certID string, keep int) (err error) {
+	ctx, _ = tracing.Start(ctx, "cert.gc")
+	removed := 0
+	defer func() {
+		if err != nil {
+			tracing.EmitError(ctx, "cert.gc.error", err, tracing.Str("cert_id", certID))
+		} else {
+			tracing.Emit(ctx, tracing.LevelInfo, "cert.gc.done",
+				tracing.Str("cert_id", certID),
+				tracing.Int("keep", int64(keep)),
+				tracing.Int("removed", int64(removed)),
+			)
+		}
+		tracing.End(ctx)
+	}()
+	tracing.Emit(ctx, tracing.LevelInfo, "cert.gc.start", tracing.Str("cert_id", certID), tracing.Int("keep", int64(keep)))
 	if keep < 2 {
 		keep = 2
 	}
@@ -267,13 +301,22 @@ func (s *Service) GC(ctx context.Context, certID string, keep int) error {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("certrepo: remove version files %s: %w", dir, err)
 		}
+		removed++
 	}
 	return nil
 }
 
 // BuildBundle assembles the current version and seals its private key for one
 // agent X25519 public key.
-func (s *Service) BuildBundle(ctx context.Context, certID string, recipient [32]byte) (*protocol.Bundle, error) {
+func (s *Service) BuildBundle(ctx context.Context, certID string, recipient [32]byte) (_ *protocol.Bundle, err error) {
+	ctx, _ = tracing.Start(ctx, "bundle.build")
+	tracing.Emit(ctx, tracing.LevelInfo, "bundle.build.start", tracing.Str("cert_id", certID))
+	defer func() {
+		if err != nil {
+			tracing.EmitError(ctx, "bundle.build.error", err, tracing.Str("cert_id", certID))
+		}
+		tracing.End(ctx)
+	}()
 	if s.master == nil {
 		return nil, errors.New("certrepo: master key is not configured")
 	}
@@ -333,6 +376,11 @@ func (s *Service) BuildBundle(ctx context.Context, certID string, recipient [32]
 		return nil, err
 	}
 	bundle.DigestSHA256 = digest
+	tracing.Emit(ctx, tracing.LevelInfo, "bundle.build.done",
+		tracing.Str("cert_id", bundle.CertificateID),
+		tracing.Int("version", int64(bundle.Version)),
+		tracing.Int("names", int64(len(bundle.Names))),
+	)
 	return bundle, nil
 }
 

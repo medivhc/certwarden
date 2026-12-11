@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/medivhc/certwarden/internal/tracing"
 )
 
 // Format identifies the backup manifest schema.
@@ -39,7 +41,19 @@ type Snapshotter interface {
 // Create writes a gzip-compressed tar archive containing a consistent database
 // snapshot, certificate/account/signing-key files, and a checksum manifest. The
 // master key, live database, and staging directory are never included.
-func Create(ctx context.Context, st Snapshotter, dataDir, outPath string) (*Manifest, error) {
+func Create(ctx context.Context, st Snapshotter, dataDir, outPath string) (_ *Manifest, err error) {
+	ctx, _ = tracing.Start(ctx, "backup.create")
+	started := time.Now()
+	tracing.Emit(ctx, tracing.LevelInfo, "backup.create.start",
+		tracing.Str("data_dir", dataDir),
+		tracing.Str("out", filepath.Base(outPath)),
+	)
+	defer func() {
+		if err != nil {
+			tracing.EmitError(ctx, "backup.create.error", err)
+		}
+		tracing.End(ctx)
+	}()
 	if st == nil {
 		return nil, errors.New("backup: snapshotter is required")
 	}
@@ -60,9 +74,13 @@ func Create(ctx context.Context, st Snapshotter, dataDir, outPath string) (*Mani
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	snapshotPath := filepath.Join(tmpDir, "snapshot.db")
+	snapshotStart := time.Now()
+	tracing.Emit(ctx, tracing.LevelInfo, "backup.snapshot.start")
 	if err := st.Snapshot(ctx, snapshotPath); err != nil {
+		tracing.EmitError(ctx, "backup.snapshot.error", err, tracing.Dur("dur", time.Since(snapshotStart)))
 		return nil, fmt.Errorf("backup: snapshot database: %w", err)
 	}
+	tracing.Emit(ctx, tracing.LevelInfo, "backup.snapshot.done", tracing.Dur("dur", time.Since(snapshotStart)))
 
 	entries := []archiveEntry{{name: "snapshot.db", path: snapshotPath}}
 	for _, sub := range []string{"certs", "acme", "token-signing"} {
@@ -129,6 +147,11 @@ func Create(ctx context.Context, st Snapshotter, dataDir, outPath string) (*Mani
 	if err := writeArchive(parent, outPath, entries); err != nil {
 		return nil, err
 	}
+	tracing.Emit(ctx, tracing.LevelInfo, "backup.create.done",
+		tracing.Int("files", int64(len(manifest.Files))),
+		tracing.Int("entries", int64(len(entries))),
+		tracing.Dur("dur", time.Since(started)),
+	)
 	return manifest, nil
 }
 

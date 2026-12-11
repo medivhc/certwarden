@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/medivhc/certwarden/internal/auth"
+	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -49,7 +50,7 @@ func (a *AgentAPI) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/agent/reports", a.Report)
 	mux.HandleFunc("POST /v1/agent/certificates/{certID}/renew-request", a.RequestRenewal)
 	mux.HandleFunc("GET /healthz", a.Healthz)
-	return mux
+	return tracing.Middleware(mux)
 }
 
 // Enroll implements POST /v1/agent/enroll.

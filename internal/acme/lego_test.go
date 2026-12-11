@@ -9,7 +9,48 @@ import (
 
 	"github.com/go-acme/lego/v4/certcrypto"
 	"github.com/medivhc/certwarden/internal/model"
+	"github.com/medivhc/certwarden/internal/tracing"
+	"medivhc/tracekit"
 )
+
+func TestEnsureAccountEmitsTraceError(t *testing.T) {
+	traceDir := t.TempDir()
+	rt, err := tracing.Init(tracing.Config{Dir: traceDir, FlushInterval: 5 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("tracing.Init: %v", err)
+	}
+	defer rt.Close()
+
+	issuer := NewLegoIssuer()
+	if _, err := issuer.EnsureAccount(context.Background(), AccountRequest{Email: "ops@example.com"}); err == nil {
+		t.Fatal("expected EnsureAccount to fail without CAs")
+	}
+	if err := rt.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	events, err := tracekit.Query(tracekit.QueryFilter{Dir: traceDir, Event: "acme.account.ensure*"})
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	var start, failed bool
+	for _, event := range events {
+		if event.TraceID == 0 {
+			t.Fatalf("event %s has no trace id", event.Name)
+		}
+		switch event.Name {
+		case "acme.account.ensure.start":
+			start = true
+		case "acme.account.ensure.error":
+			failed = true
+			if event.KV["error"] == nil {
+				t.Fatalf("error event has no error field: %#v", event.KV)
+			}
+		}
+	}
+	if !start || !failed {
+		t.Fatalf("missing acme.account.ensure events: %+v", events)
+	}
+}
 
 func TestEncodeEABHMAC(t *testing.T) {
 	raw := []byte{0x01, 0x02, 0xff, 0x00, 0x10}
