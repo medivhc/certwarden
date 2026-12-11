@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="certwarden 证书到期看板：只读展示 status.json，无外部依赖。">
+  <title>certwarden · 证书看板</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" role="img" focusable="false">
+          <path d="M16 3l10 4v8c0 6.5-4.2 11.2-10 14-5.8-2.8-10-7.5-10-14V7l10-4z" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M11.5 16.2l3.1 3.2 6.2-6.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <h1>certwarden</h1>
+        <p>证书到期与分发看板 <span class="proto-tag">static prototype</span></p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="meta-stack">
+        <span id="data-age" class="meta-age">等待数据…</span>
+        <span id="generated-at" class="meta-generated">generated_at —</span>
+      </div>
+      <button id="refresh-btn" class="icon-btn" type="button" title="立即刷新 (r)" aria-label="立即刷新">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <button id="theme-btn" class="icon-btn" type="button" title="切换明暗主题" aria-label="切换明暗主题">
+        <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
+
+    <section class="summary-grid" aria-label="证书状态汇总">
+      <button class="stat stat-total" type="button" data-filter="all" aria-pressed="true">
+        <span class="stat-label">证书总数</span>
+        <strong id="stat-total" class="stat-value">—</strong>
+        <span class="stat-hint">全部证书</span>
+      </button>
+      <button class="stat state-ok" type="button" data-filter="ok" aria-pressed="false">
+        <span class="stat-label">健康</span>
+        <strong id="stat-ok" class="stat-value">—</strong>
+        <span class="stat-hint">&gt; 30 天</span>
+      </button>
+      <button class="stat state-warning" type="button" data-filter="warning" aria-pressed="false">
+        <span class="stat-label">关注</span>
+        <strong id="stat-warning" class="stat-value">—</strong>
+        <span class="stat-hint">8–30 天</span>
+      </button>
+      <button class="stat state-critical" type="button" data-filter="critical" aria-pressed="false">
+        <span class="stat-label">严重</span>
+        <strong id="stat-critical" class="stat-value">—</strong>
+        <span class="stat-hint">≤ 7 天</span>
+      </button>
+      <button class="stat state-expired" type="button" data-filter="expired" aria-pressed="false">
+        <span class="stat-label">已过期</span>
+        <strong id="stat-expired" class="stat-value">—</strong>
+        <span class="stat-hint">需要立即处理</span>
+      </button>
+      <button class="stat state-revoked" type="button" data-filter="revoked" aria-pressed="false">
+        <span class="stat-label">已吊销</span>
+        <strong id="stat-revoked" class="stat-value">—</strong>
+        <span class="stat-hint">不再分发</span>
+      </button>
+      <button class="stat state-drift" type="button" data-filter="drift" aria-pressed="false">
+        <span class="stat-label">漂移 / 异常</span>
+        <strong id="stat-drift" class="stat-value">—</strong>
+        <span class="stat-hint">版本或重载异常</span>
+      </button>
+    </section>
+
+    <section class="panel" aria-labelledby="certs-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="certs-title">证书</h2>
+          <p id="cert-caption" class="panel-sub">按紧急程度排序 · 点击行展开分发详情</p>
+        </div>
+        <div class="controls">
+          <label class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/>
+              <path d="M16 16l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <span class="visually-hidden">搜索域名、签发者或 agent</span>
+            <input id="search-input" type="search" placeholder="搜索域名 / 签发者 / agent   /" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="select-label">
+            <span class="visually-hidden">排序方式</span>
+            <select id="sort-select">
+              <option value="urgency">按紧急程度</option>
+              <option value="days">按剩余天数</option>
+              <option value="domain">按域名</option>
+              <option value="expiry">按到期时间</option>
+              <option value="issuer">按签发者</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="chipbar" role="group" aria-label="按状态筛选">
+        <button class="chip is-active" type="button" data-filter="all">全部 <span id="chip-all">0</span></button>
+        <button class="chip" type="button" data-filter="ok">健康 <span id="chip-ok">0</span></button>
+        <button class="chip" type="button" data-filter="warning">关注 <span id="chip-warning">0</span></button>
+        <button class="chip" type="button" data-filter="critical">严重 <span id="chip-critical">0</span></button>
+        <button class="chip" type="button" data-filter="expired">过期 <span id="chip-expired">0</span></button>
+        <button class="chip" type="button" data-filter="revoked">吊销 <span id="chip-revoked">0</span></button>
+        <button class="chip" type="button" data-filter="drift">漂移 <span id="chip-drift">0</span></button>
+      </div>
+
+      <div class="table-wrap" id="cert-table-wrap">
+        <table class="cert-table">
+          <caption class="visually-hidden">证书到期状态，按剩余天数排序</caption>
+          <thead>
+            <tr>
+              <th scope="col">证书 / 域名</th>
+              <th scope="col">状态</th>
+              <th scope="col">剩余</th>
+              <th scope="col">到期日</th>
+              <th scope="col">签发者</th>
+              <th scope="col">版本</th>
+              <th scope="col">分发</th>
+              <th scope="col">最近续期</th>
+            </tr>
+          </thead>
+          <tbody id="cert-body">
+            <tr class="placeholder-row">
+              <td colspan="8">正在读取 status.json…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="cert-empty" class="empty" hidden>
+        <strong>没有匹配的证书</strong>
+        <span>调整搜索词或状态筛选试试。</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="agents-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="agents-title">节点 agent</h2>
+          <p class="panel-sub">最近上报时间与重载状态 · 超过 12 小时未上报标记为离线</p>
+        </div>
+      </div>
+      <div class="table-wrap" id="agent-table-wrap">
+        <table class="agent-table">
+          <caption class="visually-hidden">节点 agent 状态</caption>
+          <thead>
+            <tr>
+              <th scope="col">节点</th>
+              <th scope="col">版本</th>
+              <th scope="col">最后上报</th>
+              <th scope="col">已安装证书</th>
+              <th scope="col">最近重载</th>
+            </tr>
+          </thead>
+          <tbody id="agent-body">
+            <tr class="placeholder-row">
+              <td colspan="5">正在读取 status.json…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="agent-empty" class="empty" hidden>
+        <strong>暂无 agent 上报</strong>
+        <span>agent 完成首次同步后会出现在这里。</span>
+      </div>
+    </section>
+
+    <section class="legend panel-quiet" aria-label="状态图例">
+      <span class="legend-item"><i class="dot state-ok"></i>健康：剩余 &gt; 30 天</span>
+      <span class="legend-item"><i class="dot state-warning"></i>关注：8–30 天</span>
+      <span class="legend-item"><i class="dot state-critical"></i>严重：≤ 7 天</span>
+      <span class="legend-item"><i class="dot state-expired"></i>已过期</span>
+      <span class="legend-item"><i class="dot state-revoked"></i>已吊销</span>
+      <span class="legend-item"><i class="dot state-drift"></i>漂移：agent 版本落后或重载失败</span>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>certwarden dashboard prototype · 只读 status.json · 无外部依赖</span>
+    <span id="footer-state">等待数据</span>
+  </footer>
+</body>
+</html>
