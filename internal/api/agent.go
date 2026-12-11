@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/medivhc/certwarden/internal/auth"
+	"github.com/medivhc/certwarden/internal/health"
+	"github.com/medivhc/certwarden/internal/telemetry"
 	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
@@ -33,11 +35,27 @@ type AgentAPI struct {
 	Enrollment   EnrollmentService
 	Certificates CertificateSource
 	Reports      ReportSink
+
+	// Health answers /readyz. A nil checker reports ready, which keeps the
+	// historical constructor usable in tests.
+	Health *health.Checker
+	// Metrics feeds /metrics and records HTTP request counters. A nil registry
+	// exposes an empty but valid endpoint.
+	Metrics *telemetry.Metrics
 }
 
 // NewAgentAPI constructs the agent-facing handler set.
 func NewAgentAPI(tokens auth.TokenService, enrollment EnrollmentService, certs CertificateSource, reports ReportSink) *AgentAPI {
 	return &AgentAPI{Tokens: tokens, Enrollment: enrollment, Certificates: certs, Reports: reports}
+}
+
+// SetMonitoring wires readiness checks and metrics into the API.
+func (a *AgentAPI) SetMonitoring(checker *health.Checker, metrics *telemetry.Metrics) {
+	if a == nil {
+		return
+	}
+	a.Health = checker
+	a.Metrics = metrics
 }
 
 // Routes returns the agent API mux.
@@ -50,7 +68,22 @@ func (a *AgentAPI) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/agent/reports", a.Report)
 	mux.HandleFunc("POST /v1/agent/certificates/{certID}/renew-request", a.RequestRenewal)
 	mux.HandleFunc("GET /healthz", a.Healthz)
-	return tracing.Middleware(mux)
+
+	checker := a.Health
+	if checker == nil {
+		checker = health.NewChecker()
+	}
+	mux.Handle("GET /readyz", checker)
+
+	metrics := a.Metrics
+	if metrics == nil {
+		metrics = telemetry.NewMetrics()
+	}
+	mux.Handle("GET /metrics", metrics.Handler())
+
+	var handler http.Handler = mux
+	handler = metrics.Middleware(handler)
+	return tracing.Middleware(handler)
 }
 
 // Enroll implements POST /v1/agent/enroll.

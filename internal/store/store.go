@@ -26,6 +26,9 @@ type CertificateVersionInput struct {
 
 // Store is the persistence interface used by server components.
 type Store interface {
+	// Health
+	Ping(ctx context.Context) error
+
 	// Accounts
 	CreateAccount(ctx context.Context, a *model.ACMEAccount) error
 	GetAccount(ctx context.Context, id string) (*model.ACMEAccount, error)
@@ -47,14 +50,25 @@ type Store interface {
 	SetCertificateStatus(ctx context.Context, certID string, status model.CertificateStatus, revokedAt *time.Time) error
 	FindCertificatesForName(ctx context.Context, name string) ([]*model.Certificate, error)
 	ListExpiring(ctx context.Context, before time.Time) ([]*model.Certificate, error)
+	ListCertificates(ctx context.Context) ([]*model.Certificate, error)
+
+	// Renewals
+	CreateRenewal(ctx context.Context, r *model.Renewal) error
+	UpdateRenewal(ctx context.Context, r *model.Renewal) error
+	GetRenewal(ctx context.Context, id string) (*model.Renewal, error)
+	GetActiveRenewal(ctx context.Context, certID string) (*model.Renewal, error)
+	ListDueRenewals(ctx context.Context, before time.Time, limit int) ([]*model.Renewal, error)
+	ListRenewals(ctx context.Context, certID string) ([]*model.Renewal, error)
 
 	// Agents
 	CreateAgent(ctx context.Context, a *model.Agent) error
 	GetAgent(ctx context.Context, id string) (*model.Agent, error)
+	ListAgents(ctx context.Context) ([]*model.Agent, error)
 	CreateGrant(ctx context.Context, g *model.AgentDomainGrant) error
 	ListGrants(ctx context.Context, agentID string) ([]string, error)
 	CreateToken(ctx context.Context, t *model.AgentToken) error
 	UseEnrollToken(ctx context.Context, hash []byte, now time.Time) (*model.Agent, error)
 	RotateRefreshToken(ctx context.Context, oldHash, newHash []byte, now time.Time) (*model.Agent, error)
 	RecordReport(ctx context.Context, r *model.AgentReport) error
+	ListReports(ctx context.Context, certID string) ([]*model.AgentReport, error)
 }

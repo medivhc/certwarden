@@ -1,16 +1,19 @@
-// Package telemetry provides structured logging, metrics registration, and
-// append-only auditing.
+// Package telemetry provides structured logging, Prometheus-compatible
+// metrics, and append-only auditing.
 package telemetry
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
-
-	"github.com/medivhc/certwarden/internal/errs"
 )
 
 // NewLogger builds a slog logger. format is "json" or "text".
@@ -51,8 +54,8 @@ type Auditor interface {
 	Record(ctx context.Context, event AuditEvent) error
 }
 
-// AuditLogger writes audit events through slog until the SQLite audit table is
-// wired in a later work package.
+// AuditLogger writes audit events through slog. A SQLite-backed auditor can be
+// wired in later without changing callers.
 type AuditLogger struct {
 	logger *slog.Logger
 }
@@ -62,31 +65,306 @@ func NewAuditLogger(logger *slog.Logger) *AuditLogger {
 	return &AuditLogger{logger: logger}
 }
 
-// Record implements Auditor.
+// Record implements Auditor. Audit events are emitted at info level so they
+// remain visible even when debug logging is disabled.
 func (a *AuditLogger) Record(ctx context.Context, event AuditEvent) error {
-	return errs.ErrNotImplemented
+	if a == nil {
+		return nil
+	}
+	logger := a.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	at := event.At
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	logger.LogAttrs(ctx, slog.LevelInfo, "audit",
+		slog.Time("at", at.UTC()),
+		slog.String("actor", event.Actor),
+		slog.String("action", event.Action),
+		slog.String("target", event.Target),
+		slog.String("request_id", event.RequestID),
+		slog.String("detail_json", clip(event.DetailJSON, 2048)),
+	)
+	return nil
 }
 
-// Metrics owns the Prometheus registry and convenience observers.
-type Metrics struct{}
+type metricType string
 
-// NewMetrics constructs the metrics recorder.
+const (
+	metricCounter metricType = "counter"
+	metricGauge   metricType = "gauge"
+)
+
+type metricFamily struct {
+	name   string
+	help   string
+	kind   metricType
+	values map[string]float64
+}
+
+// Metrics is a small, dependency-free Prometheus text exposition registry.
+// Keeping the registry small makes the server binary lean; a future migration
+// to client_golang can preserve the public Observe* methods.
+type Metrics struct {
+	mu       sync.RWMutex
+	families map[string]*metricFamily
+}
+
+// NewMetrics constructs an empty metrics registry.
 func NewMetrics() *Metrics {
-	return &Metrics{}
+	return &Metrics{families: make(map[string]*metricFamily)}
 }
 
-// Handler exposes the metrics endpoint.
-func (m *Metrics) Handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, errs.ErrNotImplemented.Error(), http.StatusNotImplemented)
-	})
+func (m *Metrics) family(name, help string, kind metricType) *metricFamily {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.families == nil {
+		m.families = make(map[string]*metricFamily)
+	}
+	fam, ok := m.families[name]
+	if !ok {
+		fam = &metricFamily{name: name, help: help, kind: kind, values: make(map[string]float64)}
+		m.families[name] = fam
+	}
+	return fam
+}
+
+func (m *Metrics) add(name, help string, kind metricType, labels map[string]string, delta float64) {
+	fam := m.family(name, help, kind)
+	if fam == nil {
+		return
+	}
+	m.mu.Lock()
+	fam.values[labelKey(labels)] += delta
+	m.mu.Unlock()
+}
+
+func (m *Metrics) set(name, help string, kind metricType, labels map[string]string, value float64) {
+	fam := m.family(name, help, kind)
+	if fam == nil {
+		return
+	}
+	m.mu.Lock()
+	fam.values[labelKey(labels)] = value
+	m.mu.Unlock()
 }
 
 // ObserveCertificateExpiry records certwarden_certificate_expiry_seconds.
-func (m *Metrics) ObserveCertificateExpiry(certID string, seconds float64) {}
+// domain is the certificate's primary domain.
+func (m *Metrics) ObserveCertificateExpiry(domain string, seconds float64) {
+	m.set("certwarden_certificate_expiry_seconds",
+		"Seconds until the currently issued certificate expires.",
+		metricGauge, map[string]string{"domain": domain}, seconds)
+}
 
 // ObserveRenewal records the result of a renewal attempt.
-func (m *Metrics) ObserveRenewal(result string) {}
+func (m *Metrics) ObserveRenewal(result string) {
+	m.add("certwarden_renewals_total", "Certificate renewal attempts by result.",
+		metricCounter, map[string]string{"result": result}, 1)
+}
+
+// ObserveOrder records an order state transition.
+func (m *Metrics) ObserveOrder(status, challenge string) {
+	m.add("certwarden_orders_total", "ACME orders by status and challenge type.",
+		metricCounter, map[string]string{"status": status, "challenge": challenge}, 1)
+}
+
+// ObserveDistributionRequest records an agent API response code.
+func (m *Metrics) ObserveDistributionRequest(code string) {
+	m.add("certwarden_distribution_requests_total", "Agent distribution API requests by response code.",
+		metricCounter, map[string]string{"code": code}, 1)
+}
+
+// ObserveDNS records a DNS-01 present/cleanup outcome and its duration.
+func (m *Metrics) ObserveDNS(provider, result string, duration time.Duration) {
+	labels := map[string]string{"provider": provider, "result": result}
+	m.add("certwarden_dns_present_total", "DNS-01 present operations by provider and result.",
+		metricCounter, labels, 1)
+	m.set("certwarden_dns_present_seconds", "Last DNS-01 present operation duration in seconds.",
+		metricGauge, labels, duration.Seconds())
+}
+
+// ObserveDashboardPublish records a dashboard publication attempt.
+func (m *Metrics) ObserveDashboardPublish(result string) {
+	m.add("certwarden_dashboard_publish_total", "Dashboard publication attempts by result.",
+		metricCounter, map[string]string{"result": result}, 1)
+}
+
+// SetCertificateTotal records the number of certificates in one lifecycle
+// state.
+func (m *Metrics) SetCertificateTotal(status string, total int) {
+	m.set("certwarden_certificates_total", "Logical certificates by lifecycle status.",
+		metricGauge, map[string]string{"status": status}, float64(total))
+}
+
+// SetAgentLastSeen records an agent's last successful report time.
+func (m *Metrics) SetAgentLastSeen(agent string, at time.Time) {
+	seconds := float64(0)
+	if !at.IsZero() {
+		seconds = float64(at.Unix())
+	}
+	m.set("certwarden_agent_last_seen_seconds", "Unix timestamp of the last agent report.",
+		metricGauge, map[string]string{"agent": agent}, seconds)
+}
+
+// ObserveHealth records a readiness aggregate result.
+func (m *Metrics) ObserveHealth(status string) {
+	m.add("certwarden_health_checks_total", "Readiness checks by aggregate status.",
+		metricCounter, map[string]string{"status": status}, 1)
+}
+
+// ObserveHTTP records one completed HTTP request.
+func (m *Metrics) ObserveHTTP(method string, status int, duration time.Duration) {
+	code := strconv.Itoa(status)
+	labels := map[string]string{"method": method, "code": code}
+	m.add("certwarden_http_requests_total", "HTTP requests by method and status code.",
+		metricCounter, labels, 1)
+	m.set("certwarden_http_request_duration_seconds", "Last HTTP request duration in seconds.",
+		metricGauge, labels, duration.Seconds())
+}
+
+// Middleware records request counts and durations. It is safe on a nil
+// registry.
+func (m *Metrics) Middleware(next http.Handler) http.Handler {
+	if next == nil {
+		next = http.NotFoundHandler()
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		m.ObserveHTTP(r.Method, rec.status, time.Since(start))
+	})
+}
+
+// Handler exposes the metrics endpoint in Prometheus text format.
+func (m *Metrics) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.Method == http.MethodHead {
+			return
+		}
+		_, _ = io.WriteString(w, m.Render())
+	})
+}
+
+// Render returns the current metrics exposition. It is deterministic (families
+// and label sets are sorted) so tests can assert on the output.
+func (m *Metrics) Render() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	names := make([]string, 0, len(m.families))
+	for name := range m.families {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		fam := m.families[name]
+		if fam == nil {
+			continue
+		}
+		labelSets := make([]string, 0, len(fam.values))
+		for labels := range fam.values {
+			labelSets = append(labelSets, labels)
+		}
+		sort.Strings(labelSets)
+		help := strings.ReplaceAll(fam.help, "\n", " ")
+		fmt.Fprintf(&b, "# HELP %s %s\n", fam.name, help)
+		fmt.Fprintf(&b, "# TYPE %s %s\n", fam.name, fam.kind)
+		for _, labels := range labelSets {
+			value := fam.values[labels]
+			if labels == "" {
+				fmt.Fprintf(&b, "%s %s\n", fam.name, formatFloat(value))
+			} else {
+				fmt.Fprintf(&b, "%s{%s} %s\n", fam.name, labels, formatFloat(value))
+			}
+		}
+	}
+	m.mu.RUnlock()
+	return b.String()
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	if r.wrote {
+		return
+	}
+	r.status = code
+	r.wrote = true
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(body []byte) (int, error) {
+	if !r.wrote {
+		r.WriteHeader(http.StatusOK)
+	}
+	return r.ResponseWriter.Write(body)
+}
+
+func (r *statusRecorder) Flush() {
+	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+func labelKey(labels map[string]string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf(`%s="%s"`, key, escapeLabel(labels[key])))
+	}
+	return strings.Join(parts, ",")
+}
+
+func escapeLabel(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, "\n", `\n`)
+	value = strings.ReplaceAll(value, `"`, `\"`)
+	return value
+}
+
+func formatFloat(value float64) string {
+	return strconv.FormatFloat(value, 'g', -1, 64)
+}
+
+func clip(value string, limit int) string {
+	if limit <= 0 || len(value) <= limit {
+		return value
+	}
+	return value[:limit]
+}
 
 // Discard is a no-op writer used by tests and CLI dry-runs.
 var Discard io.Writer = io.Discard

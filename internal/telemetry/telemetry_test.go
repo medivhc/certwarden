@@ -1,0 +1,86 @@
+package telemetry
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMetricsRenderIsDeterministic(t *testing.T) {
+	m := NewMetrics()
+	m.ObserveRenewal("failed")
+	m.ObserveRenewal("succeeded")
+	m.ObserveRenewal("succeeded")
+	m.ObserveCertificateExpiry("example.com", 3600)
+	m.ObserveOrder("valid", "dns-01")
+
+	out := m.Render()
+	for _, want := range []string{
+		"# HELP certwarden_renewals_total Certificate renewal attempts by result.",
+		"# TYPE certwarden_renewals_total counter",
+		`certwarden_renewals_total{result="succeeded"} 2`,
+		`certwarden_renewals_total{result="failed"} 1`,
+		`certwarden_certificate_expiry_seconds{domain="example.com"} 3600`,
+		`certwarden_orders_total{challenge="dns-01",status="valid"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Render missing %q\n%s", want, out)
+		}
+	}
+	if again := m.Render(); again != out {
+		t.Fatal("Render is not deterministic")
+	}
+}
+
+func TestMetricsHandlerAndMiddleware(t *testing.T) {
+	m := NewMetrics()
+	h := m.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/agent/reports", nil))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := m.Render(); !strings.Contains(got, `certwarden_http_requests_total{code="201",method="POST"} 1`) {
+		t.Fatalf("middleware metric missing:\n%s", got)
+	}
+
+	rec = httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain; version=0.0.4") {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	if !strings.Contains(rec.Body.String(), "certwarden_http_requests_total") {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/metrics", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /metrics status = %d, want 405", rec.Code)
+	}
+}
+
+func TestMetricsLabelEscaping(t *testing.T) {
+	m := NewMetrics()
+	m.SetAgentLastSeen(`edge"1\west`, time.Unix(1700000000, 0))
+	out := m.Render()
+	want := `certwarden_agent_last_seen_seconds{agent="edge\"1\\west"} 1.7e+09`
+	if !strings.Contains(out, want) {
+		t.Fatalf("escaped label missing %q:\n%s", want, out)
+	}
+}
+
+func TestNilMetricsIsSafe(t *testing.T) {
+	var m *Metrics
+	m.ObserveRenewal("x")
+	if out := m.Render(); out != "" {
+		t.Fatalf("nil Render = %q", out)
+	}
+}

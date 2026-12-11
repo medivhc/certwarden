@@ -1,51 +1,653 @@
 // Package renewal schedules certificate renewal using expiry windows and ARI.
+//
+// The scheduler has two responsibilities:
+//
+//   - scan active certificates and create at most one active renewal row per
+//     certificate (scheduled / running);
+//   - execute due renewals by issuing a fresh certificate and persisting it as
+//     the next immutable version.
+//
+// The actual persistence is delegated to a CertificateSaver so this package
+// stays independent from the on-disk certificate layout. In production the
+// saver is *certrepo.Service.
 package renewal
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
-	"github.com/medivhc/certwarden/internal/errs"
+	"github.com/medivhc/certwarden/internal/certrepo"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/tracing"
+	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
-// Scheduler scans certificates and enqueues renewal work.
-type Scheduler struct {
-	store  store.Store
-	issuer acme.Issuer
-	before time.Duration
-	now    func() time.Time
+const (
+	defaultBefore          = 30 * 24 * time.Hour
+	defaultCheckInterval   = 5 * time.Minute
+	defaultRequestCooldown = 24 * time.Hour
+	defaultKeyType         = protocol.KeyTypeECDSAP256
+	defaultChallenge       = protocol.ChallengeDNS01
+	maxRenewalError        = 2000
+)
+
+var (
+	// ErrRateLimited is returned when an agent asks to renew a healthy
+	// certificate again inside the request cooldown window.
+	ErrRateLimited = errors.New("renewal: agent renewal request rate limited")
+	// ErrNoCertificateSaver is returned when a renewal cannot persist its new
+	// version.
+	ErrNoCertificateSaver = errors.New("renewal: certificate saver is not configured")
+	// ErrInactiveCertificate is returned when a renewal targets a certificate
+	// that is no longer active.
+	ErrInactiveCertificate = errors.New("renewal: certificate is not active")
+)
+
+// CertificateSaver persists an issued certificate as a new version. It is
+// implemented by *certrepo.Service.
+type CertificateSaver interface {
+	SaveIssued(ctx context.Context, result *acme.IssueResult, meta certrepo.IssueMeta) (*model.Certificate, error)
 }
 
-// NewScheduler constructs a renewal scheduler.
-func NewScheduler(s store.Store, issuer acme.Issuer, before time.Duration) *Scheduler {
-	return &Scheduler{store: s, issuer: issuer, before: before, now: time.Now}
+// CertificateGC optionally removes old versions after a successful renewal.
+type CertificateGC interface {
+	GC(ctx context.Context, certID string, keep int) error
 }
+
+// ARIProvider supplies the ACME Renewal Information suggested window. The
+// scheduler falls back to the expiry/proportional window when it is nil.
+type ARIProvider interface {
+	RenewalWindow(ctx context.Context, cert *model.Certificate, names []string) (start time.Time, err error)
+}
+
+// Metrics is the subset of telemetry.Metrics used by the scheduler.
+type Metrics interface {
+	ObserveRenewal(result string)
+}
+
+// Options configures the renewal scheduler. Zero values receive safe defaults.
+type Options struct {
+	// Before is the renewal lead time. Defaults to 30 days.
+	Before time.Duration
+	// CheckInterval is the scan cadence used by Run. Defaults to 5 minutes.
+	CheckInterval time.Duration
+	// RetryBackoff is the failure retry schedule. Defaults to 15m, 1h, 6h, 24h.
+	RetryBackoff []time.Duration
+	// RequestCooldown limits agent-triggered renewals for healthy certificates.
+	RequestCooldown time.Duration
+	// KeyType is used when a certificate row has no explicit key type.
+	KeyType protocol.KeyType
+	// Challenge selects DNS-01 or HTTP-01 for automatic orders.
+	Challenge protocol.ChallengeType
+	// DNSProvider names the configured provider for DNS-01.
+	DNSProvider string
+	// AccountID selects a specific CA account; empty uses the issuer default.
+	AccountID string
+	// Saver persists issued versions. Execute requires it.
+	Saver CertificateSaver
+	// GC is optional post-renewal version cleanup.
+	GC CertificateGC
+	// Metrics receives renewal counters.
+	Metrics Metrics
+	// ARI optionally supplies RFC 9773 suggested windows.
+	ARI ARIProvider
+	// Logger receives scheduler diagnostics. Nil uses slog.Default().
+	Logger *slog.Logger
+	// Now is injectable for deterministic tests.
+	Now func() time.Time
+}
+
+// Scheduler scans certificates and executes due renewal work.
+type Scheduler struct {
+	store           store.Store
+	issuer          acme.Issuer
+	before          time.Duration
+	checkInterval   time.Duration
+	retryBackoff    []time.Duration
+	requestCooldown time.Duration
+	keyType         protocol.KeyType
+	challenge       protocol.ChallengeType
+	dnsProvider     string
+	accountID       string
+	saver           CertificateSaver
+	gc              CertificateGC
+	metrics         Metrics
+	ari             ARIProvider
+	logger          *slog.Logger
+	now             func() time.Time
+}
+
+// NewScheduler constructs a renewal scheduler with the historical signature.
+func NewScheduler(s store.Store, issuer acme.Issuer, before time.Duration) *Scheduler {
+	return NewSchedulerWithOptions(s, issuer, Options{Before: before})
+}
+
+// NewSchedulerWithOptions constructs a fully configured scheduler.
+func NewSchedulerWithOptions(s store.Store, issuer acme.Issuer, opts Options) *Scheduler {
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	before := opts.Before
+	if before <= 0 {
+		before = defaultBefore
+	}
+	interval := opts.CheckInterval
+	if interval <= 0 {
+		interval = defaultCheckInterval
+	}
+	backoff := append([]time.Duration(nil), opts.RetryBackoff...)
+	if len(backoff) == 0 {
+		backoff = []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
+	}
+	cooldown := opts.RequestCooldown
+	if cooldown <= 0 {
+		cooldown = defaultRequestCooldown
+	}
+	keyType := opts.KeyType
+	if keyType == "" {
+		keyType = defaultKeyType
+	}
+	challenge := opts.Challenge
+	if challenge == "" {
+		challenge = defaultChallenge
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Scheduler{
+		store:           s,
+		issuer:          issuer,
+		before:          before,
+		checkInterval:   interval,
+		retryBackoff:    backoff,
+		requestCooldown: cooldown,
+		keyType:         keyType,
+		challenge:       challenge,
+		dnsProvider:     opts.DNSProvider,
+		accountID:       opts.AccountID,
+		saver:           opts.Saver,
+		gc:              opts.GC,
+		metrics:         opts.Metrics,
+		ari:             opts.ARI,
+		logger:          logger,
+		now:             now,
+	}
+}
+
+// SetClock replaces the scheduler clock. It is primarily useful in tests.
+func (s *Scheduler) SetClock(now func() time.Time) {
+	if now != nil {
+		s.now = now
+	}
+}
+
+// SetCertificateSaver wires the persistence layer after construction.
+func (s *Scheduler) SetCertificateSaver(saver CertificateSaver) { s.saver = saver }
+
+// SetMetrics wires renewal metrics after construction.
+func (s *Scheduler) SetMetrics(metrics Metrics) { s.metrics = metrics }
+
+// SetARI wires an ARI provider after construction.
+func (s *Scheduler) SetARI(ari ARIProvider) { s.ari = ari }
 
 // Run scans until the context is canceled.
 func (s *Scheduler) Run(ctx context.Context) error {
-	return errs.ErrNotImplemented
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := s.runOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		s.logger.Warn("renewal: initial scan failed", "error", err)
+	}
+	ticker := time.NewTicker(s.checkInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := s.runOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				s.logger.Warn("renewal: scan failed", "error", err)
+			}
+		}
+	}
 }
 
-// Tick performs one scan at the supplied time.
+func (s *Scheduler) runOnce(ctx context.Context) error {
+	now := s.now().UTC()
+	var errs []error
+	if err := s.Tick(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
+	if err := s.ProcessDue(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// Tick performs one scan at the supplied time. Certificates inside the lead
+// window get one scheduled renewal; the partial unique index guarantees that
+// repeated scans cannot enqueue duplicates.
 func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
-	return errs.ErrNotImplemented
+	if s == nil || s.store == nil {
+		return errors.New("renewal: store is not configured")
+	}
+	if now.IsZero() {
+		now = s.now().UTC()
+	}
+	ctx, _ = tracing.Start(ctx, "renewal.tick")
+	defer tracing.End(ctx)
+	certs, err := s.store.ListExpiring(ctx, now.Add(s.before))
+	if err != nil {
+		return fmt.Errorf("renewal: list expiring certificates: %w", err)
+	}
+	var errs []error
+	for _, cert := range certs {
+		if cert == nil || cert.Status != model.CertificateActive {
+			continue
+		}
+		due, err := s.ARIDecision(ctx, cert.ID)
+		if err != nil {
+			// A broken ARI response must not block the normal expiry fallback.
+			s.logger.Warn("renewal: ARI decision failed", "cert_id", cert.ID, "error", err)
+			due = s.fallbackDue(cert)
+		}
+		if due.After(now) {
+			continue
+		}
+		trigger := model.RenewalTriggerScheduler
+		if s.ari != nil {
+			trigger = model.RenewalTriggerARI
+		}
+		if _, err := s.Schedule(ctx, cert.ID, trigger, now); err != nil {
+			errs = append(errs, fmt.Errorf("renewal: schedule %s: %w", cert.ID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Schedule creates a renewal row, relying on the partial unique index to avoid
-// duplicate active renewals.
+// duplicate active renewals. If a scheduled/running renewal already exists it
+// is returned unchanged, making Schedule idempotent.
 func (s *Scheduler) Schedule(ctx context.Context, certID string, trigger model.RenewalTrigger, at time.Time) (*model.Renewal, error) {
-	return nil, errs.ErrNotImplemented
+	if s == nil || s.store == nil {
+		return nil, errors.New("renewal: store is not configured")
+	}
+	if strings.TrimSpace(certID) == "" {
+		return nil, errors.New("renewal: certificate id is required")
+	}
+	cert, err := s.store.GetCertificate(ctx, certID)
+	if err != nil {
+		return nil, fmt.Errorf("renewal: load certificate %s: %w", certID, err)
+	}
+	if cert.Status != model.CertificateActive {
+		return nil, fmt.Errorf("%w: %s", ErrInactiveCertificate, certID)
+	}
+	existing, err := s.store.GetActiveRenewal(ctx, certID)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("renewal: check active renewal: %w", err)
+	}
+	now := s.now().UTC()
+	if at.IsZero() {
+		at = now
+	}
+	r := &model.Renewal{
+		ID:            newRenewalID(),
+		CertificateID: certID,
+		Trigger:       trigger,
+		Status:        model.RenewalScheduled,
+		ScheduledAt:   at.UTC(),
+		CreatedAt:     now,
+	}
+	if err := s.store.CreateRenewal(ctx, r); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			// A concurrent scanner won the race; return the active row.
+			if active, activeErr := s.store.GetActiveRenewal(ctx, certID); activeErr == nil {
+				return active, nil
+			}
+		}
+		return nil, fmt.Errorf("renewal: create renewal: %w", err)
+	}
+	tracing.Emit(ctx, tracing.LevelInfo, "renewal.scheduled",
+		tracing.Str("cert_id", certID),
+		tracing.Str("trigger", string(trigger)),
+		tracing.Str("renewal_id", r.ID),
+	)
+	return r, nil
 }
 
-// RequestFromAgent handles an agent-triggered early renewal request.
+// RequestFromAgent handles an agent-triggered early renewal request. A healthy
+// certificate can only be requested once per cooldown window; critical
+// certificates (<= 7 days) bypass the cooldown so operators are not blocked by
+// an earlier request.
 func (s *Scheduler) RequestFromAgent(ctx context.Context, certID, agentID, reason string, daysLeft int) (*model.Renewal, error) {
-	return nil, errs.ErrNotImplemented
+	if s == nil || s.store == nil {
+		return nil, errors.New("renewal: store is not configured")
+	}
+	cert, err := s.store.GetCertificate(ctx, certID)
+	if err != nil {
+		return nil, fmt.Errorf("renewal: load certificate %s: %w", certID, err)
+	}
+	if cert.Status != model.CertificateActive {
+		return nil, fmt.Errorf("%w: %s", ErrInactiveCertificate, certID)
+	}
+	now := s.now().UTC()
+	if daysLeft <= 0 {
+		daysLeft = int(cert.NotAfter.Sub(now).Hours() / 24)
+	}
+	active, err := s.store.GetActiveRenewal(ctx, certID)
+	if err == nil {
+		return active, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("renewal: check active renewal: %w", err)
+	}
+	if daysLeft > 7 {
+		history, err := s.store.ListRenewals(ctx, certID)
+		if err != nil {
+			return nil, fmt.Errorf("renewal: list renewal history: %w", err)
+		}
+		for _, prior := range history {
+			if prior.Trigger != model.RenewalTriggerAgent {
+				continue
+			}
+			if now.Sub(prior.CreatedAt) < s.requestCooldown {
+				return nil, fmt.Errorf("%w: cert=%s last_request=%s", ErrRateLimited, certID, prior.CreatedAt.Format(time.RFC3339))
+			}
+			break
+		}
+	}
+	r, err := s.Schedule(ctx, certID, model.RenewalTriggerAgent, now)
+	if err != nil {
+		return nil, err
+	}
+	s.logger.Info("renewal: agent request accepted",
+		"cert_id", certID,
+		"agent_id", agentID,
+		"days_left", daysLeft,
+		"reason", clip(reason, 200),
+		"renewal_id", r.ID,
+	)
+	return r, nil
 }
 
-// ARIDecision returns the next ARI-recommended renewal time.
+// ARIDecision returns the next ARI-recommended renewal time. Without an ARI
+// provider it falls back to max(30 days, one third of certificate lifetime)
+// before NotAfter.
 func (s *Scheduler) ARIDecision(ctx context.Context, certID string) (time.Time, error) {
-	return time.Time{}, errs.ErrNotImplemented
+	if s == nil || s.store == nil {
+		return time.Time{}, errors.New("renewal: store is not configured")
+	}
+	cert, err := s.store.GetCertificate(ctx, certID)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("renewal: load certificate %s: %w", certID, err)
+	}
+	if s.ari != nil {
+		names, err := s.store.ListCertificateNames(ctx, certID)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("renewal: load names: %w", err)
+		}
+		start, err := s.ari.RenewalWindow(ctx, cert, names)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if start.IsZero() {
+			return time.Time{}, errors.New("renewal: ARI returned an empty window")
+		}
+		return start.UTC(), nil
+	}
+	return s.fallbackDue(cert), nil
+}
+
+func (s *Scheduler) fallbackDue(cert *model.Certificate) time.Time {
+	lead := s.before
+	if cert != nil && cert.NotAfter.After(cert.NotBefore) {
+		if third := cert.NotAfter.Sub(cert.NotBefore) / 3; third > lead {
+			lead = third
+		}
+	}
+	if cert == nil {
+		return s.now().UTC()
+	}
+	return cert.NotAfter.Add(-lead).UTC()
+}
+
+// ProcessDue executes every scheduled renewal whose time has arrived.
+func (s *Scheduler) ProcessDue(ctx context.Context, now time.Time) error {
+	if s == nil || s.store == nil {
+		return errors.New("renewal: store is not configured")
+	}
+	if now.IsZero() {
+		now = s.now().UTC()
+	}
+	due, err := s.store.ListDueRenewals(ctx, now, 100)
+	if err != nil {
+		return fmt.Errorf("renewal: list due renewals: %w", err)
+	}
+	var errs []error
+	for _, r := range due {
+		if err := s.Execute(ctx, r.ID); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Execute runs one renewal: mark running, issue a replacement certificate,
+// persist it as the next version, and record the outcome. Failures schedule a
+// retry according to the configured backoff.
+func (s *Scheduler) Execute(ctx context.Context, renewalID string) (err error) {
+	if s == nil || s.store == nil {
+		return errors.New("renewal: store is not configured")
+	}
+	r, err := s.store.GetRenewal(ctx, renewalID)
+	if err != nil {
+		return fmt.Errorf("renewal: load renewal %s: %w", renewalID, err)
+	}
+	switch r.Status {
+	case model.RenewalSucceeded, model.RenewalFailed, model.RenewalSkipped:
+		return nil
+	}
+	now := s.now().UTC()
+	if r.ScheduledAt.After(now) {
+		return nil
+	}
+	cert, err := s.store.GetCertificate(ctx, r.CertificateID)
+	if err != nil {
+		return s.fail(ctx, r, now, fmt.Errorf("load certificate: %w", err))
+	}
+	if cert.Status != model.CertificateActive {
+		r.Status = model.RenewalSkipped
+		r.FinishedAt = &now
+		r.Error = "certificate is not active"
+		if updateErr := s.store.UpdateRenewal(ctx, r); updateErr != nil {
+			return fmt.Errorf("renewal: mark skipped: %w", updateErr)
+		}
+		return nil
+	}
+	names, err := s.store.ListCertificateNames(ctx, r.CertificateID)
+	if err != nil {
+		return s.fail(ctx, r, now, fmt.Errorf("load certificate names: %w", err))
+	}
+	if len(names) == 0 {
+		names = []string{cert.PrimaryDomain}
+	}
+	if s.issuer == nil {
+		return s.fail(ctx, r, now, errors.New("issuer is not configured"))
+	}
+	if s.saver == nil {
+		return s.fail(ctx, r, now, ErrNoCertificateSaver)
+	}
+
+	started := now
+	r.Status = model.RenewalRunning
+	r.StartedAt = &started
+	r.FinishedAt = nil
+	r.Error = ""
+	if err := s.store.UpdateRenewal(ctx, r); err != nil {
+		return fmt.Errorf("renewal: mark running: %w", err)
+	}
+	ctx, _ = tracing.Start(ctx, "renewal.execute")
+	defer tracing.End(ctx)
+	tracing.Emit(ctx, tracing.LevelInfo, "renewal.execute.start",
+		tracing.Str("cert_id", r.CertificateID),
+		tracing.Str("renewal_id", r.ID),
+		tracing.Str("trigger", string(r.Trigger)),
+		tracing.Int("names", int64(len(names))),
+	)
+
+	keyType := cert.KeyType
+	if keyType == "" {
+		keyType = s.keyType
+	}
+	result, issueErr := s.issuer.Issue(ctx, acme.IssueRequest{
+		AccountID:      s.accountID,
+		Names:          names,
+		KeyType:        keyType,
+		Challenge:      s.challenge,
+		DNSProvider:    s.dnsProvider,
+		IdempotencyKey: r.ID,
+	})
+	if issueErr != nil {
+		return s.fail(ctx, r, s.now().UTC(), fmt.Errorf("issue: %w", issueErr))
+	}
+	saved, saveErr := s.saver.SaveIssued(ctx, result, certrepo.IssueMeta{
+		CertificateID: cert.ID,
+		PrimaryDomain: cert.PrimaryDomain,
+		Names:         names,
+		KeyType:       keyType,
+	})
+	if saveErr != nil {
+		return s.fail(ctx, r, s.now().UTC(), fmt.Errorf("save version: %w", saveErr))
+	}
+	finished := s.now().UTC()
+	r.Status = model.RenewalSucceeded
+	r.FinishedAt = &finished
+	r.Error = ""
+	if err := s.store.UpdateRenewal(ctx, r); err != nil {
+		return fmt.Errorf("renewal: mark succeeded: %w", err)
+	}
+	if s.metrics != nil {
+		s.metrics.ObserveRenewal(string(model.RenewalSucceeded))
+	}
+	if s.gc != nil {
+		if gcErr := s.gc.GC(ctx, cert.ID, 3); gcErr != nil {
+			s.logger.Warn("renewal: version GC failed", "cert_id", cert.ID, "error", gcErr)
+		}
+	}
+	tracing.Emit(ctx, tracing.LevelInfo, "renewal.execute.done",
+		tracing.Str("cert_id", saved.ID),
+		tracing.Str("renewal_id", r.ID),
+		tracing.Int("version", int64(saved.CurrentVersion)),
+		tracing.Str("fingerprint_sha256", saved.FingerprintSHA256),
+	)
+	return nil
+}
+
+func (s *Scheduler) fail(ctx context.Context, r *model.Renewal, now time.Time, cause error) error {
+	if r == nil {
+		return cause
+	}
+	if ctx.Err() != nil {
+		// A shutdown is not a certificate failure. Leave the renewal scheduled
+		// so the next process can pick it up immediately.
+		updateCtx := context.WithoutCancel(ctx)
+		r.Status = model.RenewalScheduled
+		r.StartedAt = nil
+		r.ScheduledAt = now
+		r.Error = clip("interrupted: "+cause.Error(), maxRenewalError)
+		if err := s.store.UpdateRenewal(updateCtx, r); err != nil {
+			s.logger.Warn("renewal: reset after interruption failed", "renewal_id", r.ID, "error", err)
+		}
+		return ctx.Err()
+	}
+	r.Status = model.RenewalFailed
+	finished := now
+	r.FinishedAt = &finished
+	r.Error = clip(cause.Error(), maxRenewalError)
+	if err := s.store.UpdateRenewal(ctx, r); err != nil {
+		return fmt.Errorf("renewal: mark failed: %w (original: %v)", err, cause)
+	}
+	if s.metrics != nil {
+		s.metrics.ObserveRenewal(string(model.RenewalFailed))
+	}
+	tracing.EmitError(ctx, "renewal.execute.error", cause,
+		tracing.Str("cert_id", r.CertificateID),
+		tracing.Str("renewal_id", r.ID),
+	)
+	s.logger.Warn("renewal failed", "cert_id", r.CertificateID, "renewal_id", r.ID, "error", cause)
+
+	// Schedule a retry unless the certificate is already expired. The failed
+	// row no longer occupies the unique active slot.
+	cert, err := s.store.GetCertificate(ctx, r.CertificateID)
+	if err == nil && cert.Status == model.CertificateActive && cert.NotAfter.After(now) {
+		delay := s.retryDelay(ctx, r.CertificateID)
+		if _, retryErr := s.Schedule(ctx, r.CertificateID, r.Trigger, now.Add(delay)); retryErr != nil {
+			s.logger.Warn("renewal: schedule retry failed", "cert_id", r.CertificateID, "error", retryErr)
+		}
+	}
+	return cause
+}
+
+func (s *Scheduler) retryDelay(ctx context.Context, certID string) time.Duration {
+	history, err := s.store.ListRenewals(ctx, certID)
+	if err != nil {
+		return s.retryBackoff[0]
+	}
+	failures := 0
+	for _, prior := range history {
+		switch prior.Status {
+		case model.RenewalFailed:
+			failures++
+		case model.RenewalSucceeded, model.RenewalSkipped:
+			return s.backoffFor(failures)
+		}
+	}
+	if failures == 0 {
+		failures = 1
+	}
+	return s.backoffFor(failures)
+}
+
+func (s *Scheduler) backoffFor(failures int) time.Duration {
+	if len(s.retryBackoff) == 0 {
+		return 15 * time.Minute
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	if failures > len(s.retryBackoff) {
+		failures = len(s.retryBackoff)
+	}
+	return s.retryBackoff[failures-1]
+}
+
+func newRenewalID() string {
+	var raw [10]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Sprintf("ren_%d", time.Now().UnixNano())
+	}
+	return "ren_" + hex.EncodeToString(raw[:])
+}
+
+func clip(value string, limit int) string {
+	if limit <= 0 || len(value) <= limit {
+		return value
+	}
+	return value[:limit]
 }
