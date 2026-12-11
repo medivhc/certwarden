@@ -10,6 +10,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      PROMETHEUS_VERSION: "3.17.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -23,9 +25,11 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./...
       - name: Installer smoke test
-        run: make install-test
+        run: bash deploy/tests/install-smoke.sh
       - name: Product drill
-        run: make product-drill
+        run: bash deploy/drill.sh
+      - name: Prometheus rules
+        run: make prometheus-check
 
   image:
     runs-on: ubuntu-latest

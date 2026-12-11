@@ -225,9 +225,10 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 
 ```bash
 make check                 # gofmt + vet + go test
+make deploy-check          # 完整门禁：安装器 + drill + Prometheus 规则
 make install-test          # 安装器 staging 端到端（无需 root）
 make product-drill         # 部署 + 签发/续期/备份/恢复全链路
-make prometheus-check      # promtool 规则校验（可选）
+make prometheus-check      # promtool 规则校验（自动下载固定版本）
 make build                 # bin/warden-server、bin/warden-agent
 docker build --build-arg VERSION=$(git describe --tags --always) -t certwarden:$(git describe --tags --always) .
 
