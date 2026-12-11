@@ -24,6 +24,8 @@ jobs:
         run: go test -race -count=1 ./...
       - name: Installer smoke test
         run: make install-test
+      - name: Product drill
+        run: make product-drill
 
   image:
     runs-on: ubuntu-latest

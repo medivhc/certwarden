@@ -3,7 +3,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test docker clean
+.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill prometheus-check docker clean
 
 all: check build
 
@@ -37,6 +37,16 @@ check: fmt-check vet test
 
 install-test:
 	bash deploy/tests/install-smoke.sh
+
+product-drill:
+	bash deploy/drill.sh
+
+prometheus-check:
+	@if command -v promtool >/dev/null 2>&1; then \
+		promtool check rules deploy/prometheus/certwarden.rules.yaml; \
+	else \
+		echo "promtool not found; skipping promtool check"; \
+	fi
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t certwarden:$(VERSION) .

@@ -2,11 +2,12 @@
 
 本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
 
-> **实现状态**：`serve`、`warden-agent` 仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`alert-test` 已实现。请以 release notes 为准，先在 staging 跑通。
+> **实现状态**：`serve`、`warden-agent` 仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 已实现。请以 release notes 为准，先在 staging 跑通。
 
 ```text
 deploy/
 ├── install.sh                # 安装/升级/回滚/doctor
+├── drill.sh                  # 一键部署 + 签发/续期/恢复全链路演练
 ├── caddy/
 │   └── certwarden.caddy      # 反代片段模板
 ├── docker/
@@ -17,6 +18,9 @@ deploy/
 │   ├── agent.yaml            # agent 目标配置
 │   ├── backup.env.example
 │   └── restore-drill.env.example
+├── prometheus/
+│   ├── certwarden.rules.yaml # Prometheus 告警规则
+│   └── README.md             # 抓取示例、指标清单、Alertmanager 路由
 ├── scripts/
 │   ├── certwarden-backup.sh
 │   └── certwarden-restore-drill.sh
@@ -180,6 +184,18 @@ sudo warden-server doctor \
 
 两者都以非零退出码表示失败，可直接接入 CI/发布门禁。`CERTWARDEN_ROOT` 模式下跳过 systemd 检查。
 
+## 3.1 全链路演练
+
+```bash
+# 隔离目录：签发 -> 续期 -> 备份 -> 恢复 -> 校验
+warden-server drill --work-dir /var/tmp/cw-drill --keep
+
+# 一键部署 + 演练（无需 root）
+deploy/drill.sh --stage /var/tmp/cw-drill --json
+```
+
+drill 使用本地临时 CA，验证真实的 `certrepo`、`renewal`、`backup`、`recovery` 路径；不访问公网 ACME。完整说明见 `docs/DEPLOY.md` §6.6。
+
 ## 4. 告警自检
 
 `alert-test` 会同步发送一条合成事件，直接暴露 webhook 的鉴权、网络和格式问题：
@@ -197,11 +213,21 @@ warden-server alert-test \
 
 生产配置仍使用 `server.yaml` 的 `alerts` 段；字段和 payload 见 `docs/DEPLOY.md` 第 5 章。
 
+## 4.1 Prometheus 规则
+
+```bash
+promtool check rules deploy/prometheus/certwarden.rules.yaml
+```
+
+抓取 `/metrics`、blackbox `/readyz`、指标清单、告警说明和 Alertmanager 路由示例见 [`prometheus/README.md`](prometheus/README.md)。`make prometheus-check` 会在本机有 `promtool` 时校验规则。
+
 ## 5. 升级检查与发布
 
 ```bash
 make check                 # gofmt + vet + go test
 make install-test          # 安装器 staging 端到端（无需 root）
+make product-drill         # 部署 + 签发/续期/备份/恢复全链路
+make prometheus-check      # promtool 规则校验（可选）
 make build                 # bin/warden-server、bin/warden-agent
 docker build --build-arg VERSION=$(git describe --tags --always) -t certwarden:$(git describe --tags --always) .
 

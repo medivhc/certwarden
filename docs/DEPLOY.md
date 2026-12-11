@@ -18,12 +18,13 @@
 | `warden-server restore-drill` | 已实现 | 恢复到临时目录并验证证书可用，结束后清理 |
 | `warden-server verify` | 已实现 | 校验 DB、证书文件、私钥解密、SAN、链、有效期 |
 | `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB/证书、配置、备份时效、磁盘 |
+| `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成告警，验证 webhook 鉴权/网络/格式 |
 | `warden-server version` | 已实现 | 打印构建版本（`-ldflags -X main.version`） |
 | `warden-server serve` | 骨架 | 目标形态见本手册；上线前以 release notes 为准 |
 | `warden-agent run/enroll/...` | 骨架 | 同上 |
 
-因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练和续期失败告警是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
+因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练、全链路 drill 和续期失败告警是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
 
 ---
 
@@ -51,6 +52,8 @@ git clone https://github.com/medivhc/certwarden.git
 cd certwarden
 make check          # gofmt + vet + go test
 make build          # 输出 bin/warden-server、bin/warden-agent
+make install-test   # 安装器 staging 端到端（无需 root）
+make product-drill  # 一键部署 + 签发/续期/备份/恢复全链路演练
 # 或直接：
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-server ./cmd/warden-server
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-agent  ./cmd/warden-agent
@@ -856,6 +859,23 @@ curl -fsS https://warden.example.com/readyz
 - 看板不是唯一告警通道；Prometheus 指标应接 Alertmanager；
 - 关键指标：证书剩余天数、续期失败次数、ACME 错误率、agent 离线数、备份年龄、最近一次恢复演练结果。
 
+`/metrics` 使用 Prometheus 文本格式。仓库提供可直接加载的告警规则与抓取示例：
+
+```bash
+# Prometheus 规则
+deploy/prometheus/certwarden.rules.yaml
+
+# 抓取/blackbox/Alertmanager 示例与指标清单
+deploy/prometheus/README.md
+
+# 如果本机有 promtool
+promtool check rules deploy/prometheus/certwarden.rules.yaml
+```
+
+规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。
+
+当前 `serve` 仍为骨架，部分业务指标（订单、DNS、分发、看板）尚未接到调度器；规则可安全加载，待对应子系统接线后自动生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
+
 ### 6.4 日志与审计
 
 - 服务日志进 journald：`journalctl -u certwarden-server -f`；
@@ -908,6 +928,32 @@ sudo /usr/local/lib/certwarden/versions/warden-server-<version>-<sum> verify \
   --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
 ```
 
+### 6.6 全链路产品演练（drill）
+
+发布前或每季度用一条命令验证“安装 → 签发 → 续期 → 备份 → 恢复 → 校验”：
+
+```bash
+# 临时 staging：构建、安装、doctor、drill，成功后自动清理
+deploy/drill.sh
+
+# 保留现场，便于检查备份和恢复目录
+deploy/drill.sh --stage /var/tmp/cw-drill --json
+
+# 只用已安装的二进制在隔离目录演练（不碰生产数据）
+sudo warden-server drill --work-dir /var/tmp/cw-drill --keep
+```
+
+`deploy/drill.sh` 不要求 root、systemd、Caddy、DNS 或公网 ACME：它在 staging 根目录执行 `install.sh install --no-start` 和 `install.sh doctor`，再用已安装的 `warden-server drill` 跑完整生命周期。
+
+`warden-server drill` 使用本地临时 CA，签发一张 5 天期证书，然后由真实续期调度器续到 90 天，生成备份并恢复到第二目录，最后用 master key 校验私钥、SAN、链和有效期。它验证的是仓库内真实的 `certrepo`、`renewal`、`backup`、`recovery` 实现，而不是 mock HTTP 接口。
+
+注意：
+
+- drill 会写入指定的 `--work-dir`；自动创建的临时目录成功后删除，失败时保留便于排障；
+- 显式 `--work-dir` 永不自动删除；
+- 不要把 drill 证书导入生产信任链；它只用于验证产品链路；
+- 真实 ACME/DNS 链路仍需在 staging 用真实域名和凭据验证。
+
 ---
 
 ## 7. 安全清单
@@ -926,6 +972,7 @@ sudo /usr/local/lib/certwarden/versions/warden-server-<version>-<sum> verify \
 - [ ] 日志、审计、看板中无敏感材料；
 - [ ] `deploy/install.sh doctor` 与 `warden-server doctor` 均通过；
 - [ ] 升级前备份、升级后 `verify`/doctor 已纳入流程，回滚路径已演练；
+- [ ] `deploy/drill.sh` 或 `warden-server drill` 已通过，`/metrics` 告警规则已加载；
 - [ ] Caddy 片段已 `caddy validate`，8443 仍只监听 `127.0.0.1`；
 - [ ] 灾难恢复手册已实际演练，而不是只读文档。
 
@@ -971,6 +1018,13 @@ warden-server doctor --data-dir /var/lib/certwarden \
 # 安装后自检（资产层 + 数据层）
 sudo deploy/install.sh doctor
 
+# 全链路演练（本地 CA，隔离目录）
+warden-server drill
+deploy/drill.sh --stage /var/tmp/cw-drill
+
+# 查看 Prometheus 规则
+less deploy/prometheus/certwarden.rules.yaml
+
 # 告警自检（dry-run 只打印 payload）
 warden-server alert-test --dry-run
 warden-server alert-test --url https://ntfy.example.com/certwarden \
@@ -980,6 +1034,8 @@ warden-server alert-test --url https://ntfy.example.com/certwarden \
 warden-server version
 warden-agent version
 ```
+
+完整命令、flag、退出码和 JSON 输出见 [`CLI.md`](CLI.md)。
 
 ---
 
@@ -1016,6 +1072,10 @@ warden-agent version
 - `deploy/README.md`：安装器、systemd、容器、脚本和示例配置清单
 - `deploy/install.sh`：一键安装/升级/回滚/doctor
 - `deploy/caddy/certwarden.caddy`：反代片段
+- `deploy/drill.sh`：一键部署 + 全链路演练
+- `deploy/prometheus/certwarden.rules.yaml`：Prometheus 告警规则
+- `docs/CLI.md`：CLI 完整使用手册
+- `internal/drill`：离线签发/续期/恢复演练实现
 - `internal/recovery` 恢复/校验实现与测试
 - `internal/alerts` webhook 实现与测试
 - `internal/config/alerts.go` 告警配置装配

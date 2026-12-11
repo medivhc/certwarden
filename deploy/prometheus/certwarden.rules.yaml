@@ -1,0 +1,184 @@
+# Prometheus alerting rules for certwarden.
+#
+# Load this file from prometheus.yml:
+#
+#   rule_files:
+#     - /etc/prometheus/rules/certwarden.rules.yaml
+#
+# Metric names come from internal/telemetry. Rules that depend on a metric the
+# current serve skeleton does not emit yet are marked "wired: pending" in
+# deploy/prometheus/README.md; they are safe to load and will start working as
+# soon as the corresponding subsystem publishes the series.
+groups:
+  - name: certwarden-availability
+    rules:
+      - alert: CertwardenServerDown
+        expr: up{job="certwarden"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: certwarden
+          component: availability
+        annotations:
+          summary: "certwarden server 无法抓取"
+          description: "Prometheus 连续 5 分钟无法抓取 {{ $labels.instance }}（job=certwarden）。检查进程、systemd unit 和 :8443 监听。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#61-健康检查"
+
+      - alert: CertwardenMetricsAbsent
+        expr: absent(up{job="certwarden"})
+        for: 10m
+        labels:
+          severity: warning
+          service: certwarden
+          component: availability
+        annotations:
+          summary: "certwarden 抓取目标不存在"
+          description: "Prometheus 中没有 job=certwarden 的目标，可能是服务发现或 scrape 配置错误。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/deploy/prometheus/README.md"
+
+      - alert: CertwardenReadinessFailing
+        expr: probe_success{job="certwarden-readyz"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: certwarden
+          component: availability
+        annotations:
+          summary: "certwarden /readyz 未就绪"
+          description: "blackbox 探测 {{ $labels.instance }} 连续 5 分钟失败；优先检查 SQLite、master key 和依赖状态。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#61-健康检查"
+
+      - alert: CertwardenHTTP5xxRatio
+        expr: |
+          sum(rate(certwarden_http_requests_total{code=~"5.."}[5m]))
+            /
+          clamp_min(sum(rate(certwarden_http_requests_total[5m])), 0.001)
+            > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          service: certwarden
+          component: api
+        annotations:
+          summary: "certwarden HTTP 5xx 比例超过 5%"
+          description: "过去 5 分钟 5xx 比例持续高于 5%（当前 {{ $value | humanizePercentage }}）。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/CLI.md"
+
+  - name: certwarden-certificates
+    rules:
+      - alert: CertwardenCertificateExpiringSoon
+        expr: |
+          certwarden_certificate_expiry_seconds < 14 * 24 * 3600
+            and
+          certwarden_certificate_expiry_seconds >= 3 * 24 * 3600
+        for: 1h
+        labels:
+          severity: warning
+          service: certwarden
+          component: certificate
+        annotations:
+          summary: "证书将在 14 天内到期：{{ $labels.domain }}"
+          description: "{{ $labels.domain }} 剩余 {{ $value | humanizeDuration }}。确认续期任务已排队，且 ACME/DNS 凭据可用。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#62-证书与续期"
+
+      - alert: CertwardenCertificateExpiryCritical
+        expr: certwarden_certificate_expiry_seconds < 3 * 24 * 3600
+        for: 15m
+        labels:
+          severity: critical
+          service: certwarden
+          component: certificate
+        annotations:
+          summary: "证书将在 3 天内到期或已过期：{{ $labels.domain }}"
+          description: "{{ $labels.domain }} 剩余 {{ $value | humanizeDuration }}。立即检查续期失败原因并准备手工重签。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#62-证书与续期"
+
+      - alert: CertwardenRenewalFailure
+        expr: increase(certwarden_renewals_total{result="failed"}[1h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          service: certwarden
+          component: renewal
+        annotations:
+          summary: "certwarden 续期失败"
+          description: "过去 1 小时出现 {{ $value | humanize }} 次续期失败。查看服务日志中的 renewal_id 和 webhook 告警。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
+
+      - alert: CertwardenRenewalFailureRepeated
+        expr: increase(certwarden_renewals_total{result="failed"}[6h]) >= 3
+        for: 10m
+        labels:
+          severity: critical
+          service: certwarden
+          component: renewal
+        annotations:
+          summary: "certwarden 连续多次续期失败"
+          description: "6 小时内至少 3 次续期失败，可能影响多张证书。检查 ACME 账户、DNS provider、出站网络和 rate limit。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
+
+  - name: certwarden-acme
+    rules:
+      - alert: CertwardenOrderFailures
+        expr: increase(certwarden_orders_total{status=~"invalid|failed|error"}[1h]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: certwarden
+          component: acme
+        annotations:
+          summary: "certwarden ACME 订单失败"
+          description: "过去 1 小时出现 {{ $value | humanize }} 个失败订单（status={{ $labels.status }}，challenge={{ $labels.challenge }}）。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
+
+      - alert: CertwardenDNSFailures
+        expr: increase(certwarden_dns_present_total{result=~"error|failed"}[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: certwarden
+          component: dns
+        annotations:
+          summary: "certwarden DNS-01 操作失败"
+          description: "provider={{ $labels.provider }} 在 15 分钟内出现 DNS-01 失败；检查 API token、zone 权限和传播延迟。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
+
+  - name: certwarden-distribution
+    rules:
+      - alert: CertwardenDistributionErrors
+        expr: increase(certwarden_distribution_requests_total{code=~"5.."}[10m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          service: certwarden
+          component: distribution
+        annotations:
+          summary: "agent 分发 API 返回 5xx"
+          description: "过去 10 分钟 agent 拉取证书出现 5xx，节点可能无法更新证书。检查数据库、master key 和磁盘空间。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#62-证书与续期"
+
+      - alert: CertwardenAgentStale
+        expr: time() - certwarden_agent_last_seen_seconds > 900
+        for: 15m
+        labels:
+          severity: warning
+          service: certwarden
+          component: agent
+        annotations:
+          summary: "agent 超过 15 分钟未上报：{{ $labels.agent }}"
+          description: "agent {{ $labels.agent }} 最后上报时间已超过 15 分钟；检查节点网络、token 轮换和 agent 日志。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#12-节点-agent"
+
+  - name: certwarden-dashboard
+    rules:
+      - alert: CertwardenDashboardPublishFailed
+        expr: increase(certwarden_dashboard_publish_total{result=~"error|failed"}[1h]) > 0
+        for: 10m
+        labels:
+          severity: warning
+          service: certwarden
+          component: dashboard
+        annotations:
+          summary: "certwarden 看板发布失败"
+          description: "过去 1 小时看板静态页发布失败 {{ $value | humanize }} 次；看板数据可能已过期。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#63-看板与监控"

@@ -39,8 +39,17 @@ sudo deploy/install.sh upgrade --binary /tmp/warden-server   # 自动备份 + ve
 sudo deploy/install.sh rollback
 ```
 
+- 全链路演练（本地 CA，隔离目录）：
+
+```bash
+warden-server drill                    # 签发 -> 续期 -> 备份 -> 恢复 -> 校验
+deploy/drill.sh --stage /tmp/cw-drill  # 一键部署 + 演练（无需 root）
+```
+
 - 裸机 systemd、Docker Compose、备份/演练脚本与示例配置见 [`deploy/README.md`](deploy/README.md)。
 - 完整部署、备份、恢复演练、续期失败告警与故障排查见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
+- CLI 完整命令、flag、退出码与 JSON 输出见 [`docs/CLI.md`](docs/CLI.md)。
+- `/metrics` 抓取、Prometheus 告警规则与 Alertmanager 路由见 [`deploy/prometheus/README.md`](deploy/prometheus/README.md)。
 
 ## 运维
 
@@ -58,6 +67,9 @@ warden-server verify --data-dir /var/lib/certwarden --master-key /etc/certwarden
 
 # 安装后自检
 warden-server doctor --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
+
+# 全链路演练（不碰生产数据）
+warden-server drill
 
 # 告警自检
 warden-server alert-test --dry-run
