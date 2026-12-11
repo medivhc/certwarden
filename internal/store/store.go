@@ -4,13 +4,32 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/model"
 )
 
+// Errors returned by Store implementations.
+var (
+	ErrNotFound = errors.New("store: not found")
+	ErrConflict = errors.New("store: conflict")
+)
+
+// CertificateVersionInput couples a new immutable version with the logical
+// certificate metadata required when the certificate is first created.
+type CertificateVersionInput struct {
+	Certificate *model.Certificate
+	Names       []string
+	Version     *model.CertificateVersion
+}
+
 // Store is the persistence interface used by server components.
 type Store interface {
+	// Accounts
+	CreateAccount(ctx context.Context, a *model.ACMEAccount) error
+	GetAccount(ctx context.Context, id string) (*model.ACMEAccount, error)
+
 	// Orders
 	CreateOrder(ctx context.Context, o *model.Order) error
 	UpdateOrder(ctx context.Context, o *model.Order) error
@@ -18,16 +37,23 @@ type Store interface {
 	ListRunnableOrders(ctx context.Context, limit int) ([]*model.Order, error)
 
 	// Certificates
+	SaveCertificateVersion(ctx context.Context, in CertificateVersionInput) (*model.Certificate, error)
 	SaveVersion(ctx context.Context, v *model.CertificateVersion) (*model.Certificate, error)
 	GetCertificate(ctx context.Context, id string) (*model.Certificate, error)
 	GetCurrentVersion(ctx context.Context, certID string) (*model.CertificateVersion, error)
+	ListVersions(ctx context.Context, certID string) ([]*model.CertificateVersion, error)
+	DeleteVersion(ctx context.Context, versionID string) error
+	ListCertificateNames(ctx context.Context, certID string) ([]string, error)
+	SetCertificateStatus(ctx context.Context, certID string, status model.CertificateStatus, revokedAt *time.Time) error
 	FindCertificatesForName(ctx context.Context, name string) ([]*model.Certificate, error)
 	ListExpiring(ctx context.Context, before time.Time) ([]*model.Certificate, error)
 
 	// Agents
 	CreateAgent(ctx context.Context, a *model.Agent) error
 	GetAgent(ctx context.Context, id string) (*model.Agent, error)
+	CreateGrant(ctx context.Context, g *model.AgentDomainGrant) error
 	ListGrants(ctx context.Context, agentID string) ([]string, error)
+	CreateToken(ctx context.Context, t *model.AgentToken) error
 	UseEnrollToken(ctx context.Context, hash []byte, now time.Time) (*model.Agent, error)
 	RotateRefreshToken(ctx context.Context, oldHash, newHash []byte, now time.Time) (*model.Agent, error)
 	RecordReport(ctx context.Context, r *model.AgentReport) error
