@@ -30,6 +30,15 @@ make build          # bin/warden-server、bin/warden-agent
 make docker         # 多角色容器镜像
 ```
 
+- 一键安装/升级/回滚/自检：
+
+```bash
+sudo deploy/install.sh install --domain warden.example.com --binary bin/warden-server
+sudo deploy/install.sh doctor
+sudo deploy/install.sh upgrade --binary /tmp/warden-server   # 自动备份 + verify 门禁 + 失败回滚
+sudo deploy/install.sh rollback
+```
+
 - 裸机 systemd、Docker Compose、备份/演练脚本与示例配置见 [`deploy/README.md`](deploy/README.md)。
 - 完整部署、备份、恢复演练、续期失败告警与故障排查见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 
@@ -46,6 +55,9 @@ warden-server restore --backup certwarden.tar.gz --data-dir /var/lib/certwarden 
 
 # 单独校验当前数据目录
 warden-server verify --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
+
+# 安装后自检
+warden-server doctor --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
 
 # 告警自检
 warden-server alert-test --dry-run

@@ -876,6 +876,7 @@ WHERE c.status = 'active'
   2. 打包 `snapshot.db`、`certs/`、`acme/`、`token-signing/`（可选）、`meta.json`、manifest（版本/校验和）；
   3. **不打包** `master.key`；备份包用 age/restic 加密后异地存放。
 - 恢复：`warden-server restore --backup <tar.gz> --data-dir <dir> --master-key <key>` 会安全解包、校验 manifest、激活数据库、按需重写绝对路径并自动验证；也可在临时目录执行 `warden-server restore-drill --backup <tar.gz> --master-key <key>`，校验所有 current version 的证书/私钥/SAN/链/有效期后自动清理。
+- 安装与自检：`deploy/install.sh` 负责用户/目录/权限、systemd、Caddy 片段和版本化升级/回滚；`warden-server doctor` 与 `deploy/install.sh doctor` 提供数据层和资产层自检，均以非零退出码表示失败。
 - `warden-server verify` 可单独复核 DB 完整性、schema、证书文件存在性、指纹/序列号/SAN 匹配、私钥解密与链签名。
 - 每季度演练一次，并保留 JSON 报告；恢复后 agent 会按 ETag 重新拉取（无需手动通知）。
 - 可复制的 systemd、Docker Compose、备份/演练脚本与示例配置见 `deploy/README.md`；完整运维手册见 `docs/DEPLOY.md`。

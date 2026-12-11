@@ -1,11 +1,14 @@
 # certwarden 部署工件
 
-本目录提供可复制的 systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
+本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
 
-> **实现状态**：`serve`、`warden-agent` 仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`alert-test` 已实现。请以 release notes 为准，先在 staging 跑通。
+> **实现状态**：`serve`、`warden-agent` 仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`alert-test` 已实现。请以 release notes 为准，先在 staging 跑通。
 
 ```text
 deploy/
+├── install.sh                # 安装/升级/回滚/doctor
+├── caddy/
+│   └── certwarden.caddy      # 反代片段模板
 ├── docker/
 │   ├── compose.yaml          # 服务端 + 可选 agent profile
 │   └── entrypoint.sh         # 按 CERTWARDEN_ROLE 选择二进制
@@ -18,6 +21,8 @@ deploy/
 │   ├── certwarden-backup.sh
 │   └── certwarden-restore-drill.sh
 ├── secrets/                  # 本地密钥，git 忽略
+├── tests/
+│   └── install-smoke.sh      # 无 root 的安装器端到端测试
 └── systemd/
     ├── certwarden-server.service
     ├── certwarden-agent.service
@@ -25,7 +30,34 @@ deploy/
     └── certwarden-restore-drill.{service,timer}
 ```
 
+## 0. 一键安装（推荐）
+
+```bash
+make check build
+sudo deploy/install.sh install --domain warden.example.com --binary bin/warden-server
+sudo deploy/install.sh doctor
+```
+
+安装器会创建服务账户与目录、生成/保留 master key、渲染 `server.yaml`、把二进制放进 `/usr/local/lib/certwarden/versions/` 并链接到 `/usr/local/bin`、安装 systemd unit 与 timer、安装备份/演练脚本、写入 Caddy 片段并执行 `migrate`。
+
+```bash
+# 只落盘不启动；或预演
+sudo deploy/install.sh install --domain warden.example.com --no-start
+sudo deploy/install.sh install --domain warden.example.com --dry-run
+
+# 同时装 agent
+sudo deploy/install.sh install --domain warden.example.com --agent-binary bin/warden-agent
+
+# 升级 / 回滚
+sudo deploy/install.sh upgrade --binary /tmp/warden-server
+sudo deploy/install.sh rollback
+```
+
+`CERTWARDEN_ROOT=/tmp/stage` 可把文件布局落到临时根目录（跳过 systemd/Caddy 动作），用于测试与打包。
+
 ## 1. 裸机 systemd
+
+> 已用 `install.sh install` 时无需重复本节；以下用于手工部署或审阅安装器行为。
 
 ```bash
 # 二进制
@@ -42,8 +74,8 @@ sudo useradd --system --gid certwarden --home-dir /var/lib/certwarden \
 sudo install -d -m 0750 -o root -g certwarden /etc/certwarden
 sudo install -d -m 0700 -o root -g root       /etc/certwarden/secrets
 sudo install -m 0640 -o root -g certwarden deploy/examples/server.yaml /etc/certwarden/server.yaml
-# 或者从离线保管介质恢复已有 master key；首次生成见 docs/DEPLOY.md §2.3。
-# 注意：已有加密数据时不要重新生成，否则旧私钥无法解密。
+# 仅全新安装：从离线保管介质恢复已有 master key；已有加密数据时不要重新生成，
+# 否则旧私钥无法解密。
 sudo sh -c 'head -c 32 /dev/urandom | base64 > /etc/certwarden/master.key'
 sudo chown root:root /etc/certwarden/master.key
 sudo chmod 0600 /etc/certwarden/master.key
@@ -135,7 +167,20 @@ docker compose exec server warden-server restore-drill \
   --master-key /run/secrets/master_key --json
 ```
 
-## 3. 告警自检
+## 3. 安装后自检
+
+```bash
+sudo deploy/install.sh doctor     # 目录/unit/脚本/Caddy/磁盘 + 数据层
+sudo warden-server doctor \
+  --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key \
+  --config /etc/certwarden/server.yaml \
+  --backup-dir /var/backups/certwarden
+```
+
+两者都以非零退出码表示失败，可直接接入 CI/发布门禁。`CERTWARDEN_ROOT` 模式下跳过 systemd 检查。
+
+## 4. 告警自检
 
 `alert-test` 会同步发送一条合成事件，直接暴露 webhook 的鉴权、网络和格式问题：
 
@@ -152,10 +197,14 @@ warden-server alert-test \
 
 生产配置仍使用 `server.yaml` 的 `alerts` 段；字段和 payload 见 `docs/DEPLOY.md` 第 5 章。
 
-## 4. 升级检查
+## 5. 升级检查与发布
 
 ```bash
 make check                 # gofmt + vet + go test
+make install-test          # 安装器 staging 端到端（无需 root）
 make build                 # bin/warden-server、bin/warden-agent
 docker build --build-arg VERSION=$(git describe --tags --always) -t certwarden:$(git describe --tags --always) .
+
+# 生产升级（自动预备份、verify 门禁、失败自动回滚）
+sudo deploy/install.sh upgrade --binary bin/warden-server
 ```
