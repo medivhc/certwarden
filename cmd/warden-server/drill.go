@@ -22,10 +22,10 @@ func runDrill(args []string) error {
 	keep := fs.Bool("keep", false, "keep an automatically created work directory")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	if *domain == "" {
-		return errors.New("drill: --domain must not be empty")
+		return usageErr("drill: --domain must not be empty")
 	}
 
 	started := time.Now()

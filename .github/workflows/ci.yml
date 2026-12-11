@@ -26,6 +26,18 @@ jobs:
         run: make install-test
       - name: Product drill
         run: make product-drill
+      - name: Recovery drill
+        run: make recovery-drill
+      - name: Release bundle
+        run: |
+          make release VERSION="ci-${GITHUB_SHA::12}" \
+            RELEASE_OUT="$RUNNER_TEMP/certwarden-release" \
+            RELEASE_FLAGS="--skip-tests"
+          cd "$RUNNER_TEMP/certwarden-release"
+          sha256sum -c SHA256SUMS
+          tar -xzf "certwarden-ci-${GITHUB_SHA::12}-linux-amd64.tar.gz"
+          "./certwarden-ci-${GITHUB_SHA::12}-linux-amd64/bin/warden-server" version
+          "./certwarden-ci-${GITHUB_SHA::12}-linux-amd64/bin/warden-agent" version
 
   image:
     runs-on: ubuntu-latest

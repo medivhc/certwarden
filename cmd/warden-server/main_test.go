@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,5 +59,31 @@ func TestRunMigrateAndBackup(t *testing.T) {
 func TestRunBackupRequiresOutput(t *testing.T) {
 	if err := runBackup([]string{"--data-dir", t.TempDir()}); err == nil {
 		t.Fatal("expected error without --out")
+	}
+}
+
+func TestUsageErrorsAreClassified(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"unknown"},
+		{"backup"},
+		{"restore"},
+		{"restore-drill"},
+		{"version", "extra"},
+	} {
+		err := run(args)
+		var usage *usageError
+		if !errors.As(err, &usage) {
+			t.Fatalf("run(%v) = %v, want usageError", args, err)
+		}
+	}
+}
+
+func TestCommandHelpExitsCleanly(t *testing.T) {
+	if err := run([]string{"backup", "-h"}); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("backup -h = %v, want flag.ErrHelp", err)
+	}
+	if err := run([]string{"version", "-h"}); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("version -h = %v, want flag.ErrHelp", err)
 	}
 }

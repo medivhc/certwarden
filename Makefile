@@ -3,7 +3,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill prometheus-check docker clean
+.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill release prometheus-check docker clean
 
 all: check build
 
@@ -40,6 +40,17 @@ install-test:
 
 product-drill:
 	bash deploy/drill.sh
+
+recovery-drill:
+	@GO="$(GO)" bash deploy/recovery-drill.sh $(RECOVERY_DRILL_FLAGS)
+
+RELEASE_OUT ?= dist
+RELEASE_TARGETS ?= linux/amd64 linux/arm64
+RELEASE_FLAGS ?=
+
+release:
+	@GO="$(GO)" bash deploy/release.sh --version "$(VERSION)" --out "$(RELEASE_OUT)" \
+		--targets "$(RELEASE_TARGETS)" $(RELEASE_FLAGS)
 
 prometheus-check:
 	@if command -v promtool >/dev/null 2>&1; then \

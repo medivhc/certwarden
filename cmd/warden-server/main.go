@@ -44,12 +44,28 @@ reserved (not implemented):
 
 Run 'warden-server <command> -h' for command-specific flags.`
 
+// usageError marks command-line mistakes so main can exit 2 instead of 1.
+type usageError struct{ err error }
+
+func (e *usageError) Error() string { return e.err.Error() }
+func (e *usageError) Unwrap() error { return e.err }
+
+func wrapUsage(err error) error { return &usageError{err: err} }
+
+func usageErr(format string, args ...any) error {
+	return wrapUsage(fmt.Errorf(format, args...))
+}
+
 func main() {
 	if err := runWithTracing(os.Args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			os.Exit(0)
 		}
 		fmt.Fprintf(os.Stderr, "warden-server: %v\n", err)
+		var usage *usageError
+		if errors.As(err, &usage) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -73,7 +89,7 @@ func runWithTracing(args []string) error {
 func run(args []string) error {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, usage)
-		return errors.New("missing command")
+		return usageErr("missing command")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -98,12 +114,19 @@ func run(args []string) error {
 	case "drill":
 		return runDrill(args[1:])
 	case "version":
+		fs := flag.NewFlagSet("version", flag.ContinueOnError)
+		if err := fs.Parse(args[1:]); err != nil {
+			return wrapUsage(err)
+		}
+		if fs.NArg() > 0 {
+			return usageErr("version: unexpected arguments: %v", fs.Args())
+		}
 		fmt.Printf("warden-server %s\n", version)
 		return nil
 	case "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard", "audit":
 		return errs.ErrNotImplemented
 	default:
-		return fmt.Errorf("unknown command %q (run 'warden-server help')", args[0])
+		return usageErr("unknown command %q (run 'warden-server help')", args[0])
 	}
 }
 
@@ -111,7 +134,7 @@ func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	_ = fs.String("config", "/etc/certwarden/server.yaml", "path to server.yaml")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	return errs.ErrNotImplemented
 }
@@ -121,7 +144,7 @@ func runMigrate(args []string) error {
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")
 	dbPath := fs.String("db", "", "database path (default <data-dir>/certwarden.db)")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	path := *dbPath
 	if path == "" {
@@ -145,10 +168,10 @@ func runBackup(args []string) error {
 	dbPath := fs.String("db", "", "database path (default <data-dir>/certwarden.db)")
 	out := fs.String("out", "", "output .tar.gz path")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	if *out == "" {
-		return errors.New("backup: --out is required")
+		return usageErr("backup: --out is required")
 	}
 	path := *dbPath
 	if path == "" {
