@@ -6,7 +6,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/medivhc/certwarden/internal/errs"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
@@ -74,27 +73,4 @@ type Account struct {
 // AccountManager ensures a CA account exists before an order is submitted.
 type AccountManager interface {
 	EnsureAccount(ctx context.Context, req AccountRequest) (*Account, error)
-}
-
-// LegoIssuer implements Issuer and AccountManager using go-acme/lego/v4.
-type LegoIssuer struct{}
-
-// NewLegoIssuer constructs a lego-backed issuer.
-func NewLegoIssuer() *LegoIssuer {
-	return &LegoIssuer{}
-}
-
-// Issue implements Issuer.
-func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (*IssueResult, error) {
-	return nil, errs.ErrNotImplemented
-}
-
-// Revoke implements Issuer.
-func (l *LegoIssuer) Revoke(ctx context.Context, cert *model.Certificate, reason RevocationReason) error {
-	return errs.ErrNotImplemented
-}
-
-// EnsureAccount implements AccountManager.
-func (l *LegoIssuer) EnsureAccount(ctx context.Context, req AccountRequest) (*Account, error) {
-	return nil, errs.ErrNotImplemented
 }

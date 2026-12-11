@@ -4,6 +4,8 @@ package dns
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/errs"
@@ -53,15 +55,53 @@ type ManualDNSProvider interface {
 	Continue(orderID string) error
 }
 
+// ErrProviderNotFound is returned when a provider name is not registered.
+var ErrProviderNotFound = fmt.Errorf("dns: provider not configured")
+
 // Factory resolves a provider name to a configured implementation.
-type Factory struct{}
+type Factory struct {
+	mu      sync.RWMutex
+	configs map[string]ProviderConfig
+}
 
 // NewFactory constructs a provider factory.
 func NewFactory() *Factory {
-	return &Factory{}
+	return &Factory{configs: make(map[string]ProviderConfig)}
 }
 
-// NewProvider creates a provider from configuration.
+// Register adds or replaces a provider configuration.
+func (f *Factory) Register(cfg ProviderConfig) error {
+	if cfg.Name == "" {
+		return fmt.Errorf("dns: provider name is required")
+	}
+	switch cfg.Kind {
+	case ProviderManual, ProviderCloudflare, ProviderRFC2136, ProviderACMEDNS, ProviderExec:
+	default:
+		return fmt.Errorf("dns: unsupported provider kind %q", cfg.Kind)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.configs == nil {
+		f.configs = make(map[string]ProviderConfig)
+	}
+	f.configs[cfg.Name] = cfg
+	return nil
+}
+
+// Resolve implements the ACME issuer's DNSProviderResolver contract.
+func (f *Factory) Resolve(ctx context.Context, name string) (DNSProvider, error) {
+	f.mu.RLock()
+	cfg, ok := f.configs[name]
+	f.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrProviderNotFound, name)
+	}
+	return f.NewProvider(ctx, cfg)
+}
+
+// NewProvider creates a provider from configuration. The concrete provider
+// constructors land with the DNS provider implementations; this package fixes
+// the factory boundary and registration path used by the ACME issuer.
 func (f *Factory) NewProvider(ctx context.Context, cfg ProviderConfig) (DNSProvider, error) {
 	return nil, errs.ErrNotImplemented
 }
