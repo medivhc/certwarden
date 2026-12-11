@@ -43,7 +43,7 @@ func runWithTracing(args []string) error {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: warden-server <serve|migrate|verify|backup|restore|restore-drill|alert-test|version|keys|dns|domain|agent|issue|order|cert|dashboard|audit>")
+		return errors.New("usage: warden-server <serve|migrate|verify|backup|restore|restore-drill|alert-test|doctor|version|keys|dns|domain|agent|issue|order|cert|dashboard|audit>")
 	}
 	switch args[0] {
 	case "serve":
@@ -60,6 +60,8 @@ func run(args []string) error {
 		return runRestoreDrill(args[1:])
 	case "alert-test":
 		return runAlertTest(args[1:])
+	case "doctor":
+		return runDoctor(args[1:])
 	case "version":
 		fmt.Printf("warden-server %s\n", version)
 		return nil

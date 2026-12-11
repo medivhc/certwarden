@@ -1,0 +1,33 @@
+# certwarden reverse proxy.
+#
+# install.sh renders this file to /etc/caddy/certwarden.caddy and appends
+# `import /etc/caddy/certwarden.caddy` to /etc/caddy/Caddyfile. Caddy obtains
+# and renews the public TLS certificate automatically.
+#
+# The warden-server listener stays on 127.0.0.1:8443; only Caddy is exposed.
+
+__DOMAIN__ {
+	encode zstd gzip
+
+	__TLS_EMAIL__
+
+	reverse_proxy 127.0.0.1:8443 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/certwarden-access.log {
+			roll_size 10MiB
+			roll_keep 10
+		}
+	}
+}
