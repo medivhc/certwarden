@@ -2,12 +2,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
+	"github.com/medivhc/certwarden/internal/backup"
 	"github.com/medivhc/certwarden/internal/errs"
+	"github.com/medivhc/certwarden/internal/store"
 )
 
 func main() {
@@ -24,7 +28,11 @@ func run(args []string) error {
 	switch args[0] {
 	case "serve":
 		return runServe(args[1:])
-	case "migrate", "verify", "backup", "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard", "audit":
+	case "migrate":
+		return runMigrate(args[1:])
+	case "backup":
+		return runBackup(args[1:])
+	case "verify", "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard", "audit":
 		return errs.ErrNotImplemented
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
@@ -38,4 +46,58 @@ func runServe(args []string) error {
 		return err
 	}
 	return errs.ErrNotImplemented
+}
+
+func runMigrate(args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")
+	dbPath := fs.String("db", "", "database path (default <data-dir>/certwarden.db)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	path := *dbPath
+	if path == "" {
+		path = filepath.Join(*dataDir, "certwarden.db")
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := st.Migrate(context.Background()); err != nil {
+		return err
+	}
+	fmt.Printf("migrated %s\n", path)
+	return nil
+}
+
+func runBackup(args []string) error {
+	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")
+	dbPath := fs.String("db", "", "database path (default <data-dir>/certwarden.db)")
+	out := fs.String("out", "", "output .tar.gz path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *out == "" {
+		return errors.New("backup: --out is required")
+	}
+	path := *dbPath
+	if path == "" {
+		path = filepath.Join(*dataDir, "certwarden.db")
+	}
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("backup: database %s: %w", path, err)
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	manifest, err := backup.Create(context.Background(), st, *dataDir, *out)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("backup %s: %d files, %s\n", *out, len(manifest.Files), manifest.CreatedAt.Format("2006-01-02T15:04:05Z"))
+	return nil
 }
