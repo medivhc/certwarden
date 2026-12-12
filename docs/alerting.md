@@ -1,7 +1,7 @@
 # 告警与通知
 
-本文说明 certwarden 服务端的到期分级告警规则、通知渠道抽象和运维自检方法。
-Prometheus/Alertmanager 侧的指标告警见 [`MONITORING.md`](MONITORING.md)，两者是独立通道，生产环境建议同时启用。
+本文说明 certwarden 服务端的到期分级告警规则、通知渠道抽象、tracekit 事件和运维自检方法。
+Prometheus/Alertmanager 侧的指标告警见 [`MONITORING.md`](MONITORING.md)，三者是独立通道，生产环境建议同时启用。
 
 ## 1. 组成
 
@@ -11,9 +11,12 @@ server.yaml
        ├─ rules_file / rules   → 到期前 N 天分级规则（落盘 YAML）
        ├─ webhook_url          → Webhook 渠道（JSON POST）
        └─ smtp                 → SMTP 渠道（纯文本邮件）
+
+rules / renewal / drill
+  └─ tracekit NDJSON          → 结构化事件（alert.certificate.expiring / alert.renewal.failed / drill.result）
 ```
 
-一次事件会扇出到所有已启用渠道。任一渠道失败只记录日志并继续投递其他渠道，不会阻塞续期、ACME 或 HTTP 请求。
+一次事件会扇出到所有已启用渠道。任一渠道失败只记录日志并继续投递其他渠道，不会阻塞续期、ACME 或 HTTP 请求。tracekit 事件与通知渠道相互独立，见 §5。
 
 ## 2. 到期分级规则
 
@@ -160,7 +163,53 @@ alerts:
 
 同时配置 Webhook 和 SMTP 时，两个渠道各自拥有独立队列。某个渠道失败不会影响另一个；`Fanout.Notify` 会聚合错误供日志记录，但不会把错误传播回续期主流程。
 
-## 5. Payload
+## 5. tracekit 事件（结构化证据）
+
+除 webhook/SMTP 外，告警规则还会把关键事件写入 tracekit NDJSON。该通道**不依赖任何
+通知渠道**：即使 `webhook_url` 和 `smtp.enabled` 都为空，`rules_file` 命中的到期档位和
+续期失败仍会产生事件，方便日志平台、看板和事故复盘使用同一份结构化证据。
+
+默认写入 `./out/trace.ndjson`（tracekit 会按段轮转为 `out/tracekit-*.ndjson`），可用
+`CERTWARDEN_TRACE_DIR`、`CERTWARDEN_TRACE_PATH`、`CERTWARDEN_TRACE_LEVEL` 控制；
+`CERTWARDEN_TRACE=off` 可完全关闭。生产建议把目录放到持久化磁盘并配置轮转。
+
+| 事件名 | 触发点 | 关键字段 | trace level |
+|---|---|---|---|
+| `alert.certificate.expiring` | 证书进入或升级到更紧急的到期档位 | `alert_type`、`severity`、`certificate_id`、`primary_domain`、`rule`、`days_left`、`not_after` | 按 severity：`info`/`warn`/`error` |
+| `alert.renewal.failed` | 续期被标记 `failed`，无论是否配置通知渠道 | `alert_type`、`severity`、`certificate_id`、`renewal_id`、`trigger`、`days_left`、`not_after`、`error` | `error`（剩余 ≤7 天为 `error`，payload severity 为 `critical`） |
+| `drill.result` | 每次 `warden-server drill` 结束，成功或失败都发 | `ok`、`certificate_id`、`initial_version`、`renewed_version`、`renewals`、`initial_not_after`、`renewed_not_after`、`simulated_at`、`duration_ms` | `info`（成功）/`error`（失败） |
+
+约定：
+
+- `alert_type` 保留 webhook payload 的原始 `type`，便于告警和 trace 对账；
+- 到期事件只在**档位变化**时写入，与服务端通知的去重语义一致；webhook 投递失败会在下轮
+  重试，成功后才记录 `expirySent` 并写 trace，避免把未送达的档位误记为已处理；
+- `drill.result` 由 drill 的 `defer` 终态写入，`master-key` 等早期步骤失败也会留下事件；域名、
+  步骤和错误详情仍以 drill 的 JSON/Markdown 报告为准；
+- tracekit 单事件 KV 上限为 256 字节：证书 ID、级别、规则名、`days_left`、`not_after` 优先写入，
+  `error` 等自由文本最后写入；超限时事件带 `trunc_kv: true` 并丢弃后续字段；
+- 事件只包含证书元数据、版本号和截断错误，不包含私钥、token 或 DNS 凭据。
+
+查询示例（NDJSON 每行一个 JSON 对象；字段为 `event` 和 `kv`）：
+
+```bash
+# 最近一次 drill 结果
+jq -c 'select(.event == "drill.result")' out/*.ndjson | tail -1
+
+# 7 天内到期的告警事件
+jq -c 'select(.event == "alert.certificate.expiring" and (.kv.days_left // 999) <= 7)' out/*.ndjson
+
+# 续期失败及错误摘要
+jq -c 'select(.event == "alert.renewal.failed") | {ts, level, kv}' out/*.ndjson
+
+# 按证书聚合最近事件
+jq -r 'select(.event | startswith("alert.")) | [.kv.certificate_id, .event] | @tsv' out/*.ndjson | sort | uniq -c
+```
+
+告警规则、trace 事件和 `alert-test` 的契约由 `go test ./internal/alerts ./internal/renewal
+./internal/drill` 覆盖；修改事件名、字段或触发点时必须同步更新本文档和相关测试。
+
+## 6. Payload
 
 Webhook JSON 与邮件正文共享同一事件模型：
 
@@ -182,7 +231,7 @@ Webhook JSON 与邮件正文共享同一事件模型：
 
 续期失败事件（`renewal.failed`）额外包含 `renewal_id`、`trigger` 和截断后的 `error`。payload 只包含证书元数据和错误摘要，不包含私钥、token 或 DNS 凭据。
 
-## 6. 自检
+## 7. 自检
 
 ```bash
 # 只打印到期告警 payload，不发请求
@@ -206,7 +255,7 @@ warden-server alert-test --url https://ntfy.example.com/certwarden \
 go test ./internal/alerts ./internal/config ./internal/renewal
 ```
 
-## 7. 排查
+## 8. 排查
 
 | 现象 | 检查 |
 |---|---|
@@ -220,7 +269,7 @@ go test ./internal/alerts ./internal/config ./internal/renewal
 | 告警风暴 | 调大 `min_interval`，检查规则阶梯是否过密 |
 | 队列满 | 优先修复接收端；日志包含 `alerts: channel delivery failed` |
 
-## 8. 安全注意
+## 9. 安全注意
 
 - 不要把 SMTP 密码写进 `server.yaml`；使用 `password_file`（建议 `0600`）或 `password_env`；
 - `password_file` 应与服务运行用户可读、其他用户不可读；

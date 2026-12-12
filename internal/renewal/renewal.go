@@ -268,7 +268,7 @@ func (s *Scheduler) ExpiryTick(ctx context.Context, now time.Time) error {
 	if s == nil || s.store == nil {
 		return errors.New("renewal: store is not configured")
 	}
-	if s.alerts == nil || len(s.alertRules) == 0 {
+	if len(s.alertRules) == 0 {
 		return nil
 	}
 	if now.IsZero() {
@@ -312,10 +312,17 @@ func (s *Scheduler) ExpiryTick(ctx context.Context, now time.Time) error {
 			NotAfter:      &notAfter,
 			DaysLeft:      &daysLeft,
 		}
-		if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
-			s.logger.Warn("renewal: expiry alert notification failed", "cert_id", cert.ID, "rule", rule.Name, "error", err)
-			continue
+		if s.alerts != nil {
+			if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
+				s.logger.Warn("renewal: expiry alert notification failed", "cert_id", cert.ID, "rule", rule.Name, "error", err)
+				continue
+			}
 		}
+		// Record the accepted alert in tracekit. Emitting after delivery keeps
+		// the trace stream aligned with the last-sent rule state: a transient
+		// webhook failure retries on the next tick instead of silently marking
+		// the tier as delivered.
+		alerts.Trace(ctx, event)
 		s.expirySent[cert.ID] = rule.Name
 	}
 	for certID := range s.expirySent {
@@ -703,7 +710,7 @@ func (s *Scheduler) fail(ctx context.Context, r *model.Renewal, now time.Time, c
 }
 
 func (s *Scheduler) notifyFailure(ctx context.Context, r *model.Renewal, cert *model.Certificate, cause error, now time.Time) {
-	if s.alerts == nil || r == nil || cert == nil {
+	if r == nil || cert == nil {
 		return
 	}
 	daysLeft := int(cert.NotAfter.Sub(now).Hours() / 24)
@@ -724,6 +731,13 @@ func (s *Scheduler) notifyFailure(ctx context.Context, r *model.Renewal, cert *m
 		Error:         clip(cause.Error(), 1000),
 		NotAfter:      &notAfter,
 		DaysLeft:      &daysLeft,
+	}
+	// Publish the failure to tracekit even when no notification channel is
+	// configured, so operators always have an event to correlate with the
+	// renewal row and metrics.
+	alerts.Trace(ctx, event)
+	if s.alerts == nil {
+		return
 	}
 	if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
 		s.logger.Warn("renewal: alert notification failed", "cert_id", cert.ID, "error", err)

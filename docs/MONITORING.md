@@ -5,12 +5,17 @@
 [`deploy/prometheus/README.md`](../deploy/prometheus/README.md)，服务端 webhook
 告警配置见 [`DEPLOY.md`](DEPLOY.md#5-续期失败告警)。
 
-certwarden 有两条**互相独立**的告警通道，生产建议同时启用：
+certwarden 有三条**互相独立**的告警通道，生产建议同时启用：
 
 | 通道 | 触发方式 | 优点 | 局限 |
 |---|---|---|---|
-| 服务端 webhook | 续期失败时 `renewal.Scheduler` 直接推送 | 秒级、带证书/续期/剩余天数上下文 | 只覆盖续期失败；接收端故障需自行发现 |
+| 服务端 webhook / SMTP | 到期规则或续期失败时 `renewal.Scheduler` 直接推送 | 秒级、带证书/续期/剩余天数上下文 | 接收端故障需自行发现 |
+| tracekit NDJSON | 到期规则、续期失败、drill 结果直接写结构化事件 | 无外部依赖、可查询、含档位/版本/模拟时间上下文 | 需要日志采集和查询；不是实时通知 |
 | Prometheus + Alertmanager | 抓取 `/metrics` 后按规则计算 | 覆盖可用性、证书、ACME、DNS、分发、看板 | 依赖抓取；部分指标待 `serve` 接线 |
+
+tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill.result`）在
+未配置任何通知渠道时仍会产生，事件名、字段和查询示例见
+[`alerting.md` §5](alerting.md#5-tracekit-事件结构化证据)。
 
 ## 1. 场景 → 信号 → 告警
 
@@ -107,6 +112,8 @@ increase(certwarden_health_checks_total{status="not_ready"}[10m])
 | 严重度升级 | 剩余 `<=7d` 为 critical，其余 error | `TestFailedRenewalAlertSeverityFollowsRemainingDays` |
 | 到期分级 | 按落盘规则选最紧急档位，同档只发一次，跨档升级 | `TestExpiryTickSendsEachTierOnce`、`TestEvaluateExpiryPicksMostUrgentRule` |
 | 告警故障隔离 | webhook 失败不影响续期失败记录、指标与重试 | `TestAlertDeliveryFailureDoesNotMaskRenewalFailure` |
+| trace 事件 | 到期档位、续期失败、drill 终态写入 tracekit；无通知渠道时仍然产生 | `TestTraceRecordsExpiryAndRenewalEvents`、`TestRunEmitsDrillResultTrace` |
+| trace 隐私 | 事件只含证书元数据/版本/截断错误，不含密钥或凭据 | `TestTraceRecordsExpiryAndRenewalEvents` |
 
 `send` 与 `notify` 的区别：
 
