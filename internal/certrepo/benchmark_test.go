@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,13 +23,23 @@ import (
 
 func benchmarkIssueResult(b *testing.B, names []string) *acme.IssueResult {
 	b.Helper()
+	result, err := makeIssueResult(names)
+	if err != nil {
+		b.Fatalf("make issue result: %v", err)
+	}
+	return result
+}
+
+// makeIssueResult generates an in-process issuance result outside testing.B so
+// concurrent benchmarks can call it from worker goroutines.
+func makeIssueResult(names []string) (*acme.IssueResult, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		b.Fatalf("GenerateKey: %v", err)
+		return nil, fmt.Errorf("GenerateKey: %w", err)
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	if err != nil {
-		b.Fatalf("serial: %v", err)
+		return nil, fmt.Errorf("serial: %w", err)
 	}
 	now := time.Now().UTC()
 	template := &x509.Certificate{
@@ -43,11 +54,11 @@ func benchmarkIssueResult(b *testing.B, names []string) *acme.IssueResult {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
-		b.Fatalf("CreateCertificate: %v", err)
+		return nil, fmt.Errorf("CreateCertificate: %w", err)
 	}
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		b.Fatalf("MarshalPKCS8PrivateKey: %v", err)
+		return nil, fmt.Errorf("MarshalPKCS8PrivateKey: %w", err)
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
@@ -58,7 +69,7 @@ func benchmarkIssueResult(b *testing.B, names []string) *acme.IssueResult {
 		Serial:        serial.Text(16),
 		NotBefore:     template.NotBefore,
 		NotAfter:      template.NotAfter,
-	}
+	}, nil
 }
 
 // BenchmarkSaveIssuedVersion measures the durable write path for one renewed
@@ -135,4 +146,70 @@ func BenchmarkSaveIssuedVersionsSizes(b *testing.B) {
 			}
 		})
 	}
+}
+
+// BenchmarkConcurrentIssuance100 measures new-certificate issuance when 100
+// certificates are issued at once. Each iteration is one 100-certificate batch:
+// generate an in-process issuance result, validate it, encrypt the private key,
+// write five fsynced files, and insert the certificate/version rows. ACME
+// network latency is excluded just like the other local-control-plane
+// benchmarks.
+//
+// Run with -benchtime=1x -count=3: one iteration is already a full batch and
+// the benchmark reports aggregate certs/s plus per-certificate time.
+func BenchmarkConcurrentIssuance100(b *testing.B) {
+	const batch = 100
+
+	dir := b.TempDir()
+	st, err := store.Open(filepath.Join(dir, "certwarden.db"))
+	if err != nil {
+		b.Fatalf("store.Open: %v", err)
+	}
+	b.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(context.Background()); err != nil {
+		b.Fatalf("Migrate: %v", err)
+	}
+	master := &cryptox.MasterKey{ID: cryptox.DefaultMasterKeyID}
+	master.Key[0] = 1
+	repo := NewService(st, master, filepath.Join(dir, "data"))
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	issued := 0
+	for iter := 0; iter < b.N; iter++ {
+		errCh := make(chan error, batch)
+		var wg sync.WaitGroup
+		for i := 0; i < batch; i++ {
+			wg.Add(1)
+			go func(i, iter int) {
+				defer wg.Done()
+				primary := fmt.Sprintf("issue-%03d-%03d.bench.example.com", iter, i)
+				names := []string{primary, "www." + primary}
+				result, err := makeIssueResult(names)
+				if err != nil {
+					errCh <- fmt.Errorf("issue result %d/%d: %w", iter, i, err)
+					return
+				}
+				meta := IssueMeta{
+					PrimaryDomain: primary,
+					Names:         names,
+					KeyType:       protocol.KeyTypeECDSAP256,
+				}
+				if _, err := repo.SaveIssued(context.Background(), result, meta); err != nil {
+					errCh <- fmt.Errorf("SaveIssued %d/%d: %w", iter, i, err)
+				}
+			}(i, iter)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			b.Fatal(err)
+		}
+		issued += batch
+	}
+	b.StopTimer()
+	elapsed := b.Elapsed()
+	b.ReportMetric(float64(elapsed.Nanoseconds())/float64(issued), "ns/cert")
+	b.ReportMetric(float64(issued)/elapsed.Seconds(), "certs/s")
+	b.ReportMetric(float64(issued), "certs")
 }

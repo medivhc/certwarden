@@ -216,6 +216,40 @@ func BenchmarkConcurrentRenewal(b *testing.B) {
 	}
 }
 
+// BenchmarkBatchRenewal100 measures one batch of 100 due renewals through the
+// production scheduler path: schedule every certificate, then ProcessDue
+// executes the serial production loop (list due, issue, persist, update).
+// Each iteration is one full 100-certificate batch; the benchmark reports
+// batch time, per-renewal time, and aggregate throughput.
+func BenchmarkBatchRenewal100(b *testing.B) {
+	const batch = 100
+	scheduler, _, ids := newRenewalBench(b, batch)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	processed := 0
+	for iter := 0; iter < b.N; iter++ {
+		for _, certID := range ids {
+			// Schedule slightly in the past so ProcessDue's due-time filter
+			// observes the rows created in this iteration.
+			if _, err := scheduler.Schedule(ctx, certID, model.RenewalTriggerScheduler, now.Add(-time.Minute)); err != nil {
+				b.Fatalf("Schedule %s: %v", certID, err)
+			}
+		}
+		if err := scheduler.ProcessDue(ctx, now); err != nil {
+			b.Fatalf("ProcessDue: %v", err)
+		}
+		processed += batch
+	}
+	b.StopTimer()
+	elapsed := b.Elapsed()
+	b.ReportMetric(float64(elapsed.Nanoseconds())/float64(processed), "ns/renewal")
+	b.ReportMetric(float64(processed)/elapsed.Seconds(), "renewals/s")
+	b.ReportMetric(float64(processed), "renewals")
+}
+
 // BenchmarkSchedulerTick measures the scan phase over an already-large store.
 // Every certificate is inside the renewal window; the first Tick enqueues one
 // renewal per certificate and later ticks hit the idempotent active-renewal
