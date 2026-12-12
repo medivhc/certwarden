@@ -28,6 +28,8 @@ jobs:
         run: make product-drill
       - name: Recovery drill
         run: make recovery-drill
+      - name: Alert-test scenarios
+        run: make alert-scenarios
       - name: P8 acceptance
         run: make p8-acceptance
       - name: Release bundle

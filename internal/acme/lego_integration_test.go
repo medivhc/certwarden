@@ -529,6 +529,50 @@ func TestLegoIssuerEndToEndWithFakeCA(t *testing.T) {
 	}
 }
 
+// TestLegoIssuerFailsWhenCAUnavailable is the reproducible CA-disconnect
+// drill: the account is valid and DNS is mocked, then the CA listener is
+// stopped immediately before issuance. The issuer must return an error instead
+// of hanging or panicking, which lets the renewal scheduler record a failure,
+// emit the webhook alert, and schedule retry backoff.
+func TestLegoIssuerFailsWhenCAUnavailable(t *testing.T) {
+	t.Setenv("LEGO_DISABLE_CNAME_SUPPORT", "true")
+
+	fake := newFakeACME(t)
+	server := httptest.NewTLSServer(fake)
+	provider := newRecordingDNSProvider()
+	issuer, err := NewLegoIssuerWithConfig(Config{
+		CAs: []CAConfig{{
+			Name:         "fake",
+			DirectoryURL: server.URL + "/directory",
+			Email:        "ops@example.com",
+		}},
+		HTTPClient:              server.Client(),
+		IssuedRootCAs:           fake.roots,
+		DNSProviders:            DNSProviderResolverFunc(func(context.Context, string) (dns.DNSProvider, error) { return provider, nil }),
+		SkipDNSPropagationCheck: true,
+		DNSPropagationInterval:  10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("new issuer: %v", err)
+	}
+	account, err := issuer.EnsureAccount(context.Background(), AccountRequest{})
+	if err != nil {
+		t.Fatalf("ensure account: %v", err)
+	}
+
+	server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := issuer.Issue(ctx, IssueRequest{
+		AccountID:   account.ID,
+		Names:       []string{"offline.example"},
+		DNSProvider: "fake-dns",
+	}); err == nil {
+		t.Fatal("Issue succeeded after the CA listener was stopped")
+	}
+}
+
 func TestLegoIssuerEnsureAccountWithEAB(t *testing.T) {
 	t.Setenv("LEGO_DISABLE_CNAME_SUPPORT", "true")
 

@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill release p8-acceptance prometheus-check docker clean
+.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill alert-scenarios release p8-acceptance prometheus-check docker clean
 
 all: check build
 
@@ -42,6 +42,9 @@ install-test:
 
 product-drill:
 	bash deploy/drill.sh
+
+alert-scenarios:
+	@GO="$(GO)" bash deploy/tests/alert-scenarios.sh
 
 recovery-drill:
 	@GO="$(GO)" bash deploy/recovery-drill.sh $(RECOVERY_DRILL_FLAGS)

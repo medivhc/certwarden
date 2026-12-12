@@ -100,6 +100,12 @@ webhook 自身故障不会产生 Prometheus 指标，推荐用以下方式发现
 warden-server alert-test --url https://alerts.example/certwarden \
   --header 'Authorization: Bearer <token>' --severity critical --days-left 5
 
+# 按故障场景验证接收端格式（与 RUNBOOK §6 对应）
+warden-server alert-test --list-scenarios
+warden-server alert-test --dry-run --scenario ca-disconnect
+warden-server alert-test --url https://alerts.example/certwarden \
+  --scenario renewal-storm --repeat 20 --concurrency 4
+
 # 只检查 payload
 warden-server alert-test --dry-run
 
@@ -107,10 +113,23 @@ warden-server alert-test --dry-run
 journalctl -u certwarden -g 'alerts: webhook delivery failed|alert notification failed'
 ```
 
+`--scenario` 只改变合成 payload 的标题/消息/错误/剩余天数，`type` 仍是当前生产唯一会发的
+`renewal.failed`；它用于验证 receiver 模板与 on-call 阅读体验，不代表生产会发新的告警类型。
+
+| 场景 | severity | days_left | error 关键字 | 对应演练 |
+|---|---|---|---|---|
+| `renewal` | `error` | 5 | `synthetic test alert` | 通用连通性 |
+| `ca-disconnect` | `critical` | 5 | `connection timed out` | RUNBOOK §6.1 |
+| `disk-full` | `critical` | 2 | `no space left on device` | RUNBOOK §6.2 |
+| `clock-skew` | `error` | 12 | `badNonce` | RUNBOOK §6.3 |
+| `renewal-storm` | `error` | 20 | `rate limited` | RUNBOOK §6.4 |
+
 若长期收不到告警，先确认 `alerts.webhook_url` 非空，再检查服务启动日志中
 notifier 是否构造成功，最后用 `alert-test` 绕过业务路径验证。
 
 ## 4. 场景演练剧本
+
+> 可复现的命令、预期日志/退出码和恢复步骤见 [`RUNBOOK.md`](RUNBOOK.md) §6（CA 断连、磁盘满、时钟偏移、续期风暴）。本节保留“信号 → 处置”的监控视角。
 
 ### 4.1 ACME/CA 不可用
 
@@ -142,6 +161,17 @@ notifier 是否构造成功，最后用 `alert-test` 绕过业务路径验证。
 3. 若同时有 `CertwardenDistributionErrors`，优先查服务端数据库/密钥/磁盘；
 4. agent 恢复后 `certwarden_agent_last_seen_seconds` 会更新，告警自动恢复。
 
+### 4.5 磁盘满、时钟偏移与续期风暴
+
+这三类故障经常互相叠加，按以下顺序分离：
+
+1. **磁盘满**：`doctor` 磁盘项、`df -h`/`df -i`、日志 `no space left on device`；先保护现场，再扩容/清理旧备份。演练见 RUNBOOK §6.2。
+2. **时钟偏移**：`timedatectl`、`chronyc tracking`、ACME `badNonce`/`JWS`；服务端和 agent 都要检查，恢复 NTP 后再触发续期。演练见 RUNBOOK §6.3。
+3. **续期风暴**：`CertwardenRenewalFailureRepeated`、CA 429、`ProcessDue` 每次最多 100 条且顺序执行；不要手工批量重排，先恢复 CA/网络，让 `retry_backoff` 收敛。演练见 RUNBOOK §6.4。
+
+告警通道自身也要演练：用 `alert-test --scenario renewal-storm --repeat N --concurrency M` 压接收端，
+确认不会重复轰炸、不会阻塞续期，并检查 webhook 队列满时的日志。
+
 ## 5. 规则校验与测试
 
 ```bash
@@ -152,6 +182,9 @@ go test ./deploy/prometheus -v
 
 # webhook 场景测试（建议加 -race）
 go test -race ./internal/alerts -v
+
+# alert-test 全部 preset + 并发风暴投递
+make alert-scenarios
 
 # 续期失败 → webhook 的集成路径
 go test ./internal/renewal -run 'TestFailedRenewalSendsWebhookAlert|TestFailedRenewalAlertSeverityFollowsRemainingDays|TestAlertDeliveryFailureDoesNotMaskRenewalFailure' -v
