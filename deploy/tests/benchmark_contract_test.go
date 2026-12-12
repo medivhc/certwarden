@@ -80,7 +80,9 @@ func TestBenchmarkDocNamesExistInSource(t *testing.T) {
 	for _, name := range []string{
 		"internal/store/benchmark_test.go",
 		"internal/certrepo/benchmark_test.go",
+		"internal/certrepo/validation_benchmark_test.go",
 		"internal/renewal/benchmark_test.go",
+		"internal/drill/benchmark_test.go",
 	} {
 		source.WriteString(readFile(t, name))
 		source.WriteByte('\n')

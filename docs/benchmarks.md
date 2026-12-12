@@ -5,10 +5,14 @@
 
 - `internal/store/benchmark_test.go`：大规模 store 扫描、到期续期查询、点查、版本写入
 - `internal/certrepo/benchmark_test.go`：单次续期落盘（校验 + 私钥封装 + fsync + SQLite）
+- `internal/certrepo/validation_benchmark_test.go`：100/500/1000 张签发结果的校验路径
+  （PEM 解析、私钥匹配、SAN 匹配、有效期、链签名）
 - `internal/renewal/benchmark_test.go`：多证书并发续期端到端吞吐、调度扫描
+- `internal/drill/benchmark_test.go`：100/500/1000 张证书的多 CA 轮换规模与时延
 
 > 适用版本：`v1.0.0`（以仓库根目录 [`VERSION`](../VERSION) 为准）。
-> 最近复测：2026-12-12 UTC，基于 `origin/main` @ `3b074e3`。
+> 最近复测：2026-12-13（UTC 2026-12-12 16:28 起）。多 CA 轮换/校验规模基准基于
+> `origin/main` @ `9d3edd7`（已含 p19 轮换迭代）；v1.0.0 基线基于 `3b074e3`。
 > 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
 
@@ -34,15 +38,15 @@
 | 项目 | 值 |
 |---|---|
 | CPU | 12th Gen Intel(R) Core(TM) i7-12700（12 核 / 20 线程） |
-| 内存 | 31 GiB，共享开发机，未隔离；测试时 load average 约 1–3 |
-| 磁盘 | ext4 + NVMe，使用率 100%，可用空间 <1 GiB，共享 I/O |
+| 内存 | 31 GiB，共享开发机，未隔离；v1.0.0 复测时 load average 约 1–3，p20 轮换基准期间同机有其他负载，峰值约 25 |
+| 磁盘 | ext4 + NVMe，使用率 99%，可用约 3.3 GiB，共享 I/O |
 | OS | Linux amd64 |
 | Go | go1.25.5 |
 | SQLite | `modernc.org/sqlite`，WAL，`synchronous=NORMAL`，`MaxOpenConns(1)` |
-| 文件持久化 | 每个证书版本 5 个文件，逐文件 `fsync`，另加 2 次目录 `fsync` |
+| 文件持久化 | 每个证书版本 5 个文件，逐文件 `fsync`，另加 3 次目录 `fsync`（共 8 次） |
 
-该机器单次 4 KiB 文件 `fsync` 实测（100 次）：中位数 **7.18 ms**，P95 **9.37 ms**，
-均值 **7.56 ms**，明显高于空闲 NVMe。持久化密集型基准主要受此影响，绝对值会随
+该机器单次 4 KiB 文件 `fsync` 实测（100 次）：中位数 **7.48 ms**，P95 **8.96 ms**，
+均值 **7.79 ms**，明显高于空闲 NVMe。持久化密集型基准主要受此影响，绝对值会随
 磁盘/云盘 fsync 延迟大幅变化，但相对趋势可复用。作为对照，`/dev/shm` 上同样操作的
 `fsync` 约 0.3 µs，说明瓶颈在真实块设备而非系统调用本身。
 
@@ -59,7 +63,16 @@ go test ./internal/store    -run '^$' -bench .                     -benchtime=20
 go test ./internal/certrepo -run '^$' -bench .                     -benchtime=20x -count=1
 go test ./internal/renewal  -run '^$' -bench 'BenchmarkConcurrentRenewal' -benchtime=60x -count=1
 go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'     -benchtime=10x -count=1
+
+# 多 CA 轮换规模基准：每批 100/500/1000 张，一批算一次迭代，默认 -count=3
+make bench-rotation
+# 等价（单批可能耗时数十秒，1x 是刻意的）
+go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCARotationScale' -benchtime=1x -count=3
 ```
+
+> `make bench` 的 certrepo 部分会同时运行 `BenchmarkValidateIssuedScale`
+> （100/500/1000 张的校验路径）；轮换基准单独放在 `make bench-rotation`，
+> 避免每次发布检查都触发 1000 张证书的 fsync 密集写入。
 
 > `-run '^$'` 跳过普通测试，只跑 benchmark。基准会创建临时 SQLite 库和证书文件，
 > 建议在接近生产数据盘的本地 SSD 上执行，并避免与其他 I/O 密集任务并发。
@@ -100,7 +113,7 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'     -bench
 ## 单次续期落盘基准
 
 `BenchmarkSaveIssuedVersion` 走完整生产路径：证书/私钥校验、AES-256-GCM
-私钥封装、5 个文件 `fsync`、2 次目录 `fsync`、版本与 current 指针事务。
+私钥封装、5 个文件 `fsync`、3 次目录 `fsync`、版本与 current 指针事务。
 `BenchmarkSaveIssuedVersionsSizes` 在同一路径上对比 1 个和 100 个 SAN。
 
 | 场景 | 耗时 | 内存分配 |
@@ -155,6 +168,66 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'     -bench
 | 50,000 | ~2.8 s | 0.93% |
 | 100,000 | ~5.6 s | 1.9% |
 
+## 多 CA 轮换规模基准（p19 迭代）
+
+`BenchmarkMultiCARotationScale` 复用 p19 的轮换语义：3 个本地 CA 按证书轮转，
+每张证书执行 `Schedule` → `Execute`（本地 CA 签发 → `certrepo` 校验/私钥封装 →
+5 个文件 + 3 次目录 fsync → SQLite 版本/current 指针 → renewal 历史）。
+调度、校验和落盘都走生产代码路径，只有 CA 签名是进程内本地 CA。
+`BenchmarkValidateIssuedScale` 单独测量 `SaveIssued` 的校验段：
+PEM 解析、私钥匹配、SAN 匹配、有效期和链签名。
+
+```bash
+make bench-rotation   # = go test ./internal/drill -run '^$' \
+                      #   -bench BenchmarkMultiCARotationScale -benchtime=1x -count=3
+```
+
+### 轮换时延
+
+一次迭代轮换整批证书；下表为 `-count=5` 的中位数：
+
+| 证书数 | 整批耗时 | 单张轮换 | 吞吐 | 分配/张 |
+|---:|---:|---:|---:|---:|
+| 100 | 5.03 s | 50.3 ms | 19.9 rotations/s | 1421 allocs / 78.5 KB |
+| 500 | 29.5 s | 58.9 ms | 17.0 rotations/s | 1421 allocs / 78.4 KB |
+| 1,000 | 62.9 s | 62.9 ms | 15.9 rotations/s | 1421 allocs / 78.5 KB |
+
+> 同批采样区间：100 张 50.0–102.6 ms，500 张 56.5–60.7 ms，1000 张 61.3–73.1 ms。
+> 100 张批次更容易被短时磁盘抖动放大；500/1000 的中位数更稳定。
+> 单张耗时随规模略升来自 WAL checkpoint 与页缓存压力，不是算法复杂度变化。
+
+### 校验时延
+
+`BenchmarkValidateIssuedScale`（`-count=5` 中位数）：
+
+| 证书数 | 整批耗时 | 单张校验 | 吞吐 | 分配/张 |
+|---:|---:|---:|---:|---:|
+| 100 | 8.19 ms | 81.9 µs | 12.2 k certs/s | 212 allocs / 14.0 KB |
+| 500 | 41.1 ms | 82.2 µs | 12.2 k certs/s | 212 allocs / 14.0 KB |
+| 1,000 | 79.7 ms | 79.7 µs | 12.6 k certs/s | 212 allocs / 14.0 KB |
+
+校验严格线性（约 80 µs/张），与批量大小无关；1000 张全量校验不到 0.1 s。
+
+### 瓶颈与优化建议
+
+**Top1 瓶颈：每个版本 8 次同步写。** `certrepo.writeVersion` 对 5 个文件逐个
+`fsync`，rename 后再同步版本目录、证书目录和 certs 根目录，共 8 次。本机文件
+`fsync` 中位数 7.48 ms，5 个文件即约 37 ms；再加 3 次目录同步和 SQLite 写入，
+单张轮换稳定在 50–63 ms。对照：校验仅约 80 µs/张（约 0.13%），SQLite 版本事务
+约 0.19 ms，本地 CA 签发为亚毫秒级。轮换吞吐因此被单盘 fsync 串行化限制在
+**16–20/s**。
+
+**优化建议：按批合并持久化。** 批量轮换时先把整批版本写入各自的 staging 目录，
+在批次边界调用一次 `syncfs(2)`（或每批一次目录 fsync）统一提交，把
+`8 × N` 次同步降为 `1 × 批`；current 指针在该次同步之后提交。在该盘上预计可把
+1000 张批次从约 63 s 压到 10 s 量级（以目标盘实测为准）。注意 `syncfs` 会刷写
+同一文件系统上的其他脏数据，生产应让证书目录独占数据盘，或提供可配置的
+batching/durability 策略。若暂不改持久化语义，可复用现有 `ProcessDue` worker
+pool 以 8–16 并发重叠 fsync 等待（并发续期基准约 5×）。
+
+> 以上为串行轮换基准；生产 `ProcessDue` 已支持并发，真实批量吞吐应结合
+> 《多证书并发续期》一节和磁盘 fsync p99 一起评估。
+
 ## 容量建议
 
 以 90 天证书、30 天续期窗口估算：稳态每日续期量 ≈ `证书数 / 90`。
@@ -188,7 +261,9 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'     -bench
 
 - in-process issuer 省去了 ACME 账户、订单轮询、CA 签名、DNS-01 传播与网络
   重试；真实续期 P95 通常由这些外部步骤决定。
-- 开发机共享且磁盘接近满载（复测时使用率 100%、可用 <1 GiB），fsync 延迟波动大；
+- 多 CA 轮换基准同样使用进程内本地 CA，但保留完整校验、私钥加密、文件
+  `fsync` 和 SQLite 写入，因此能代表本地控制面与持久化成本的上限。
+- 开发机共享且磁盘接近满载（p20 复测时使用率 99%、可用约 3.3 GiB），fsync 延迟波动大；
   同一基准不同时间点的绝对值可能相差数倍。已观测到单 worker 53–175 ms/op。
 - 基准使用 `/tmp` 临时目录，未包含备份、压缩、异地复制等运维链路的开销；
   生产数据盘、文件系统和挂载参数不同会改变绝对耗时。

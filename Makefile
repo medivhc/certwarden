@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-rotation build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -65,12 +65,22 @@ BENCH_STORE_TIME ?= 20x
 BENCH_SAVE_TIME ?= 20x
 BENCH_RENEW_TIME ?= 60x
 BENCH_TICK_TIME ?= 10x
+# One iteration rotates every certificate in the batch (100/500/1000), so 1x is
+# intentional here. A 1000-certificate batch is fsync-bound and takes tens of
+# seconds; run with BENCH_COUNT=3 and compare medians.
+BENCH_ROTATION_TIME ?= 1x
+BENCH_ROTATION_COUNT ?= 3
 
 bench:
 	$(GO) test ./internal/store    -run '^$$' -bench . -benchtime=$(BENCH_STORE_TIME) -count=$(BENCH_COUNT)
 	$(GO) test ./internal/certrepo -run '^$$' -bench . -benchtime=$(BENCH_SAVE_TIME) -count=$(BENCH_COUNT)
 	$(GO) test ./internal/renewal  -run '^$$' -bench 'BenchmarkConcurrentRenewal' -benchtime=$(BENCH_RENEW_TIME) -count=$(BENCH_COUNT)
 	$(GO) test ./internal/renewal  -run '^$$' -bench 'BenchmarkSchedulerTick'     -benchtime=$(BENCH_TICK_TIME) -count=$(BENCH_COUNT)
+
+# Multi-CA rotation scale benchmark (p19 rotation path). Kept out of `make bench`
+# because it is deliberately I/O heavy and not part of the release smoke run.
+bench-rotation:
+	$(GO) test ./internal/drill -run '^$$' -bench 'BenchmarkMultiCARotationScale' -benchtime=$(BENCH_ROTATION_TIME) -count=$(BENCH_ROTATION_COUNT)
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.
