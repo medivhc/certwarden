@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-acme/lego/v4/certcrypto"
@@ -40,6 +41,10 @@ func (u *legoUser) GetPrivateKey() crypto.PrivateKey { return u.key }
 type LegoIssuer struct {
 	cfg      Config
 	accounts AccountStore
+
+	mu         sync.RWMutex
+	accountIDs map[string]string
+	runner     *failoverRunner
 }
 
 var (
@@ -52,7 +57,7 @@ var (
 // NewLegoIssuerWithConfig for real issuance.
 func NewLegoIssuer() *LegoIssuer {
 	cfg := Config{}.withDefaults()
-	return &LegoIssuer{cfg: cfg, accounts: cfg.Accounts}
+	return &LegoIssuer{cfg: cfg, accounts: cfg.Accounts, accountIDs: map[string]string{}}
 }
 
 // NewLegoIssuerWithConfig constructs a multi-CA lego issuer.
@@ -61,7 +66,11 @@ func NewLegoIssuerWithConfig(cfg Config) (*LegoIssuer, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return &LegoIssuer{cfg: cfg, accounts: cfg.Accounts}, nil
+	ids := make(map[string]string, len(cfg.AccountIDsByCA))
+	for name, id := range cfg.AccountIDsByCA {
+		ids[name] = id
+	}
+	return &LegoIssuer{cfg: cfg, accounts: cfg.Accounts, accountIDs: ids}, nil
 }
 
 // EnsureAccount implements AccountManager. It reuses an account for
@@ -224,15 +233,41 @@ func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (_ *IssueResul
 	if err != nil {
 		return nil, err
 	}
-	ca, err := l.cfg.caForAccount(account)
-	if err != nil {
-		return nil, err
-	}
-	user, err := userFromStored(account)
+	primaryCA, err := l.cfg.caForAccount(account)
 	if err != nil {
 		return nil, err
 	}
 	keyType, err := legoKeyType(req.KeyType)
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := l.candidates(primaryCA)
+	if err != nil {
+		return nil, err
+	}
+	result, usedCA, err := l.failover().run(ctx, candidates, func(ctx context.Context, ca CAConfig) (*IssueResult, error) {
+		attemptAccount, err := l.accountForCA(ctx, ca, primaryCA.Name, account)
+		if err != nil {
+			return nil, err
+		}
+		return l.issueWithAccount(ctx, ca, attemptAccount, req, names, challengeType, keyType)
+	})
+	if err != nil {
+		return nil, err
+	}
+	tracing.Emit(ctx, tracing.LevelInfo, "acme.issue.done",
+		tracing.Str("ca", usedCA.Name),
+		tracing.Str("serial", result.Serial),
+		tracing.Str("fingerprint_sha256", result.Fingerprint),
+		tracing.Int("domains", int64(len(names))),
+		tracing.Dur("dur", time.Since(issueStart)),
+	)
+	return result, nil
+}
+
+// issueWithAccount performs one obtain attempt against a specific CA/account.
+func (l *LegoIssuer) issueWithAccount(ctx context.Context, ca CAConfig, account *StoredAccount, req IssueRequest, names []string, challengeType protocol.ChallengeType, keyType certcrypto.KeyType) (*IssueResult, error) {
+	user, err := userFromStored(account)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +317,7 @@ func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (_ *IssueResul
 		return nil, err
 	}
 	leaf := validated.leaf
-	result := &IssueResult{
+	return &IssueResult{
 		CertPEM:       append([]byte(nil), resource.Certificate...),
 		ChainPEM:      append([]byte(nil), validated.chainPEM...),
 		FullchainPEM:  validated.fullchain,
@@ -294,15 +329,92 @@ func (l *LegoIssuer) Issue(ctx context.Context, req IssueRequest) (_ *IssueResul
 		// lego's Certifier does not expose the ACME order URL. The certificate
 		// URL is available on the resource but must not be mistaken for it.
 		ACMEOrderURL: "",
+		CAName:       ca.Name,
+		AccountID:    account.ID,
+	}, nil
+}
+
+// candidates returns the primary CA followed by configured fallbacks, without
+// duplicates. The primary account's CA always wins.
+func (l *LegoIssuer) candidates(primary CAConfig) ([]CAConfig, error) {
+	out := []CAConfig{primary}
+	seen := map[string]struct{}{primary.Name: {}}
+	for _, name := range l.cfg.FallbackCAs {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		ca, err := l.cfg.resolveCA(name, "")
+		if err != nil {
+			return nil, err
+		}
+		seen[name] = struct{}{}
+		out = append(out, ca)
 	}
-	tracing.Emit(ctx, tracing.LevelInfo, "acme.issue.done",
-		tracing.Str("ca", ca.Name),
-		tracing.Str("serial", result.Serial),
-		tracing.Str("fingerprint_sha256", result.Fingerprint),
-		tracing.Int("domains", int64(len(names))),
-		tracing.Dur("dur", time.Since(issueStart)),
-	)
-	return result, nil
+	return out, nil
+}
+
+// accountForCA returns the account used for a candidate CA. The primary
+// account is reused for the primary CA; fallbacks resolve through
+// AccountIDsByCA or the persisted (CA name, email) index.
+func (l *LegoIssuer) accountForCA(ctx context.Context, ca CAConfig, primaryName string, primary *StoredAccount) (*StoredAccount, error) {
+	if ca.Name == primaryName {
+		return primary, nil
+	}
+	if id := l.accountIDForCA(ca.Name); id != "" {
+		account, err := l.accounts.Get(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrNoAccount, id, err)
+		}
+		return account, nil
+	}
+	if ca.Email != "" {
+		account, err := l.accounts.FindByCAEmail(ctx, ca.Name, ca.Email)
+		if err == nil {
+			return account, nil
+		}
+		if !errors.Is(err, ErrAccountNotFound) {
+			return nil, fmt.Errorf("acme: find fallback account for %s: %w", ca.Name, err)
+		}
+	}
+	return nil, fmt.Errorf("%w: no fallback account for ca %q", ErrNoAccount, ca.Name)
+}
+
+func (l *LegoIssuer) failover() *failoverRunner {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.runner == nil {
+		l.runner = newFailoverRunner(l.cfg.Retry, l.cfg.Breaker, l.cfg.Now, l.cfg.Metrics)
+	}
+	return l.runner
+}
+
+func (l *LegoIssuer) accountIDForCA(name string) string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if id := l.accountIDs[name]; id != "" {
+		return id
+	}
+	return l.cfg.AccountIDsByCA[name]
+}
+
+// SetAccountIDs records the accounts created at startup so fallback issuance
+// can select the correct account for each CA.
+func (l *LegoIssuer) SetAccountIDs(ids map[string]string) {
+	copied := make(map[string]string, len(ids))
+	for name, id := range ids {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(id) == "" {
+			continue
+		}
+		copied[name] = id
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.accountIDs = copied
+	l.cfg.AccountIDsByCA = copied
 }
 
 // Revoke implements Issuer. The current leaf PEM is supplied through

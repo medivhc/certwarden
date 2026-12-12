@@ -31,14 +31,35 @@ acme:
   # enabled in production; local test CAs may set skip_dns_propagation_check.
   dns_propagation_timeout: "120s"
   dns_propagation_interval: "2s"
-  # Optional PEM bundle for private CAs (for example Pebble). Public Let's
-  # Encrypt deployments should leave ca_file empty and use system roots.
+  # Optional PEM bundle for private CAs (for example Pebble or an internal
+  # step-ca). System roots are always added, so public + internal dual-channel
+  # issuance keeps working when this is set. Public-only deployments leave it
+  # empty.
   ca_file: ""
+  # The CA used when an order does not name an account. Defaults to cas[0].
+  default_ca: "letsencrypt"
   cas:
     - name: "letsencrypt"
       directory_url: "https://acme-v02.api.letsencrypt.org/directory"
     - name: "letsencrypt-staging"
       directory_url: "https://acme-staging-v02.api.letsencrypt.org/directory"
+    # Example internal ACME CA (step-ca). Its root goes into ca_file above.
+    - name: "internal"
+      directory_url: "https://ca.internal.example.com/acme/directory"
+  # Same-CA retries for transient failures (bad nonce, 5xx, network faults).
+  retry:
+    max_attempts: 3
+    initial_backoff: "2s"
+    max_backoff: "30s"
+    multiplier: 2
+    jitter: 0.2
+  # Ordered fallback CAs form the second issuance channel. After
+  # failure_threshold consecutive failures a CA is skipped for cooldown while
+  # renewals continue through fallback_cas.
+  failover:
+    fallback_cas: ["internal"]
+    failure_threshold: 3
+    cooldown: "5m"
 
 dns:
   # dns-01 requires a provider that can write TXT records unattended.

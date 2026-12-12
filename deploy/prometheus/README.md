@@ -63,6 +63,8 @@ curl -fsS http://127.0.0.1:8443/metrics | head
 | `certwarden_certificate_expiry_seconds` | gauge | `domain` | 当前证书剩余秒数 | 待 `serve` 刷新 |
 | `certwarden_renewals_total` | counter | `result` | 续期尝试次数（`succeeded` / `failed`） | 是（续期调度器） |
 | `certwarden_orders_total` | counter | `status`、`challenge` | ACME 订单状态 | 待订单 worker 接线 |
+| `certwarden_acme_attempts_total` | counter | `ca`、`result` | 每次 CA 签发尝试（含重试/熔断） | 是（ACME 签发器） |
+| `certwarden_acme_fallbacks_total` | counter | `from`、`to` | 主 CA 到备用 CA 的切换 | 是（ACME 签发器） |
 | `certwarden_distribution_requests_total` | counter | `code` | agent 分发 API 响应码 | 待分发 API 接线 |
 | `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 present 结果 | 待 DNS 接线 |
 | `certwarden_dns_present_seconds` | gauge | `provider`、`result` | 最近一次 DNS-01 耗时 | 待 DNS 接线 |
@@ -107,6 +109,8 @@ warden-server drill --json | grep -E '"metrics"|"status"'
 | `CertwardenRenewalFailure` | L2 | warning | renewal-failure | 1h 内至少 1 次失败，且 6h 内 < 3 次 | `docs/DEPLOY.md` §5.5 |
 | `CertwardenRenewalFailureRepeated` | L3 | critical | renewal-failure | 6h 内至少 3 次续期失败 | ACME/DNS/网络 |
 | `CertwardenOrderFailures` | L2 | warning | acme-orders | 1h 内失败订单 | ACME 订单日志 |
+| `CertwardenACMFallback` | L2 | warning | acme-fallback | 15m 内发生 CA 切换 | 主 CA 状态/网络/rate limit |
+| `CertwardenACMECircuitOpen` | L2 | warning | acme-degraded | 15m 内有 CA 被熔断跳过 | 主 CA 恢复/`acme.failover` 配置 |
 | `CertwardenDNSFailures` | L2 | warning | dns-01 | 15m 内 DNS-01 失败 | provider token/zone |
 | `CertwardenDistributionErrors` | L3 | critical | distribution | 10m 内分发 5xx | 数据库/密钥/磁盘 |
 | `CertwardenAgentStale` | L2 | warning | agent | agent 15m 未上报 | 节点网络/token |

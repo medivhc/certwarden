@@ -145,7 +145,13 @@ func buildACMERuntime(
 	var trustPool *x509.CertPool
 	var httpClient *http.Client
 	if cfg.ACME.CAFile != "" {
-		trustPool = x509.NewCertPool()
+		// Start from the system roots so a private CA added below does not
+		// break public ACME CAs in a dual-channel (public + internal) setup.
+		if sys, sysErr := x509.SystemCertPool(); sysErr == nil && sys != nil {
+			trustPool = sys
+		} else {
+			trustPool = x509.NewCertPool()
+		}
 		pemData, readErr := os.ReadFile(cfg.ACME.CAFile)
 		if readErr != nil {
 			return nil, fmt.Errorf("serve: read acme.ca_file: %w", readErr)
@@ -160,9 +166,25 @@ func buildACMERuntime(
 			},
 		}
 	}
+	retryPolicy, err := acmeRetryPolicy(cfg.ACME.Retry)
+	if err != nil {
+		return nil, err
+	}
+	breakerCooldown, err := config.ParseDuration(cfg.ACME.Failover.Cooldown, "acme.failover.cooldown")
+	if err != nil {
+		return nil, err
+	}
+	defaultCA := cfg.ACME.DefaultCA
+	if defaultCA == "" {
+		defaultCA = cas[0].Name
+	}
 	issuer, err := acme.NewLegoIssuerWithConfig(acme.Config{
 		CAs:                     cas,
-		DefaultCA:               cas[0].Name,
+		DefaultCA:               defaultCA,
+		FallbackCAs:             append([]string(nil), cfg.ACME.Failover.FallbackCAs...),
+		Retry:                   retryPolicy,
+		Breaker:                 acme.BreakerConfig{FailureThreshold: cfg.ACME.Failover.FailureThreshold, Cooldown: breakerCooldown},
+		Metrics:                 metrics,
 		Accounts:                accounts,
 		DNSProviders:            factory,
 		HTTPClient:              httpClient,
@@ -189,7 +211,8 @@ func buildACMERuntime(
 		accountIDs[ca.Name] = account.ID
 		logger.Info("ACME account ready", "ca", ca.Name, "account_id", account.ID)
 	}
-	defaultAccount := accountIDs[cas[0].Name]
+	issuer.SetAccountIDs(accountIDs)
+	defaultAccount := accountIDs[defaultCA]
 
 	before, err := config.ParseDuration(cfg.Renewal.Before, "renewal.before")
 	if err != nil {
@@ -246,6 +269,30 @@ func buildACMERuntime(
 		accountIDs:       accountIDs,
 		renewals:         scheduler,
 		orders:           worker,
+	}, nil
+}
+
+func acmeRetryPolicy(c config.ACMERetryConfig) (acme.RetryPolicy, error) {
+	parse := func(raw, field string, fallback time.Duration) (time.Duration, error) {
+		if strings.TrimSpace(raw) == "" {
+			return fallback, nil
+		}
+		return config.ParseDuration(raw, field)
+	}
+	initial, err := parse(c.InitialBackoff, "acme.retry.initial_backoff", 2*time.Second)
+	if err != nil {
+		return acme.RetryPolicy{}, err
+	}
+	maxBackoff, err := parse(c.MaxBackoff, "acme.retry.max_backoff", 30*time.Second)
+	if err != nil {
+		return acme.RetryPolicy{}, err
+	}
+	return acme.RetryPolicy{
+		MaxAttempts:    c.MaxAttempts,
+		InitialBackoff: initial,
+		MaxBackoff:     maxBackoff,
+		Multiplier:     c.Multiplier,
+		Jitter:         c.Jitter,
 	}, nil
 }
 

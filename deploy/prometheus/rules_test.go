@@ -38,6 +38,8 @@ func TestAlertRulesParseAndCoverCoreSignals(t *testing.T) {
 		"certwarden_certificate_expiry_seconds":    true,
 		"certwarden_renewals_total":                true,
 		"certwarden_orders_total":                  true,
+		"certwarden_acme_attempts_total":           true,
+		"certwarden_acme_fallbacks_total":          true,
 		"certwarden_distribution_requests_total":   true,
 		"certwarden_dns_present_total":             true,
 		"certwarden_dns_present_seconds":           true,

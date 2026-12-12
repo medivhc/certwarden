@@ -59,9 +59,23 @@ func (f DNSProviderResolverFunc) Resolve(ctx context.Context, name string) (dns.
 
 // Config controls the lego issuer. CAs must be non-empty for real issuance.
 type Config struct {
-	CAs                    []CAConfig
-	DefaultCA              string
-	DefaultAccountID       string
+	CAs              []CAConfig
+	DefaultCA        string
+	DefaultAccountID string
+	// FallbackCAs is an ordered list of CA names tried when the account's CA
+	// fails. It enables dual-channel issuance (for example public ACME with a
+	// private CA fallback).
+	FallbackCAs []string
+	// AccountIDsByCA maps a CA name to the account used for fallback issuance.
+	// The server populates it after ensuring one account per CA. When empty,
+	// fallback resolves an account by (ca_name, ca_email).
+	AccountIDsByCA map[string]string
+	// Retry controls same-CA retries for transient ACME failures.
+	Retry RetryPolicy
+	// Breaker degrades a repeatedly failing CA for a cooldown window.
+	Breaker BreakerConfig
+	// Metrics receives retry/fallback counters. Nil disables them.
+	Metrics                ACMEMetrics
 	Accounts               AccountStore
 	DNSProviders           DNSProviderResolver
 	HTTPClient             *http.Client
@@ -110,6 +124,15 @@ func (c Config) withDefaults() Config {
 	if c.DefaultCA == "" && len(c.CAs) == 1 {
 		c.DefaultCA = c.CAs[0].Name
 	}
+	c.Retry = c.Retry.withDefaults()
+	c.Breaker = c.Breaker.withDefaults()
+	if len(c.AccountIDsByCA) > 0 {
+		ids := make(map[string]string, len(c.AccountIDsByCA))
+		for name, id := range c.AccountIDsByCA {
+			ids[name] = id
+		}
+		c.AccountIDsByCA = ids
+	}
 	return c
 }
 
@@ -142,6 +165,20 @@ func (c Config) Validate() error {
 		if _, ok := names[c.DefaultCA]; !ok {
 			return fmt.Errorf("acme: default ca %q is not configured", c.DefaultCA)
 		}
+	}
+	fallbacks := make(map[string]struct{}, len(c.FallbackCAs))
+	for i, name := range c.FallbackCAs {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("acme: fallback_cas[%d]: name is required", i)
+		}
+		if _, ok := names[name]; !ok {
+			return fmt.Errorf("acme: fallback ca %q is not configured", name)
+		}
+		if _, ok := fallbacks[name]; ok {
+			return fmt.Errorf("acme: fallback ca %q is duplicated", name)
+		}
+		fallbacks[name] = struct{}{}
 	}
 	return nil
 }

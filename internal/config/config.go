@@ -35,6 +35,13 @@ type ACMEConfig struct {
 	KeyType   string     `yaml:"key_type"`
 	AcceptTOS bool       `yaml:"accept_tos"`
 	CAs       []CAConfig `yaml:"cas"`
+	// DefaultCA selects the CA used when an order does not name an account.
+	// Defaults to the first entry in cas.
+	DefaultCA string `yaml:"default_ca"`
+	// Retry controls same-CA retries for transient ACME failures.
+	Retry ACMERetryConfig `yaml:"retry"`
+	// Failover lists ordered fallback CAs and circuit-breaker settings.
+	Failover ACMEFailoverConfig `yaml:"failover"`
 	// HTTP01Interface and HTTP01Port bound the temporary challenge listener
 	// used by http-01 orders and renewals.
 	HTTP01Interface string `yaml:"http01_interface"`
@@ -60,6 +67,23 @@ type CAConfig struct {
 	EABHMACFile    string `yaml:"eab_hmac_file"`
 	PreferredChain string `yaml:"preferred_chain"`
 	Profile        string `yaml:"profile"`
+}
+
+// ACMERetryConfig controls same-CA retries. Zero values use safe defaults:
+// one attempt, 2s initial backoff, 30s cap, multiplier 2, jitter 0.2.
+type ACMERetryConfig struct {
+	MaxAttempts    int     `yaml:"max_attempts"`
+	InitialBackoff string  `yaml:"initial_backoff"`
+	MaxBackoff     string  `yaml:"max_backoff"`
+	Multiplier     float64 `yaml:"multiplier"`
+	Jitter         float64 `yaml:"jitter"`
+}
+
+// ACMEFailoverConfig enables ordered CA fallback and a per-CA circuit breaker.
+type ACMEFailoverConfig struct {
+	FallbackCAs      []string `yaml:"fallback_cas"`
+	FailureThreshold int      `yaml:"failure_threshold"`
+	Cooldown         string   `yaml:"cooldown"`
 }
 
 // DNSConfig lists configured DNS providers.

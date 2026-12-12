@@ -223,6 +223,34 @@ groups:
           description: "过去 1 小时出现 {{ $value | humanize }} 个失败订单（status={{ $labels.status }}，challenge={{ $labels.challenge }}）。"
           runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
 
+      - alert: CertwardenACMFallback
+        expr: increase(certwarden_acme_fallbacks_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          tier: L2
+          scenario: acme-fallback
+          service: certwarden
+          component: acme
+        annotations:
+          summary: "certwarden 正在使用备用 CA 签发"
+          description: "过去 15 分钟发生 {{ $value | humanize }} 次 CA 切换（{{ $labels.from }} → {{ $labels.to }}）。检查主 CA 状态、出站网络和 rate limit。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
+
+      - alert: CertwardenACMECircuitOpen
+        expr: increase(certwarden_acme_attempts_total{result="circuit_open"}[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          tier: L2
+          scenario: acme-degraded
+          service: certwarden
+          component: acme
+        annotations:
+          summary: "certwarden CA 熔断跳过"
+          description: "过去 15 分钟有 {{ $value | humanize }} 次签发因 CA {{ $labels.ca }} 熔断被跳过。确认该 CA 是否已恢复或调整 failover 配置。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
+
       - alert: CertwardenDNSFailures
         expr: increase(certwarden_dns_present_total{result=~"error|failed"}[15m]) > 0
         for: 5m

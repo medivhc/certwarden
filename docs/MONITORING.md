@@ -28,6 +28,8 @@ certwarden 有两条**互相独立**的告警通道，生产建议同时启用�
 | 单次续期失败 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailure` | 服务日志 `renewal_id`、webhook payload |
 | 6 小时内多次失败 | 同上 | `CertwardenRenewalFailureRepeated` | ACME 账户、DNS provider、出站网络、rate limit |
 | ACME 订单失败 | `certwarden_orders_total{status=~"invalid\|failed\|error"}` | `CertwardenOrderFailures` | 订单状态、CA 响应、challenge 类型 |
+| 正在使用备用 CA | `certwarden_acme_fallbacks_total{from,to}` | `CertwardenACMFallback` | 主 CA 状态、出站网络、rate limit |
+| CA 被熔断跳过 | `certwarden_acme_attempts_total{result="circuit_open"}` | `CertwardenACMECircuitOpen` | 主 CA 恢复情况、`acme.failover` 阈值/冷却 |
 | DNS-01 失败 | `certwarden_dns_present_total{result=~"error\|failed"}` | `CertwardenDNSFailures` | provider token、zone 权限、传播延迟 |
 | agent 分发 5xx | `certwarden_distribution_requests_total{code=~"5.."}` | `CertwardenDistributionErrors` | 数据库、master key、磁盘 |
 | agent 失联 | `certwarden_agent_last_seen_seconds` | `CertwardenAgentStale` | 节点网络、token 轮换、agent 日志 |
