@@ -35,6 +35,10 @@
   `renewal.concurrency`（1–64）；`certrepo` 并行写入版本文件、常规续期跳过重复
   `certs` 根目录同步。p23 基准 100 张批量续期从 5.31 s 降到 0.86–0.93 s，100 并发签发
   从 288 ms 降到 168–219 ms，对比与复测方法见 [`docs/benchmarks.md`](docs/benchmarks.md)。
+- p26 规模压测新增 `BenchmarkBatchRenewalHighConcurrency`（`renewal.concurrency`
+  8/16/32/64）、`BenchmarkRenewalStorm`（500/1000 张续期风暴）和
+  `BenchmarkRotationStorm`（200/500/1000 张、3-CA 轮换风暴），并新增 `make bench-storm`；
+  实测吞吐、尾延迟与调优边界写入 [`docs/benchmarks.md`](docs/benchmarks.md)。
 - `serve` 接入真实 ACME：配置 `acme.cas` 后启动时注册账户、运行订单 worker 与续期调度，
   自动处理签发、版本化入库、失败重试和告警/trace 事件；未配置 `acme.cas` 时保持纯分发模式。
 - 新增 SQLite 持久化 ACME 账户（私钥经 master key 加密，落盘为 `data/acme/accounts/*.key`）。

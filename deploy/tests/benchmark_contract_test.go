@@ -37,6 +37,7 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 		"容量建议",
 		"已知偏差",
 		"make bench",
+		"make bench-storm",
 		"fsync",
 	} {
 		if !strings.Contains(doc, want) {
@@ -48,6 +49,9 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 	}
 	if !strings.Contains(makefile, "\nbench-issue:\n") {
 		t.Error("Makefile has no bench-issue target")
+	}
+	if !strings.Contains(makefile, "\nbench-storm:\n") {
+		t.Error("Makefile has no bench-storm target")
 	}
 	for _, pkg := range []string{"./internal/store", "./internal/certrepo", "./internal/renewal"} {
 		if !strings.Contains(doc, pkg) {
@@ -86,7 +90,9 @@ func TestBenchmarkDocNamesExistInSource(t *testing.T) {
 		"internal/certrepo/benchmark_test.go",
 		"internal/certrepo/validation_benchmark_test.go",
 		"internal/renewal/benchmark_test.go",
+		"internal/renewal/storm_benchmark_test.go",
 		"internal/drill/benchmark_test.go",
+		"internal/drill/storm_benchmark_test.go",
 	} {
 		source.WriteString(readFile(t, name))
 		source.WriteByte('\n')

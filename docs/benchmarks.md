@@ -11,7 +11,12 @@
 - `internal/renewal/benchmark_test.go`：多证书并发续期端到端吞吐、100 张批量续期
   （`BenchmarkBatchRenewal100`）、`ProcessDue` 并发规模扫描
   （`BenchmarkBatchRenewalScale`）、调度扫描
+- `internal/renewal/storm_benchmark_test.go`：`ProcessDue` 8/16/32/64 并发扫描
+  （`BenchmarkBatchRenewalHighConcurrency`）与 500/1000 张到期续期风暴
+  （`BenchmarkRenewalStorm`）
 - `internal/drill/benchmark_test.go`：100/500/1000 张证书的多 CA 轮换规模与时延
+- `internal/drill/storm_benchmark_test.go`：200/500/1000 张证书、16/32/64 worker 的
+  3-CA 轮换风暴（`BenchmarkRotationStorm`）
 
 > 适用版本：`v1.0.0`（以仓库根目录 [`VERSION`](../VERSION) 为准）。
 > 最近复测：2026-12-13（UTC 2026-12-12 16:28 起）。多 CA 轮换/校验规模基准基于
@@ -22,6 +27,9 @@
 > `origin/main` @ `0ff028d`（p24 文档审计后）。本轮磁盘 fsync 中位 **14.68 ms**、
 > P95 **521.85 ms**，明显差于历史基线；结果与 p20/p22/p23 无吞吐回归，离群值单独
 > 记录在《p25 并发与轮换规模迭代》。
+> p26 高并发/轮换风暴复测：2026-12-13（UTC 2026-12-12 21:05 起），基于
+> `origin/main` @ `0ff028d`（p23/p24 已合入）；同期 fsync 中位 **7.28 ms**、
+> P95 **7.81 ms**，结果见《p26 高并发与轮换风暴复测》。
 > 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
 
@@ -47,17 +55,17 @@
 | 项目 | 值 |
 |---|---|
 | CPU | 12th Gen Intel(R) Core(TM) i7-12700（12 核 / 20 线程） |
-| 内存 | 31 GiB，共享开发机，未隔离；v1.0.0 复测时 load average 约 1–3，p20 轮换基准期间同机有其他负载，峰值约 25；p22 批量基准时约 1.4；p25 复跑期间 1.6–4.7，峰值约 4.9 |
-| 磁盘 | ext4 + NVMe，共享 I/O；v1.0.0/p20 复测使用率 99%、可用约 3.3 GiB，p22 复测使用率 100%、可用约 1.1 GiB，p25 复跑使用率 98%、可用约 4.7 GiB |
+| 内存 | 31 GiB，共享开发机，未隔离；v1.0.0 复测时 load average 约 1–3，p20 轮换基准期间同机有其他负载，峰值约 25；p22 批量基准时约 1.4；p25 复跑期间 1.6–4.7，峰值约 4.9；p26 高并发/风暴期间 1.2–1.4 |
+| 磁盘 | ext4 + NVMe，共享 I/O；v1.0.0/p20 复测使用率 99%、可用约 3.3 GiB，p22 复测使用率 100%、可用约 1.1 GiB，p25 复跑使用率 98%、可用约 4.7 GiB，p26 复测使用率 99%、可用约 4.1 GiB |
 | OS | Linux amd64 |
 | Go | go1.25.5 |
 | SQLite | `modernc.org/sqlite`，WAL，`synchronous=NORMAL`，`MaxOpenConns(1)` |
 | 文件持久化 | 每个证书版本 5 个文件并行写入并逐文件 `fsync`；常规续期另加 2 次目录 `fsync`（首次创建证书目录再 +1），共 7 次 |
 
 该机器单次 4 KiB 文件 `fsync` 实测（100 次）：中位数 **7.48 ms**，P95 **8.96 ms**，
-均值 **7.79 ms**，明显高于空闲 NVMe。持久化密集型基准主要受此影响，绝对值会随
-磁盘/云盘 fsync 延迟大幅变化，但相对趋势可复用。作为对照，`/dev/shm` 上同样操作的
-`fsync` 约 0.3 µs，说明瓶颈在真实块设备而非系统调用本身。
+均值 **7.79 ms**，明显高于空闲 NVMe。p26 复测时为中位 **7.28 ms**、P95 **7.81 ms**。
+持久化密集型基准主要受此影响，绝对值会随磁盘/云盘 fsync 延迟大幅变化，但相对趋势可复用。
+作为对照，`/dev/shm` 上同样操作的 `fsync` 约 0.3 µs，说明瓶颈在真实块设备而非系统调用本身。
 
 p25 复跑前用同一方法复测，100 次 4 KiB `fsync` 为：中位 **14.68 ms**、P95
 **521.85 ms**、均值 **82.73 ms**。尾部比历史基线差一个数量级，因此本轮出现
@@ -90,6 +98,13 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkBatchRenewal100'      -be
 
 # 生产 ProcessDue 路径的并发规模扫描（1/4/8/16/32 路），一批算一次迭代
 go test ./internal/renewal -run '^$' -bench 'BenchmarkBatchRenewalScale' -benchtime=1x -count=3
+
+# p26 高并发 + 风暴：ProcessDue 8–64 并发、500/1000 张续期、3-CA 轮换风暴
+make bench-storm
+# 等价
+go test ./internal/renewal -run '^$' -bench 'BenchmarkBatchRenewalHighConcurrency' -benchtime=1x -count=3
+go test ./internal/renewal -run '^$' -bench 'BenchmarkRenewalStorm'                -benchtime=1x -count=3
+go test ./internal/drill   -run '^$' -bench 'BenchmarkRotationStorm'               -benchtime=1x -count=3
 ```
 
 > `make bench` 的 certrepo 部分会同时运行 `BenchmarkValidateIssuedScale`
@@ -461,6 +476,90 @@ GOMAXPROCS=4 对照为 82.6 / 75.4 / 76.6 µs，与 p20 同量级；分配数与
 - 验证：`go build ./...`、`go vet ./...`、`go test ./...`、
   `go test -race ./internal/renewal ./internal/certrepo` 均通过。
 
+## p26 高并发与轮换风暴复测
+
+p26 在 p23 的受控并发与既有规模扫描基础上，把压力推到配置上限
+（`renewal.concurrency` 最大 64），并新增两个“全量风暴”场景。复测于
+2026-12-13（UTC 2026-12-12 21:05 起）在 `origin/main` @ `0ff028d` 上进行；
+磁盘可用约 4.1 GiB（99%）、load average 1.2–1.4，同期 4 KiB `fsync`
+中位 **7.28 ms**、P95 **7.81 ms**，明显好于此前共享盘高延迟时段的复跑值（曾达 14.68 ms）。
+
+### 基线与高并发批量续期
+
+先用 `make bench-issue` 复跑 p22/p23 基线（`-count=7`，取中位数）：
+
+| 场景 | 7 次中位 | 区间 | 吞吐 |
+|---|---:|---:|---:|
+| 100 并发签发（`BenchmarkConcurrentIssuance100`） | 158 ms | 151–164 ms（一次 1.85 s 离群） | ~633 certs/s |
+| 100 张批量续期（默认 8 并发，`BenchmarkBatchRenewal100`） | 934 ms | 766–954 ms | ~107 renewals/s |
+
+与 p23 记录的 168–219 ms / 0.86–0.93 s 一致，说明本轮磁盘状态下基线没有回归。
+
+`BenchmarkBatchRenewalHighConcurrency` 每批固定 100 条（`ProcessDue` 单次上限），
+只改变 `renewal.concurrency`，`-count=7`：
+
+| workers | 批次中位 | 区间 | 吞吐中位 | 单张续期 |
+|---:|---:|---:|---:|---:|
+| 8（默认） | 941 ms | 924–1007 ms（一次 4.37 s 离群） | 106.3/s | 9.41 ms |
+| 16 | 670 ms | 607–689 ms | 149.3/s | 6.70 ms |
+| 32 | 535 ms | 479–546 ms（一次 929 ms 离群） | 186.8/s | 5.35 ms |
+| 64 | 493 ms | 362–517 ms | 202.9/s | 4.93 ms |
+
+每批累计分配约 7.5–7.7 MB（约 75 KB/张），与 p22 的 6.7 MB 同量级，
+说明加并发没有带来明显的内存放大。
+
+### 到期续期风暴
+
+`BenchmarkRenewalStorm` 用外部 worker 池直接驱动 `Schedule` → `Execute`，
+一次迭代处理完全部 500/1000 张到期证书，不受 `ProcessDue` 每轮 100 条的限制；
+除 in-process issuer 外，签发、私钥封装、落盘、版本切换和 renewal 历史都走生产路径。
+`-count=5` 中位数：
+
+| 场景 | 整批耗时 | 区间 | p50 | p95 | p99 | 吞吐 |
+|---|---:|---:|---:|---:|---:|---:|
+| 500 张 / 16 workers | 2.92 s | 2.63–6.73 s | 87.5 ms | 144.3 ms | 158.6 ms | 171.3/s |
+| 500 张 / 32 workers | 2.64 s | 2.00–4.40 s | 163.1 ms | 212.2 ms | 283.2 ms | 189.8/s |
+| 500 张 / 64 workers | 1.76 s | 1.52–6.02 s | 215.2 ms | 346.8 ms | 411.5 ms | 284.4/s |
+| 1000 张 / 32 workers | 4.30 s | 4.02–8.03 s | 137.1 ms | 173.3 ms | 207.3 ms | 232.6/s |
+| 1000 张 / 64 workers | 5.03 s | 4.78–6.61 s | 318.2 ms | 460.1 ms | 526.9 ms | 199.0/s |
+
+### 3-CA 轮换风暴
+
+`BenchmarkRotationStorm` 让 200/500/1000 张证书在 3 个本地 CA 间轮转，每个 worker
+执行完整 `Schedule` → `Execute` 并校验版本号与签发 CA。与 p19 的串行
+`BenchmarkMultiCARotationScale` 使用同一套落盘路径，只是把轮换并发化。
+`-count=5` 中位数：
+
+| 场景 | 整批耗时 | 区间 | p50 | p95 | p99 | 吞吐 |
+|---|---:|---:|---:|---:|---:|---:|
+| 200 张 / 16 workers | 1.32 s | 1.26–4.70 s | 97.9 ms | 158.0 ms | 172.3 ms | 151.0/s |
+| 500 张 / 32 workers | 2.54 s | 2.40–2.56 s | 158.3 ms | 214.1 ms | 259.5 ms | 197.1/s |
+| 500 张 / 64 workers | 2.74 s | 2.70–2.87 s | 337.6 ms | 520.1 ms | 592.7 ms | 182.4/s |
+| 1000 张 / 64 workers | 5.18 s | 3.27–8.41 s | 318.5 ms | 477.8 ms | 536.3 ms | 192.9/s |
+
+轮换风暴每张分配约 83 KB、2.9–7.3 k allocs，与 p19 串行轮换的单张分配一致；
+并发只重叠 fsync 等待，没有改变单张成本结构。
+
+### 结论与调优边界
+
+- **批量续期 8 → 64 约 1.9×，明显低于线性。** 100 张批次从 941 ms 降到 493 ms，
+  吞吐 106 → 203 renewals/s；16 → 64 只有 1.36×。SQLite 单写连接和共享盘队列
+  仍是硬约束。
+- **吞吐与尾延迟要一起看。** 500 张续期从 16 增到 64 worker，吞吐 171 → 284/s
+  （1.66×），但 p99 从 159 ms 升到 412 ms（2.6×）。1000 张时 64 worker 反而比
+  32 worker 慢（199 vs 233/s），p99 也更高，说明大规模突发下继续加并发会放大争用。
+- **轮换风暴的甜点是 32 worker。** 500 张 / 32 worker 达到 **197 rotations/s**，
+  约为 p19 串行轮换（15.9/s）的 **12×**；升到 64 worker 吞吐略降且 p95 从 214 ms
+  升到 520 ms。3 个本地 CA 与 SQLite 写事务在 32 路时已接近饱和。
+- **生产仍建议默认 8 并发。** 稳态续期速率远低于本地上限；只有在大批量补签、
+  迁移或演练时，才临时把 `renewal.concurrency` 提到 16–32。64 只应在独占低延迟
+  磁盘、CA 配额和 DNS 传播都有余量时短时使用，并同时观察磁盘 fsync p99 与
+  续期失败率。
+- 以上均为本地控制面数字：不含 ACME 网络、CA 等待和 DNS 传播；风暴基准直接驱动
+  `Execute`，绕过 `ProcessDue` 的 100 条批次，因此吞吐高于真实调度路径。
+  共享盘上单批仍有数秒级离群值（如 500 张 / 16 worker 的 6.73 s），容量评估应使用
+  中位数和区间，不要按最好成绩承诺。
+
 ## 容量建议
 
 以 90 天证书、30 天续期窗口估算：稳态每日续期量 ≈ `证书数 / 90`。
@@ -477,9 +576,11 @@ GOMAXPROCS=4 对照为 82.6 / 75.4 / 76.6 µs，与 p20 同量级；分配数与
 1. **50k 以内保持单实例**。稳态续期速率比本地吞吐上限低 4 个数量级，
    真正的限制是 ACME/CA 限流与 DNS 传播，而不是本地持久化。
 2. **控制突发**。`ProcessDue` 每轮最多 100 条，默认 `renewal.concurrency: 8`；
-   p23/p25 实测 100 张约 0.9 秒。p25 在生产路径上测到 16 路约 146/s、32 路约
-   182/s（目标盘 fsync P95 522 ms），但这是用更多并发换等待重叠；继续调高前先确认
-   CA 配额、DNS 传播和磁盘 fsync p99 都有余量，`renewal.concurrency: 1` 可回到
+   p23/p25 实测 100 张约 0.9 秒；p25 在生产路径上测到 16 路约 146/s、32 路约
+   182/s（目标盘 fsync P95 522 ms），p26 复测 8/16/32/64 并发分别为
+   0.94/0.67/0.54/0.49 秒，但 64 并发的尾延迟和争用明显更高。默认并发已足够平滑
+   单实例突发，继续调高前先确认 CA 配额、DNS 传播和磁盘 fsync p99 都有余量；
+   `renewal.concurrency: 1` 可回到
    串行行为。
 3. **磁盘优先**。续期落盘是 fsync 密集型。生产应使用 fsync p99 低的本地
    SSD；网络盘/高延迟云盘会把单次续期从几十毫秒推到数百毫秒。
@@ -495,8 +596,8 @@ GOMAXPROCS=4 对照为 82.6 / 75.4 / 76.6 µs，与 p20 同量级；分配数与
 
 容量巡检、升级前检查单和分片处置见 [`RUNBOOK.md` §7](RUNBOOK.md#7-容量与规模)；
 `certwarden_certificates_total` 与 `certwarden_scheduler_tick_seconds` 的告警阈值见
-[`MONITORING.md` §1.2](MONITORING.md#12-容量告警)。复测命令为 `make bench BENCH_COUNT=3`
-和 `make bench-rotation`，应在空闲机器上比较中位数。
+[`MONITORING.md` §1.2](MONITORING.md#12-容量告警)。复测命令为 `make bench BENCH_COUNT=3`、
+`make bench-rotation` 和 `make bench-storm`，应在空闲机器上比较中位数。
 
 ## 已知偏差
 
@@ -504,8 +605,10 @@ GOMAXPROCS=4 对照为 82.6 / 75.4 / 76.6 µs，与 p20 同量级；分配数与
   重试；真实续期 P95 通常由这些外部步骤决定。
 - 多 CA 轮换基准同样使用进程内本地 CA，但保留完整校验、私钥加密、文件
   `fsync` 和 SQLite 写入，因此能代表本地控制面与持久化成本的上限。
-- 开发机共享且磁盘接近满载（p20 复测时使用率 99%、可用约 3.3 GiB），fsync 延迟波动大；
-  同一基准不同时间点的绝对值可能相差数倍。已观测到单 worker 53–175 ms/op。
+- 开发机共享且磁盘接近满载（p20 复测时使用率 99%、可用约 3.3 GiB，p26 复测时
+  99%、可用约 4.1 GiB），fsync 延迟波动大；同一基准不同时间点的绝对值可能相差数倍。
+  已观测到单 worker 53–175 ms/op、单批 4–8 s 的离群值。
 - 基准使用 `/tmp` 临时目录，未包含备份、压缩、异地复制等运维链路的开销；
   生产数据盘、文件系统和挂载参数不同会改变绝对耗时。
-- 表中并发吞吐为 `-count=2` 的复测区间；单轮 `-count=1` 仅用于快速判断量级。
+- 表中并发吞吐为对应 `-count` 的复测区间（p26 高并发表为 `-count=7`，风暴表为
+  `-count=5`）；单轮 `-count=1` 仅用于快速判断量级。
