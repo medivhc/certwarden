@@ -24,6 +24,23 @@
 - `docs/MONITORING.md`、`docs/DEPLOY.md`、`docs/CLI.md`、`deploy/README.md` 同步 alert-test 场景矩阵、
   `make alert-scenarios` 和 RUNBOOK §6 演练链接。
 - `deploy/tests/p8-acceptance.sh` 的告警验收说明同步场景 payload 与批量投递。
+- Prometheus 告警规则为证书到期、续期失败、服务不可用三条主线补齐 L1/L2/L3 三级升级，
+  新增 `CertwardenCertificateExpiringInfo`、`CertwardenRenewalFailureRecent`、
+  `CertwardenServiceDegraded`，并为所有规则增加 `tier`/`scenario` 标签，供 Alertmanager
+  路由和按主线聚合。
+- `deploy/tests/alert-selftest.sh` 与 `make alert-selftest`：验证三级矩阵、指标/标签契约、
+  runbook 链接、info/warning/critical webhook payload、三档真实本地投递和不可达 webhook
+  失败路径；CI 接入该自测。
+- `TestAlertTierMatrix` 契约测试锁定三级完整性、`tier` 与 `severity` 映射以及核心场景的
+  `scenario` 标签，防止规则或文档漂移。
+
+
+- `CertwardenCertificateExpiringSoon` 的 3–14 天窗口前增加 14–30 天 info 告警；
+  `CertwardenRenewalFailure` 在 6 小时内失败达到 3 次时让位给 critical 告警，避免重复通知；
+  服务不可用新增 5xx 1%–5% 的降级告警。
+- `deploy/prometheus/README.md`、`docs/MONITORING.md` 增加三级告警矩阵、自测命令和
+  基于 `tier` 的 Alertmanager 路由示例；`docs/DEPLOY.md`、`docs/RUNBOOK.md` 补充
+  `make alert-selftest` 入口。
 
 ### 计划中
 

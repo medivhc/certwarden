@@ -81,23 +81,56 @@ warden-server drill --json | grep -E '"metrics"|"status"'
 
 ## 3. 告警规则说明
 
-| 告警 | 严重级别 | 触发条件 | 处置入口 |
+三条运维主线（证书到期、续期失败、服务不可用）都使用 **L1 → L2 → L3** 三级升级：
+
+| 等级 | `severity` | 含义 | 建议路由 |
 |---|---|---|---|
-| `CertwardenServerDown` | critical | `up{job="certwarden"} == 0` 持续 5m | 进程/unit/端口 |
-| `CertwardenMetricsAbsent` | warning | 抓取目标消失 10m | 服务发现/scrape 配置 |
-| `CertwardenReadinessFailing` | critical | blackbox `/readyz` 失败 5m | SQLite、master key、依赖 |
-| `CertwardenHTTP5xxRatio` | warning | 5xx 比例 > 5% 持续 10m | API 日志 |
-| `CertwardenCertificateExpiringSoon` | warning | 剩余 3–14 天 | 续期队列/凭据 |
-| `CertwardenCertificateExpiryCritical` | critical | 剩余 < 3 天 | 立即排障/手工重签 |
-| `CertwardenRenewalFailure` | warning | 1h 内至少 1 次续期失败 | `docs/DEPLOY.md` §5.5 |
-| `CertwardenRenewalFailureRepeated` | critical | 6h 内至少 3 次续期失败 | ACME/DNS/网络 |
-| `CertwardenOrderFailures` | warning | 1h 内失败订单 | ACME 订单日志 |
-| `CertwardenDNSFailures` | warning | 15m 内 DNS-01 失败 | provider token/zone |
-| `CertwardenDistributionErrors` | critical | 10m 内分发 5xx | 数据库/密钥/磁盘 |
-| `CertwardenAgentStale` | warning | agent 15m 未上报 | 节点网络/token |
-| `CertwardenDashboardPublishFailed` | warning | 1h 内发布失败 | 看板目标路径/权限 |
+| L1 | `info` | 早期信号，记录/聊天通知，不呼叫 | chat，`repeat_interval: 12h` |
+| L2 | `warning` | 服务降级或单次失败，数小时内处理 | chat/值班，`repeat_interval: 4h` |
+| L3 | `critical` | 不可用、即将过期或连续失败，立即处理 | on-call，`repeat_interval: 1h` |
+
+同一信号的低等级会被高等级抑制：严重事件触发时不会重复发送低级告警。`scenario` 标签标识主线，
+`tier` 标签用于 Alertmanager 路由和自测脚本，两个标签都由
+`deploy/prometheus/rules_contract_test.go` 锁定。
+
+| 告警 | 等级 | 严重级别 | `scenario` | 触发条件 | 处置入口 |
+|---|---|---|---|---|---|
+| `CertwardenServiceDegraded` | L1 | info | service-unavailable | 5xx 比例 1%–5% 持续 15m | API 日志/依赖延迟 |
+| `CertwardenHTTP5xxRatio` | L2 | warning | service-unavailable | 5xx 比例 > 5% 持续 10m | API 日志 |
+| `CertwardenMetricsAbsent` | L2 | warning | service-unavailable | 抓取目标消失 10m | 服务发现/scrape 配置 |
+| `CertwardenServerDown` | L3 | critical | service-unavailable | `up{job="certwarden"} == 0` 持续 5m | 进程/unit/端口 |
+| `CertwardenReadinessFailing` | L3 | critical | service-unavailable | blackbox `/readyz` 失败 5m | SQLite、master key、依赖 |
+| `CertwardenCertificateExpiringInfo` | L1 | info | certificate-expiry | 剩余 14–30 天 | 确认续期计划 |
+| `CertwardenCertificateExpiringSoon` | L2 | warning | certificate-expiry | 剩余 3–14 天 | 续期队列/凭据 |
+| `CertwardenCertificateExpiryCritical` | L3 | critical | certificate-expiry | 剩余 < 3 天 | 立即排障/手工重签 |
+| `CertwardenRenewalFailureRecent` | L1 | info | renewal-failure | 6h 内失败过，但 1h 内无新增 | 确认已恢复/观察下个窗口 |
+| `CertwardenRenewalFailure` | L2 | warning | renewal-failure | 1h 内至少 1 次失败，且 6h 内 < 3 次 | `docs/DEPLOY.md` §5.5 |
+| `CertwardenRenewalFailureRepeated` | L3 | critical | renewal-failure | 6h 内至少 3 次续期失败 | ACME/DNS/网络 |
+| `CertwardenOrderFailures` | L2 | warning | acme-orders | 1h 内失败订单 | ACME 订单日志 |
+| `CertwardenDNSFailures` | L2 | warning | dns-01 | 15m 内 DNS-01 失败 | provider token/zone |
+| `CertwardenDistributionErrors` | L3 | critical | distribution | 10m 内分发 5xx | 数据库/密钥/磁盘 |
+| `CertwardenAgentStale` | L2 | warning | agent | agent 15m 未上报 | 节点网络/token |
+| `CertwardenDashboardPublishFailed` | L2 | warning | dashboard | 1h 内发布失败 | 看板目标路径/权限 |
 
 告警只负责发现问题；证书到期、续期失败和恢复演练的处置步骤见 [`../../docs/DEPLOY.md`](../../docs/DEPLOY.md)。
+
+### 3.1 告警规则自测
+
+```bash
+# Go 契约测试：指标/标签、三级矩阵、文档覆盖、runbook 链接
+go test ./deploy/prometheus -v
+
+# 一键自测：Go 契约测试 + promtool（已安装时）+ alert-test payload
+make alert-selftest
+
+# 只做 Prometheus 官方校验（需要 promtool）
+promtool check rules deploy/prometheus/certwarden.rules.yaml
+```
+
+`deploy/tests/alert-selftest.sh` 会验证三条主线各自具备 L1/L2/L3、`tier` 与
+`severity` 一致、每个 `runbook_url` 可访问，并调用 `warden-server alert-test --dry-run`
+检查 info/warning/critical 三种严重度的 webhook payload。未安装 `promtool` 时脚本会
+明确跳过官方校验而不是静默通过；设置 `ALERT_SELFTEST_STRICT=1` 可把跳过当作失败。
 
 ## 4. Alertmanager 路由示例
 
@@ -105,12 +138,15 @@ warden-server drill --json | grep -E '"metrics"|"status"'
 route:
   receiver: certwarden-default
   routes:
-    - matchers: [service="certwarden", severity="critical"]
+    - matchers: [service="certwarden", tier="L3"]
       receiver: certwarden-oncall
       repeat_interval: 1h
-    - matchers: [service="certwarden", severity="warning"]
+    - matchers: [service="certwarden", tier="L2"]
       receiver: certwarden-chat
       repeat_interval: 4h
+    - matchers: [service="certwarden", tier="L1"]
+      receiver: certwarden-chat
+      repeat_interval: 12h
 
 receivers:
   - name: certwarden-default

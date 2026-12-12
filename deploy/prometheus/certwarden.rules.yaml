@@ -9,43 +9,44 @@
 # current serve skeleton does not emit yet are marked "wired: pending" in
 # deploy/prometheus/README.md; they are safe to load and will start working as
 # soon as the corresponding subsystem publishes the series.
+#
+# The three operator-critical scenarios (certificate expiry, renewal failure,
+# and service unavailable) each have a three-tier escalation ladder:
+#
+#   L1 / info      early signal, chat notification, no page
+#   L2 / warning   degraded service or a single failed renewal, page in hours
+#   L3 / critical  outage, expiry, or repeated failures, page immediately
+#
+# Every rule carries `tier` so Alertmanager routes can match on one label, and
+# the core scenarios also carry `scenario` for dashboards and self-tests. Tiers
+# are arranged so a higher tier suppresses the lower tier for the same symptom,
+# preventing one incident from creating three pages.
 groups:
   - name: certwarden-availability
     rules:
-      - alert: CertwardenServerDown
-        expr: up{job="certwarden"} == 0
-        for: 5m
+      - alert: CertwardenServiceDegraded
+        expr: |
+          (
+            sum(rate(certwarden_http_requests_total{code=~"5.."}[5m]))
+              /
+            clamp_min(sum(rate(certwarden_http_requests_total[5m])), 0.001)
+          ) > 0.01
+          and
+          (
+            sum(rate(certwarden_http_requests_total{code=~"5.."}[5m]))
+              /
+            clamp_min(sum(rate(certwarden_http_requests_total[5m])), 0.001)
+          ) <= 0.05
+        for: 15m
         labels:
-          severity: critical
+          severity: info
+          tier: L1
+          scenario: service-unavailable
           service: certwarden
           component: availability
         annotations:
-          summary: "certwarden server 无法抓取"
-          description: "Prometheus 连续 5 分钟无法抓取 {{ $labels.instance }}（job=certwarden）。检查进程、systemd unit 和 :8443 监听。"
-          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#61-健康检查"
-
-      - alert: CertwardenMetricsAbsent
-        expr: absent(up{job="certwarden"})
-        for: 10m
-        labels:
-          severity: warning
-          service: certwarden
-          component: availability
-        annotations:
-          summary: "certwarden 抓取目标不存在"
-          description: "Prometheus 中没有 job=certwarden 的目标，可能是服务发现或 scrape 配置错误。"
-          runbook_url: "https://github.com/medivhc/certwarden/blob/main/deploy/prometheus/README.md"
-
-      - alert: CertwardenReadinessFailing
-        expr: probe_success{job="certwarden-readyz"} == 0
-        for: 5m
-        labels:
-          severity: critical
-          service: certwarden
-          component: availability
-        annotations:
-          summary: "certwarden /readyz 未就绪"
-          description: "blackbox 探测 {{ $labels.instance }} 连续 5 分钟失败；优先检查 SQLite、master key 和依赖状态。"
+          summary: "certwarden 出现轻微 5xx（1%–5%）"
+          description: "过去 5 分钟 5xx 比例在 1%–5% 之间（当前 {{ $value | humanizePercentage }}）。检查 API 日志和依赖延迟；若比例继续升高会升级为 CertwardenHTTP5xxRatio。"
           runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#61-健康检查"
 
       - alert: CertwardenHTTP5xxRatio
@@ -57,6 +58,8 @@ groups:
         for: 10m
         labels:
           severity: warning
+          tier: L2
+          scenario: service-unavailable
           service: certwarden
           component: api
         annotations:
@@ -64,8 +67,67 @@ groups:
           description: "过去 5 分钟 5xx 比例持续高于 5%（当前 {{ $value | humanizePercentage }}）。"
           runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/CLI.md"
 
+      - alert: CertwardenMetricsAbsent
+        expr: absent(up{job="certwarden"})
+        for: 10m
+        labels:
+          severity: warning
+          tier: L2
+          scenario: service-unavailable
+          service: certwarden
+          component: availability
+        annotations:
+          summary: "certwarden 抓取目标不存在"
+          description: "Prometheus 中没有 job=certwarden 的目标，可能是服务发现或 scrape 配置错误。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/deploy/prometheus/README.md"
+
+      - alert: CertwardenServerDown
+        expr: up{job="certwarden"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          tier: L3
+          scenario: service-unavailable
+          service: certwarden
+          component: availability
+        annotations:
+          summary: "certwarden server 无法抓取"
+          description: "Prometheus 连续 5 分钟无法抓取 {{ $labels.instance }}（job=certwarden）。检查进程、systemd unit 和 :8443 监听。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#61-健康检查"
+
+      - alert: CertwardenReadinessFailing
+        expr: probe_success{job="certwarden-readyz"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          tier: L3
+          scenario: service-unavailable
+          service: certwarden
+          component: availability
+        annotations:
+          summary: "certwarden /readyz 未就绪"
+          description: "blackbox 探测 {{ $labels.instance }} 连续 5 分钟失败；优先检查 SQLite、master key 和依赖状态。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#61-健康检查"
+
   - name: certwarden-certificates
     rules:
+      - alert: CertwardenCertificateExpiringInfo
+        expr: |
+          certwarden_certificate_expiry_seconds < 30 * 24 * 3600
+            and
+          certwarden_certificate_expiry_seconds >= 14 * 24 * 3600
+        for: 1h
+        labels:
+          severity: info
+          tier: L1
+          scenario: certificate-expiry
+          service: certwarden
+          component: certificate
+        annotations:
+          summary: "证书将在 30 天内到期：{{ $labels.domain }}"
+          description: "{{ $labels.domain }} 剩余 {{ $value | humanizeDuration }}。确认续期计划已排队即可，无需立即处置。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#62-证书与续期"
+
       - alert: CertwardenCertificateExpiringSoon
         expr: |
           certwarden_certificate_expiry_seconds < 14 * 24 * 3600
@@ -74,6 +136,8 @@ groups:
         for: 1h
         labels:
           severity: warning
+          tier: L2
+          scenario: certificate-expiry
           service: certwarden
           component: certificate
         annotations:
@@ -86,6 +150,8 @@ groups:
         for: 15m
         labels:
           severity: critical
+          tier: L3
+          scenario: certificate-expiry
           service: certwarden
           component: certificate
         annotations:
@@ -93,11 +159,33 @@ groups:
           description: "{{ $labels.domain }} 剩余 {{ $value | humanizeDuration }}。立即检查续期失败原因并准备手工重签。"
           runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#62-证书与续期"
 
+      - alert: CertwardenRenewalFailureRecent
+        expr: |
+          increase(certwarden_renewals_total{result="failed"}[6h]) > 0
+          unless
+          increase(certwarden_renewals_total{result="failed"}[1h]) > 0
+        for: 5m
+        labels:
+          severity: info
+          tier: L1
+          scenario: renewal-failure
+          service: certwarden
+          component: renewal
+        annotations:
+          summary: "certwarden 近 6 小时有续期失败，当前已无新增"
+          description: "近 6 小时出现过续期失败，但近 1 小时没有新的失败。确认是否已恢复，并观察下一次续期窗口。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
+
       - alert: CertwardenRenewalFailure
-        expr: increase(certwarden_renewals_total{result="failed"}[1h]) > 0
+        expr: |
+          increase(certwarden_renewals_total{result="failed"}[1h]) > 0
+          and on()
+          increase(certwarden_renewals_total{result="failed"}[6h]) < 3
         for: 0m
         labels:
           severity: warning
+          tier: L2
+          scenario: renewal-failure
           service: certwarden
           component: renewal
         annotations:
@@ -110,6 +198,8 @@ groups:
         for: 10m
         labels:
           severity: critical
+          tier: L3
+          scenario: renewal-failure
           service: certwarden
           component: renewal
         annotations:
@@ -124,6 +214,8 @@ groups:
         for: 5m
         labels:
           severity: warning
+          tier: L2
+          scenario: acme-orders
           service: certwarden
           component: acme
         annotations:
@@ -136,6 +228,8 @@ groups:
         for: 5m
         labels:
           severity: warning
+          tier: L2
+          scenario: dns-01
           service: certwarden
           component: dns
         annotations:
@@ -150,6 +244,8 @@ groups:
         for: 5m
         labels:
           severity: critical
+          tier: L3
+          scenario: distribution
           service: certwarden
           component: distribution
         annotations:
@@ -162,6 +258,8 @@ groups:
         for: 15m
         labels:
           severity: warning
+          tier: L2
+          scenario: agent
           service: certwarden
           component: agent
         annotations:
@@ -176,6 +274,8 @@ groups:
         for: 10m
         labels:
           severity: warning
+          tier: L2
+          scenario: dashboard
           service: certwarden
           component: dashboard
         annotations:

@@ -119,6 +119,9 @@ warden-server alert-test --url https://ntfy.example.com/certwarden \
 
 # Prometheus 规则
 promtool check rules deploy/prometheus/certwarden.rules.yaml
+
+# 三级告警矩阵 + payload + 本地投递自测（无需 root）
+make alert-selftest
 ```
 
 `/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。`serve` 接线前，订单/DNS/分发/看板指标可能尚未产生；续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。
