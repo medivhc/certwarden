@@ -341,6 +341,11 @@ rm -rf /tmp/cw-quick
 | `doctor` 报 `master-key`/`data-dir` `[FAIL]` | 路径写错或演练没成功 | 确认使用 `/tmp/cw-quick/drill/data` 与 `/tmp/cw-quick/drill/master.key` |
 | `disk: 可用空间仅 ...，低于 512 MiB` | 本机磁盘余量不足 | 清理空间，或显式调低阈值：`--disk-min-free 128MiB --disk-warn-free 256MiB` |
 
+本教程不配置 `acme.cas`，因此不会出现 ACME 订单错误。启用真实签发后，如果看到
+`acme.email is required`、`dns.default_provider is required` 或 `order ... failed`，
+按 [`../README.md`](../README.md#启用真实-acme-签发) 与 [`DEPLOY.md`](DEPLOY.md) §2.4 检查配置，
+或先用 `make pebble-integration` 在本地验证链路。
+
 ### 8.2 收集诊断信息
 
 先看 [`FAQ.md`](FAQ.md) 的“常见故障排查表”，再按下面的顺序收集信息：

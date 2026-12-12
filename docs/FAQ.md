@@ -13,14 +13,20 @@
 
 ### Q2：教程会访问 Let's Encrypt 或公网吗？
 
-不会。`warden-server drill` 使用进程内临时 CA；`serve` 只提供注册/分发 API；agent 只连本机
-`127.0.0.1:18443`。整个流程不需要真实域名、DNS 凭据或出网。
+不会。教程配置里没有 `acme.cas`，`serve` 只运行注册/分发 API；`warden-server drill` 使用进程内
+临时 CA；agent 只连本机 `127.0.0.1:18443`。整个流程不需要真实域名、DNS 凭据或出网。
 
-### Q3：为什么 `serve` 不自动签发/续期证书？
+### Q3：`serve` 会自动签发/续期证书吗？
 
-当前 `serve` 负责 **agent 注册、令牌、证书分发、状态/指标**；ACME 自动签发与续期调度尚未接入
-`serve`。离线 `drill` 已经覆盖同一套签发/续期/备份/恢复代码路径，生产上线前仍需完成 staging
-ACME 验收（见 [`DEPLOY.md`](DEPLOY.md) 与 [`E2E-ACCEPTANCE.md`](E2E-ACCEPTANCE.md)）。
+分两种模式：
+
+- **不配置 `acme.cas`**（教程/纯分发部署）：只做 agent 注册、令牌、证书分发、状态/指标，不签发。
+- **配置 `acme.cas`**：启动时注册 ACME 账户，运行订单 worker 与续期调度，真实执行 HTTP-01/DNS-01
+  签发和续期。
+
+`drill` 始终使用进程内临时 CA，不访问公网。真实公网 ACME/DNS 需要出站 HTTPS、挑战可达和 DNS
+provider 凭据，上线前仍必须在 staging 验收（见 [`DEPLOY.md`](DEPLOY.md) §2.4/§7 与
+[`E2E-ACCEPTANCE.md`](E2E-ACCEPTANCE.md)）。启用示例见 [`../README.md`](../README.md#启用真实-acme-签发)。
 
 ### Q4：证书、私钥和 master key 分别在哪？
 

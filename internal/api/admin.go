@@ -308,7 +308,7 @@ type createOrderRequest struct {
 // CreateOrder implements POST /v1/admin/orders.
 func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	if a.Orders == nil {
-		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME order worker is not configured")
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME order worker is not configured; set acme.cas in server.yaml and restart serve")
 		return
 	}
 	var req createOrderRequest
@@ -376,7 +376,7 @@ type continueOrderRequest struct {
 // ContinueOrder implements POST /v1/admin/orders/{id}/continue.
 func (a *AdminAPI) ContinueOrder(w http.ResponseWriter, r *http.Request) {
 	if a.Orders == nil {
-		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME order worker is not configured")
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME order worker is not configured; set acme.cas in server.yaml and restart serve")
 		return
 	}
 	var req continueOrderRequest
@@ -403,7 +403,7 @@ func (a *AdminAPI) ContinueOrder(w http.ResponseWriter, r *http.Request) {
 // RenewCertificate implements POST /v1/admin/certificates/{id}/renew.
 func (a *AdminAPI) RenewCertificate(w http.ResponseWriter, r *http.Request) {
 	if a.Renewals == nil {
-		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "renewal scheduler is not configured")
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "renewal scheduler is not configured; set acme.cas in server.yaml and restart serve")
 		return
 	}
 	id := r.PathValue("id")
@@ -431,7 +431,7 @@ type revokeCertificateRequest struct {
 // RevokeCertificate implements POST /v1/admin/certificates/{id}/revoke.
 func (a *AdminAPI) RevokeCertificate(w http.ResponseWriter, r *http.Request) {
 	if a.Issuer == nil {
-		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME issuer is not configured")
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME issuer is not configured; set acme.cas in server.yaml and restart serve")
 		return
 	}
 	var req revokeCertificateRequest

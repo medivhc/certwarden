@@ -42,9 +42,13 @@
 - `deploy/README.md`、`README.md`、`docs/MONITORING.md`、`docs/QUICKSTART.md` 同步新门禁与监控栈。
 - `README.md`、`docs/QUICKSTART.md`、`docs/FAQ.md`、`docs/CLI.md` 补充最小 server/agent 配置、
   `migrate`/`backup` 示例，以及配置加载、端口占用、agent 注册/授权的排障章节。
+- README 新增“启用真实 ACME 签发”示例（staging CA、HTTP-01、订单请求），FAQ/CLI/RUNBOOK
+  更新“ACME 未接线”的旧说法并补充订单、DNS-01、HTTP-01 排障入口。
 
 ### Fixed
 
+- `serve` 的 ACME 启动配置错误附带可执行 `hint:`；admin API 在未配置 `acme.cas` 时
+  返回说明如何启用的错误，而不是只有 “not configured”。
 - `warden-server doctor` 的磁盘阈值改为可配置：新增 `--disk-min-free`（默认 `512MiB`）
   与 `--disk-warn-free`（默认 `2GiB`），支持 `KiB/MiB/GiB/TiB`、`KB/MB/GB/TB`
   或裸字节数；小磁盘 CI 不再必须触发磁盘 FAIL。

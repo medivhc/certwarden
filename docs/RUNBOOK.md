@@ -124,7 +124,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 make alert-selftest
 ```
 
-`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。`serve` 接线前，订单/DNS/分发/看板指标可能尚未产生；续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。
+`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。dashboard 发布仍待接线，相关指标可能尚未产生。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。
 
 ## 5. 故障速查
 
@@ -155,7 +155,7 @@ make alert-selftest
 - 所有命令在仓库根目录执行；生产路径用 `/var/lib/certwarden`、`/etc/certwarden`。
 - 不要把演练数据写进生产目录；`drill`/`alert-test` 默认不碰生产。
 - 每个演练把 stdout/stderr 存到 `drills/fault-<UTC>/`，保留命令、退出码和关键日志。
-- 生产入口（`serve`）接线前，“staging 真实故障”步骤只能在隔离 VM/容器中排练；离线步骤现在即可执行。
+- 真实公网故障（CA 断连、DNS provider 故障）建议先在隔离 VM/容器中排练；离线步骤和本地 Pebble 可随时执行。
 - 告警场景与本文一一对应，可先跑 `warden-server alert-test --list-scenarios`。
 
 ```text
