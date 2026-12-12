@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -54,6 +55,28 @@ func TestAgentMissingCommandPrintsUsageToStderr(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "Usage:") {
 		t.Fatalf("missing command did not write usage to stderr: %q", errOut.String())
+	}
+}
+
+func TestAgentConfigErrorHasActionableHint(t *testing.T) {
+	ui, _, errOut := newTestUI()
+	missing := filepath.Join(t.TempDir(), "missing-agent.yaml")
+	err := runWithConfigUI(ui, "once", []string{"--config", missing})
+	if err == nil {
+		t.Fatal("once with a missing config returned nil")
+	}
+	if hint := hintOf(err); !strings.Contains(hint, "deploy/examples/agent.yaml") {
+		t.Fatalf("hint = %q, want a pointer to deploy/examples/agent.yaml", hint)
+	}
+	if code := reportError(ui, err); code != 1 {
+		t.Fatalf("reportError = %d, want 1", code)
+	}
+	got := errOut.String()
+	if !strings.Contains(got, "hint:") || !strings.Contains(got, "deploy/examples/agent.yaml") {
+		t.Fatalf("stderr missing actionable hint:\n%s", got)
+	}
+	if strings.Contains(got, "open: open") {
+		t.Fatalf("stderr duplicates the open prefix:\n%s", got)
 	}
 }
 

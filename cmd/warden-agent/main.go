@@ -47,6 +47,23 @@ func usageErrHint(hint, format string, args ...any) error {
 	return &usageError{err: fmt.Errorf(format, args...), hint: hint}
 }
 
+// commandError attaches an actionable hint to a runtime failure.
+type commandError struct {
+	err  error
+	hint string
+}
+
+func (e *commandError) Error() string { return e.err.Error() }
+func (e *commandError) Unwrap() error { return e.err }
+func (e *commandError) Hint() string  { return e.hint }
+
+func withHint(err error, format string, args ...any) error {
+	if err == nil {
+		return nil
+	}
+	return &commandError{err: err, hint: fmt.Sprintf(format, args...)}
+}
+
 type hintProvider interface {
 	Hint() string
 }
@@ -190,7 +207,7 @@ func runWithConfigUI(ui *cliui.UI, name string, args []string) error {
 	}
 	cfg, err := config.LoadAgent(*configPath)
 	if err != nil {
-		return err
+		return withHint(err, "check --config and its YAML fields; see deploy/examples/agent.yaml and docs/CLI.md")
 	}
 	switch name {
 	case "enroll":

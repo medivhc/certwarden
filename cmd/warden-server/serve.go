@@ -31,7 +31,7 @@ import (
 func runServeWithConfig(configPath, masterKeyPath string) error {
 	cfg, err := config.LoadServer(configPath)
 	if err != nil {
-		return err
+		return withHint(err, "check that --config points to a readable server.yaml and uses documented fields; see deploy/examples/server.yaml and docs/CLI.md")
 	}
 	logger := telemetry.NewLogger("info", "json")
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {

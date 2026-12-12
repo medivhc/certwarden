@@ -90,6 +90,13 @@ deploy/recovery-drill.sh --json        # 一条命令重演恢复演练
 已实现的恢复与告警链路：
 
 ```bash
+# 首次安装或升级后初始化/迁移数据库
+warden-server migrate --data-dir /var/lib/certwarden
+
+# 备份（master key 不包含在归档内，必须单独离线保存）
+warden-server backup --data-dir /var/lib/certwarden \
+  --out /var/backups/certwarden/certwarden.tar.gz
+
 # 恢复到临时目录并验证证书可用，结束后自动清理
 warden-server restore-drill --backup certwarden.tar.gz --master-key /etc/certwarden/master.key --json
 
@@ -112,6 +119,82 @@ deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
 warden-server alert-test --dry-run
 warden-server alert-test --url https://ntfy.example.com/certwarden --header 'Authorization: Bearer tk_...'
 ```
+
+## 最小配置示例
+
+服务端 `/etc/certwarden/server.yaml`（字段说明见 [`docs/CLI.md`](docs/CLI.md)，完整示例见
+[`deploy/examples/server.yaml`](deploy/examples/server.yaml)）：
+
+```yaml
+listen: "127.0.0.1:8443"
+public_url: "https://warden.example.com"
+data_dir: "/var/lib/certwarden"
+admin_socket: "/var/lib/certwarden/admin.sock"
+distribution:
+  token_ttl: "15m"
+  refresh_ttl: "720h"
+  encrypt_bundles: true
+alerts:
+  webhook_url: ""          # 留空禁用告警；生产建议配置
+```
+
+节点 `/etc/certwarden/agent.yaml`（完整示例见 [`deploy/examples/agent.yaml`](deploy/examples/agent.yaml)）：
+
+```yaml
+server_url: "https://warden.example.com:8443"
+agent_name: "vps-sg-1"
+state_dir: "/var/lib/certwarden-agent"
+output_dir: "/etc/certwarden/certs"
+check_interval: "6h"
+jitter: "10m"
+renew_before: "720h"
+files:
+  key_mode: "0600"
+  cert_mode: "0644"
+  owner: "root:root"
+  keep_versions: 2
+```
+
+启动与首次同步：
+
+```bash
+sudo warden-server serve --config /etc/certwarden/server.yaml \
+  --master-key /etc/certwarden/master.key
+
+# 另一个终端：通过 admin socket 创建一次性 enroll token（见 QUICKSTART §5.3）
+sudo warden-agent enroll --config /etc/certwarden/agent.yaml --token "$TOKEN"
+sudo warden-agent once   --config /etc/certwarden/agent.yaml
+sudo warden-agent status --config /etc/certwarden/agent.yaml
+```
+
+## 排障
+
+先确认版本、自检结果和本地状态；命令都会把可执行的下一步写在 `hint:` 行。
+
+```bash
+./bin/warden-server version
+./bin/warden-server doctor --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key \
+  --config /etc/certwarden/server.yaml \
+  --backup-dir /var/backups/certwarden
+./bin/warden-agent status --config /etc/certwarden/agent.yaml
+journalctl -u certwarden-server -n 100 --no-pager
+```
+
+| 现象 | 先查 | 处理 |
+|---|---|---|
+| `config: ... no such file or directory` | `--config` 路径、文件是否已创建 | 使用 [`deploy/examples/`](deploy/examples) 示例或按上文最小配置创建；`hint:` 会指向对应示例 |
+| `config: parse ... field ... not found` | 报错行号与字段拼写 | 只使用文档支持的字段；字段表见 [`docs/CLI.md`](docs/CLI.md) |
+| `listen tcp ...: bind: address already in use` | `ss -ltnp \| grep 8443` | 停掉旧进程，或同时修改 `listen` 与 `public_url`/agent `server_url` |
+| `agent: no active session; enroll first` | `warden-agent status --config ...`、`state_dir` | 用新的 `enroll_token` 重新 `enroll`，确认 agent 使用同一 `state_dir` |
+| `agent: server 401 unauthenticated` | token 是否过期、`date -u` | 重新创建 agent 并 `enroll`；校正 NTP |
+| `agent: server 403 domain_not_granted` | agent 的 `grants` 与证书 SAN | 通过 admin API 追加授权后重新 `once` |
+| `doctor: one or more checks failed` | `[FAIL]` 行 | 按行修复；`[WARN]` 为建议项，可暂缓 |
+| `no space left on device` | `df -h`、`du -sh /var/lib/certwarden` | 清理或扩容；演练见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md) |
+| `badNonce` / 证书 `not yet valid` | `date -u`、`timedatectl` | 恢复 NTP 后重试；演练见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md) |
+
+完整排障表、证据收集命令与危险操作边界见 [`docs/FAQ.md`](docs/FAQ.md)、
+[`docs/CLI.md`](docs/CLI.md) §11 和 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 
 ## 文档
 

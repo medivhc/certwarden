@@ -93,6 +93,10 @@ CLI 把人可读诊断和机器可读结果严格分开：
 $ warden-server verfy
 error: unknown command "verfy"; did you mean "verify"?
 hint: run 'warden-server help' to list commands
+
+$ warden-server serve --config /etc/certwarden/server.yaml
+error: config: /etc/certwarden/server.yaml: open /etc/certwarden/server.yaml: no such file or directory
+hint: check that --config points to a readable server.yaml and uses documented fields; see deploy/examples/server.yaml and docs/CLI.md
 ```
 
 常用展示选项（可放在命令前或命令后）：
@@ -467,10 +471,16 @@ sudo deploy/install.sh doctor
 journalctl -u certwarden-server -n 200 --no-pager
 ```
 
+运行时错误统一输出 `error: ...`，并在需要时给出可执行的 `hint:`。配置加载错误会带上
+配置文件路径（解析错误还带行号）。
+
 常见错误：
 
 | 错误 | 原因 | 处理 |
 |---|---|---|
+| `config: ... no such file or directory` | `--config` 路径错误或文件不存在 | 按 `hint:` 使用 `deploy/examples/server.yaml` / `agent.yaml` 或修正路径 |
+| `config: parse ... field ... not found` | YAML 未知字段、缩进或类型错误 | 按报错行号修正；字段以本文和示例配置为准 |
+| `config: ... server_url "http://..." must use https outside localhost` | 非本机地址使用明文 HTTP | 改用 `https://`；本地教程可用 `127.0.0.1` |
 | `cryptox: load master key ... invalid master key` | 文件不是 32 字节，也不是合法 base64 | 从离线备份恢复正确 key；不要重新生成 |
 | `verify: recovery checks failed` | 证书文件/私钥/DB 不一致或过期 | 用 `--json` 定位证书，按备份恢复 |
 | `restore: ... already exists (use --force)` | 目标目录已有 DB | 换空目录，或确认后 `--force` |
