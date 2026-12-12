@@ -15,11 +15,12 @@
 | `warden-server restore-drill` | 已实现 | 恢复到临时目录并校验；自动临时目录结束清理 |
 | `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB、证书、配置、备份、磁盘 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成 webhook 告警 |
+| `warden-server audit` | 已实现 | 读取 append-only 管理审计日志（可按时间/动作/actor/target 过滤） |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server version` | 已实现 | 打印构建版本 |
 | `warden-server help` | 已实现 | 打印命令列表 |
 | `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；配置 `acme.cas` 后运行 ACME 订单/续期 worker |
-| `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` | 未实现 | 预留管理命令，当前返回 `not implemented` |
+| `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard` | 未实现 | 预留管理命令，当前返回 `not implemented` |
 | `warden-agent version` | 已实现 | 打印 agent 构建版本 |
 | `warden-agent help` | 已实现 | 打印 agent 命令列表 |
 | `warden-agent run/once/enroll/doctor/status/sync` | 已实现 | 注册、同步、原子安装、状态与预检 |
@@ -418,7 +419,44 @@ warden-server alert-test --url http://127.0.0.1:18080/hook \
 去重与队列。发送成功输出 `alert-test: webhook delivered`（批量时为 `delivered N alerts`）；
 鉴权、网络、非 2xx 或重试耗尽均返回非零。
 
-## 10. 服务端分发与节点 agent
+## 10. 审计日志（audit）
+
+```text
+warden-server audit [--data-dir DIR] [--db PATH]
+                    [--since DURATION|TIME] [--until DURATION|TIME]
+                    [--action A] [--actor A] [--target T] [--limit N] [--json]
+```
+
+`serve` 的 admin API 在每个成功的写操作后向 SQLite `audit_log` 追加一条记录，动作包括
+`agent.create`、`agent.grants`、`agent.revoke`、`order.create`、`order.continue`、
+`order.cancel`、`certificate.renew`、`certificate.revoke`。记录包含 UTC 时间、actor、
+action、target、`detail_json` 与可选的 `X-Request-ID`；表只追加，不更新或删除。
+
+`audit` 直接读取数据库，不要求 `serve` 正在运行，因此在停机排障或恢复后的主机上仍然可用：
+
+```bash
+# 最近 24 小时
+warden-server audit --since 24h
+
+# 最近 7 天某个 agent 的变更，机器可读
+warden-server audit --since 7d --target agt_22c3b66a91303cd9cad7a36d --json
+
+# 指定时间窗口与动作
+warden-server audit \
+  --since 2026-12-01T00:00:00Z --until 2026-12-13T00:00:00Z \
+  --action certificate.revoke
+```
+
+`--since`/`--until` 接受相对时长（`24h`、`7d`，支持 `d` 后缀）、RFC3339 时间或 `all`
+（仅 `--since`）。`--since` 为包含边界，`--until` 为排除边界；默认查询最近 24 小时、最多
+100 条，`--limit` 上限 1000。`--json` 输出
+`{"database","since","until","count","entries":[...]}`。数据库不存在时命令失败并提示先
+运行 `migrate` 或 `serve`。
+
+Admin socket 也提供同一份数据：`GET /v1/admin/audit?since=<RFC3339>&until=<RFC3339>&action=<A>&actor=<A>&target=<T>&limit=<N>`。
+请求头 `X-Admin-Actor` 会写入 actor（默认 `admin`），`X-Request-ID` 会随记录保存。
+
+## 11. 服务端分发与节点 agent
 
 `warden-server serve` 启动两个监听：
 
@@ -488,10 +526,10 @@ curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
   http://localhost/v1/admin/certificates/<cert_id>/revoke
 ```
 
-仍未接线：dashboard 发布，以及 `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit`
-管理命令（当前返回 `not implemented`）。
+仍未接线：dashboard 发布，以及 `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`
+管理命令（当前返回 `not implemented`）。审计查询已同时提供 admin API 与 `warden-server audit`。
 
-## 11. 排障速查
+## 12. 排障速查
 
 ```bash
 # 当前版本与路径

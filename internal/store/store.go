@@ -70,4 +70,19 @@ type Store interface {
 	RotateRefreshToken(ctx context.Context, oldHash, newHash []byte, now time.Time) (*model.Agent, error)
 	RecordReport(ctx context.Context, r *model.AgentReport) error
 	ListReports(ctx context.Context, certID string) ([]*model.AgentReport, error)
+
+	// Audit
+	RecordAudit(ctx context.Context, e *model.AuditEntry) error
+	ListAudit(ctx context.Context, filter AuditFilter) ([]*model.AuditEntry, error)
+}
+
+// AuditFilter narrows ListAudit results. Zero values mean "no constraint";
+// Since is inclusive and Until is exclusive.
+type AuditFilter struct {
+	Since  time.Time
+	Until  time.Time
+	Actor  string
+	Action string
+	Target string
+	Limit  int
 }

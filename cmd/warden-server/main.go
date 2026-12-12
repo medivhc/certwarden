@@ -167,7 +167,9 @@ func runUI(ui *cliui.UI, args []string) error {
 		return runDoctorUI(ui, args[1:])
 	case "drill":
 		return runDrillUI(ui, args[1:])
-	case "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard", "audit":
+	case "audit":
+		return runAuditUI(ui, args[1:])
+	case "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard":
 		return errs.ErrNotImplemented
 	default:
 		return unknownCommand(args[0])

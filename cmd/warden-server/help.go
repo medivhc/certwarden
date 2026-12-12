@@ -7,7 +7,7 @@ import (
 )
 
 var reservedServerCommands = []string{
-	"keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard", "audit",
+	"keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard",
 }
 
 type commandSpec struct {
@@ -231,6 +231,30 @@ var serverCommandSpecs = map[string]commandSpec{
 		},
 		notes: []string{"--header may be repeated; use --dry-run to validate the payload first."},
 	},
+	"audit": {
+		summary: "inspect the append-only admin audit log",
+		usage: []string{
+			"warden-server audit [--data-dir DIR] [--db PATH]",
+			"                    [--since DURATION|TIME] [--until DURATION|TIME]",
+			"                    [--action A] [--actor A] [--target T] [--limit N] [--json]",
+		},
+		description: []string{
+			"Read administrative actions recorded by the serve admin API directly from",
+			"SQLite. No running serve process is required, so the log remains available",
+			"on stopped or freshly restored hosts.",
+		},
+		examples: []cliui.Example{
+			{Comment: "show the last day of admin activity", Command: "warden-server audit --since 24h"},
+			{
+				Comment: "inspect agent changes for one target as JSON",
+				Command: "warden-server audit --since 7d --action agent.revoke --target agt_... --json",
+			},
+		},
+		notes: []string{
+			"Durations are relative to now and accept a day suffix (24h, 7d); 'all' removes the lower bound.",
+			"Times use RFC3339; --since is inclusive and --until is exclusive.",
+		},
+	},
 }
 
 func serverRootHelp(v string) cliui.Root {
@@ -268,6 +292,7 @@ func serverRootHelp(v string) cliui.Root {
 				Title: "Operations",
 				Commands: []cliui.Command{
 					{Name: "alert-test", Summary: "send one synthetic webhook alert"},
+					{Name: "audit", Summary: "inspect the append-only admin audit log"},
 				},
 			},
 			{
@@ -281,7 +306,6 @@ func serverRootHelp(v string) cliui.Root {
 					{Name: "order", Summary: "inspect ACME orders", Skeleton: true},
 					{Name: "cert", Summary: "inspect certificates", Skeleton: true},
 					{Name: "dashboard", Summary: "render the expiry dashboard", Skeleton: true},
-					{Name: "audit", Summary: "inspect the audit log", Skeleton: true},
 				},
 			},
 		},
@@ -352,7 +376,8 @@ func isKnownCommand(name string) bool {
 		return true
 	}
 	if name == "migrate" || name == "backup" || name == "verify" || name == "restore" ||
-		name == "restore-drill" || name == "alert-test" || name == "doctor" || name == "drill" {
+		name == "restore-drill" || name == "alert-test" || name == "doctor" || name == "drill" ||
+		name == "audit" {
 		return true
 	}
 	return isReservedCommand(name)

@@ -259,13 +259,13 @@ type Renewal struct {
 
 // AuditEntry is an append-only administrative audit record.
 type AuditEntry struct {
-	ID         int64
-	At         time.Time
-	Actor      string
-	Action     string
-	Target     string
-	DetailJSON string
-	RequestID  string
+	ID         int64     `json:"id"`
+	At         time.Time `json:"at"`
+	Actor      string    `json:"actor"`
+	Action     string    `json:"action"`
+	Target     string    `json:"target"`
+	DetailJSON string    `json:"detail_json"`
+	RequestID  string    `json:"request_id,omitempty"`
 }
 
 // Setting is a runtime key/value setting such as the active token key id.
