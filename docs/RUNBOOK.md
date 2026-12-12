@@ -64,8 +64,8 @@ ls -lh /var/backups/certwarden | tail
 建议频率：
 
 - 每日：备份 timer 成功、`doctor` 无 FAIL、磁盘余量；
-- 每周：`verify`、`/metrics` 关键序列、续期失败/到期告警；
-- 每季度：真实备份的 `restore-drill`、发布包升级/回滚演练。
+- 每周：`verify`、`/metrics` 关键序列、续期失败/到期告警、活跃证书规模与扫描耗时（§7）；
+- 每季度：真实备份的 `restore-drill`、发布包升级/回滚演练、容量基准复测（§7）。
 
 ## 3. 备份与恢复演练
 
@@ -124,7 +124,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 make alert-selftest
 ```
 
-`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。dashboard 发布仍待接线，相关指标可能尚未产生。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。
+`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。`serve` 每分钟从 SQLite 刷新 `certwarden_certificates_total{status}`，续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`；dashboard 发布仍待接线，相关指标可能尚未产生。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。容量信号与阈值见 §7。
 
 ## 5. 故障速查
 
@@ -139,6 +139,7 @@ make alert-selftest
 | 时钟偏移 | `badNonce`、`JWS`、证书 NotBefore/NotAfter、`timedatectl` | 恢复 NTP，重试续期；见 §6.3 |
 | 续期风暴/CA 429 | `CertwardenRenewalFailureRepeated`、429、到期队列 | 停止手工重排，检查 jitter/backoff/限流；见 §6.4 |
 | agent 失联 | agent 日志、token、网络 | 节点出站 HTTPS、token 轮换、`/readyz` |
+| 证书规模接近上限/扫描变慢 | `certwarden_certificates_total`、`certwarden_scheduler_tick_seconds` | 按 §7 复测扫描/磁盘；达到 100k 前分片 |
 | `doctor` FAIL | `[FAIL]` 行 | 逐项修复权限、配置、备份时效或磁盘 |
 
 ## 6. 故障演练手册（可复现）
@@ -505,7 +506,73 @@ go test ./internal/alerts \
 遗留问题/后续工单：
 ```
 
-## 7. 危险操作
+## 7. 容量与规模
+
+容量基线来自 p20 基准（[`benchmarks.md`](benchmarks.md)）：90 天证书、30 天续期窗口下，
+稳态每日续期量约为 `活跃证书数 / 90`。监控告警定义见
+[`MONITORING.md`](MONITORING.md) §1.2，规则在 `scenario=capacity` 下独立路由，不参与
+证书到期/续期失败/服务不可用三条主线的升级与抑制。
+
+| 活跃证书 | 每日续期量 | 平均续期速率 | 建议 |
+|---:|---:|---:|---|
+| 10,000 | ~111 | 0.0013/s | 单实例，默认配置足够 |
+| 50,000 | ~556 | 0.0064/s | 单实例；进入容量观察，季度复测扫描/内存/fsync |
+| 100,000 | ~1,111 | 0.0129/s | 按证书 ID/租户分片为 2+ 实例，或先优化扫描 |
+| > 100,000 | > 1,111 | — | 必须分片；SQLite 单写连接是硬瓶颈 |
+
+关键约束：
+
+- **扫描**：50k 证书一次 Tick 扫描分配约 61 MB。默认扫描周期 5 分钟，单次超过
+  30 秒（周期 10%）即触发 `CertwardenSchedulerTickSlow`，应先查 SQLite/WAL 与磁盘延迟，
+  再考虑分批游标或分片。
+- **磁盘**：续期落盘是 fsync 密集型。使用 fsync p99 低的本地 SSD；网络盘或高延迟云盘会把
+  单次续期从几十毫秒推到数百毫秒。每证书保留 3 个版本（`GC keep=3`）、每版本 5 个文件，
+  50k 证书约 0.75–1.2 GB 证书数据，另加 SQLite、WAL 和备份保留。
+- **备份**：按“数据目录 × 2 + 30 天增量”预留；恢复演练需要额外临时空间。
+- **突发**：`ProcessDue` 每轮最多 100 条，16 并发约 1 秒处理完；稳态瓶颈通常是 CA 限流与
+  DNS 传播，不要为了追吞吐盲目放大单库并发。
+
+### 7.1 巡检与告警对照
+
+```bash
+# 当前活跃证书规模（>=50k 触发 L1，>=100k 触发 L2）
+curl -fsS http://127.0.0.1:8443/metrics | grep 'certwarden_certificates_total'
+
+# 最近一次续期扫描耗时（秒）；>30s 持续 10m 触发 L2
+curl -fsS http://127.0.0.1:8443/metrics | grep 'certwarden_scheduler_tick_seconds'
+
+# 容量基准复测（在空闲机器上跑，比较中位数而不是单次）
+make bench BENCH_COUNT=3
+make bench-rotation
+
+# 规则与指标契约
+make prometheus-verify
+promtool check rules deploy/prometheus/certwarden.rules.yaml
+```
+
+`make bench` 覆盖 SQLite、证书校验/加密落盘、并发续期和调度扫描；`make bench-rotation`
+是 fsync 密集的多 CA 轮换基准，默认不在 `make bench` 内。绝对耗时依赖宿主磁盘，复测时记录
+机型、文件系统、磁盘利用率与 `fsync` p99，并与 [`benchmarks.md`](benchmarks.md) 的区间对照。
+
+### 7.2 升级/扩容前检查单
+
+- [ ] `certwarden_certificates_total{status="active"}` 已确认；接近 50k 时安排季度复测，
+      达到 100k 前完成分片设计。
+- [ ] `certwarden_scheduler_tick_seconds` 基线 < 30 秒；升级后对比同规模下的峰值。
+- [ ] 数据盘为本地 SSD，`df -h` 与 inode 余量满足“证书数据 + SQLite/WAL + 备份 ×2”。
+- [ ] 备份 timer 与最新 `restore-drill` 成功，恢复临时空间充足。
+- [ ] `doctor`、`verify` 无 FAIL；Prometheus 已抓取 `certwarden_certificates_total` 与
+      `certwarden_scheduler_tick_seconds`，容量告警能实际触发。
+- [ ] 扩容或分片在 staging 用接近生产的证书规模验证过扫描耗时与续期吞吐。
+
+### 7.3 分片与优化路径
+
+超过 100k 证书时，优先按 `cert_` 前缀或租户哈希把证书分到多个独立实例（各自 SQLite），
+agent 指向所属分片；不要通过提高单库并发来扩容。暂时不能分片时，先降低扫描成本
+（把 `ListExpiring` 改为分批游标，需改代码）并把续期突发控制在 CA 限流以内，同时持续观察
+`certwarden_scheduler_tick_seconds` 与磁盘 fsync p99。
+
+## 8. 危险操作
 
 - **不要重新生成 master key**：已有数据将无法解密；只从离线备份恢复。
 - **不要直接删除 `/var/lib/certwarden`**：先停止服务、整体移走并保留现场。

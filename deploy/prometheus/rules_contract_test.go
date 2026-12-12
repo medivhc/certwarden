@@ -22,6 +22,7 @@ import (
 var metricLabelSchema = map[string][]string{
 	"certwarden_certificate_expiry_seconds":    {"domain"},
 	"certwarden_renewals_total":                {"result"},
+	"certwarden_scheduler_tick_seconds":        nil,
 	"certwarden_orders_total":                  {"challenge", "status"},
 	"certwarden_acme_attempts_total":           {"ca", "result"},
 	"certwarden_acme_fallbacks_total":          {"from", "to"},
@@ -42,6 +43,7 @@ func TestTelemetryMatchesRuleSchema(t *testing.T) {
 	m := telemetry.NewMetrics()
 	m.ObserveCertificateExpiry("example.com", 3600)
 	m.ObserveRenewal("failed")
+	m.ObserveSchedulerTick(2 * time.Second)
 	m.ObserveOrder("invalid", "dns-01")
 	m.ObserveACMEAttempt("letsencrypt", "success")
 	m.ObserveACMFallback("letsencrypt", "internal")

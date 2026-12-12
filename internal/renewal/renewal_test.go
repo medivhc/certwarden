@@ -82,6 +82,24 @@ func (m *fakeMetrics) count(result string) int {
 	return n
 }
 
+type tickMetrics struct {
+	*fakeMetrics
+	mu      sync.Mutex
+	elapsed []time.Duration
+}
+
+func (m *tickMetrics) ObserveSchedulerTick(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.elapsed = append(m.elapsed, d)
+}
+
+func (m *tickMetrics) tickCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.elapsed)
+}
+
 type fakeAlerts struct {
 	mu     sync.Mutex
 	events []alerts.Event
@@ -195,6 +213,26 @@ func issueResult(t *testing.T, names []string, notBefore, notAfter time.Time) *a
 		Serial:        serial.Text(16),
 		NotBefore:     notBefore.UTC(),
 		NotAfter:      notAfter.UTC(),
+	}
+}
+
+func TestTickRecordsSchedulerDuration(t *testing.T) {
+	f := newFixture(t, time.Now().UTC().Add(10*24*time.Hour))
+	metrics := &tickMetrics{fakeMetrics: &fakeMetrics{}}
+	s := NewSchedulerWithOptions(f.store, &fakeIssuer{}, Options{
+		Before:  30 * 24 * time.Hour,
+		Saver:   f.repo,
+		Metrics: metrics,
+		Now:     func() time.Time { return f.now },
+	})
+	if err := s.Tick(context.Background(), f.now); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if got := metrics.tickCount(); got != 1 {
+		t.Fatalf("scheduler tick observations = %d, want 1", got)
+	}
+	if metrics.elapsed[0] < 0 {
+		t.Fatalf("scheduler duration = %v", metrics.elapsed[0])
 	}
 }
 

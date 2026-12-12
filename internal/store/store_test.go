@@ -329,6 +329,32 @@ func TestFindCertificatesForName(t *testing.T) {
 	}
 }
 
+func TestCertificateStatusCounts(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	const activeID = "cert_0123456789abcdefghij"
+	const revokedID = "cert_0123456789abcdefghik"
+	if _, err := s.SaveCertificateVersion(ctx, certVersionInput(activeID, 1, "fp-active", []string{"active.example.com"})); err != nil {
+		t.Fatalf("save active: %v", err)
+	}
+	if _, err := s.SaveCertificateVersion(ctx, certVersionInput(revokedID, 1, "fp-revoked", []string{"revoked.example.com"})); err != nil {
+		t.Fatalf("save revoked: %v", err)
+	}
+	if err := s.SetCertificateStatus(ctx, revokedID, model.CertificateRevoked, timePtr(time.Now().UTC())); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	counts, err := s.CertificateStatusCounts(ctx)
+	if err != nil {
+		t.Fatalf("CertificateStatusCounts: %v", err)
+	}
+	if counts[string(model.CertificateActive)] != 1 || counts[string(model.CertificateRevoked)] != 1 {
+		t.Fatalf("counts = %v", counts)
+	}
+	if _, ok := counts[string(model.CertificateExpired)]; !ok {
+		t.Fatalf("counts must include zero-valued statuses: %v", counts)
+	}
+}
+
 func TestListExpiring(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)

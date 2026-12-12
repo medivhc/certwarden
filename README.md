@@ -259,7 +259,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | [`docs/benchmarks.md`](docs/benchmarks.md) | 续期/SQLite/落盘/并发/调度基准、容量建议与复现命令 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 版本化产物、校验、安装、升级/回滚、发布清单 |
 | [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) | 发布前逐项门禁、证据、安全/回滚准备与签字 |
-| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | on-call 速查、巡检、故障处置、危险操作 |
+| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | on-call 速查、巡检、容量与规模、故障处置、危险操作 |
 | [`docs/CLI.md`](docs/CLI.md) | 命令、flag、退出码、JSON 输出、环境变量 |
 | [`deploy/README.md`](deploy/README.md) | 安装器、容器、systemd、备份/演练脚本 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本变更记录 |

@@ -37,6 +37,7 @@ func TestAlertRulesParseAndCoverCoreSignals(t *testing.T) {
 	known := map[string]bool{
 		"certwarden_certificate_expiry_seconds":    true,
 		"certwarden_renewals_total":                true,
+		"certwarden_scheduler_tick_seconds":        true,
 		"certwarden_orders_total":                  true,
 		"certwarden_acme_attempts_total":           true,
 		"certwarden_acme_fallbacks_total":          true,

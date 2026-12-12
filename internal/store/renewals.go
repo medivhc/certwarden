@@ -161,6 +161,34 @@ func (s *SQLiteStore) ListCertificates(ctx context.Context) ([]*model.Certificat
 	return collectRows(rows, scanCertificate)
 }
 
+// CertificateStatusCounts returns logical certificate counts by lifecycle
+// status. Unlike ListCertificates it does not load certificate rows, so serve
+// can refresh the inventory gauge cheaply even at 100k certificates.
+func (s *SQLiteStore) CertificateStatusCounts(ctx context.Context) (map[string]int, error) {
+	counts := map[string]int{
+		string(model.CertificateActive):  0,
+		string(model.CertificateRevoked): 0,
+		string(model.CertificateExpired): 0,
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM certificates GROUP BY status`)
+	if err != nil {
+		return nil, fmt.Errorf("store: count certificates: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var total int
+		if err := rows.Scan(&status, &total); err != nil {
+			return nil, fmt.Errorf("store: scan certificate count: %w", err)
+		}
+		counts[status] = total
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: count certificates: %w", err)
+	}
+	return counts, nil
+}
+
 // ListAgents returns all registered agents, ordered by name.
 func (s *SQLiteStore) ListAgents(ctx context.Context) ([]*model.Agent, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY name ASC, id ASC`)

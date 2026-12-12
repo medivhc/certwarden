@@ -555,7 +555,8 @@ func (p *manualProvider) Present(domain, token, keyAuth string) error {
 - 指标（Prometheus）：
   - `certwarden_certificates_total{status}`
   - `certwarden_certificate_expiry_seconds{domain}`
-  - `certwarden_renewals_total{result,trigger}`
+  - `certwarden_renewals_total{result}`
+  - `certwarden_scheduler_tick_seconds`
   - `certwarden_orders_total{status,challenge}`
   - `certwarden_distribution_requests_total{code}`
   - `certwarden_agent_last_seen_seconds{agent}`

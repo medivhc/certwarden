@@ -110,6 +110,14 @@ duration、未满足的 ACME/DNS 约束和内嵌私钥材料都会让该行变�
 安装脚本、路径/权限差异、`current` 目录语义、钩子和弱网退避见
 [`PLATFORMS.md`](PLATFORMS.md)。macOS 仅建议用于本地开发和 `drill`，生产部署以 Linux 为准。
 
+### Q12：一个实例能管多少张证书？什么时候要分片？
+
+p20 基准建议 50k 活跃证书以内保持单实例；50k 起进入容量观察，100k 前完成按证书 ID/租户
+分片到 2+ 实例，超过 100k 必须分片。主要限制不是稳态续期速率，而是 SQLite 单写连接、
+一次 Tick 扫描的内存（50k 约 61 MB）和落盘 fsync 延迟。看
+[`benchmarks.md`](benchmarks.md) 的容量表与复测命令，处置和升级前检查单见
+[`RUNBOOK.md` §7](RUNBOOK.md#7-容量与规模)。
+
 ## 2. 常见故障排查表
 
 > 先跑 `./bin/warden-server version` 与 `./bin/warden-server doctor ...`，保留完整 stdout/stderr。
@@ -175,5 +183,6 @@ journalctl -u certwarden-agent -n 200 --no-pager
 - [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)：真实 staging ACME 冒烟与失败排查表。
 - [`DEPLOY.md`](DEPLOY.md)：生产部署、TLS、systemd、备份、升级/回滚、上线检查单。
 - [`CLI.md`](CLI.md)：命令、flag、退出码、JSON 输出。
-- [`RUNBOOK.md`](RUNBOOK.md)：on-call 速查、巡检、故障演练（CA 断连/磁盘满/时钟偏移/续期风暴）。
+- [`RUNBOOK.md`](RUNBOOK.md)：on-call 速查、巡检、容量与规模、故障演练（CA 断连/磁盘满/时钟偏移/续期风暴）。
 - [`MONITORING.md`](MONITORING.md)：`/metrics`、Prometheus 规则与告警。
+- [`benchmarks.md`](benchmarks.md)：续期/SQLite/落盘/调度基准与容量建议。

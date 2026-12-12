@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -101,6 +102,7 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	startCertificateInventory(ctx, st, metrics, logger)
 
 	acmeRuntime, err := buildACMERuntime(ctx, cfg, st, repo, master, logger, metrics, notifier)
 	if err != nil {
@@ -207,6 +209,37 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 	_ = httpServer.Shutdown(shutdownCtx)
 	_ = adminServer.Shutdown(shutdownCtx)
 	return nil
+}
+
+// startCertificateInventory publishes certwarden_certificates_total without
+// loading certificate rows. The count is refreshed once at startup and then
+// every minute; the query is indexed by status and cheap even at 100k certs.
+func startCertificateInventory(ctx context.Context, st *store.SQLiteStore, metrics *telemetry.Metrics, logger *slog.Logger) {
+	refresh := func() {
+		queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		counts, err := st.CertificateStatusCounts(queryCtx)
+		if err != nil {
+			logger.Warn("metrics: refresh certificate inventory failed", "error", err)
+			return
+		}
+		for status, total := range counts {
+			metrics.SetCertificateTotal(status, total)
+		}
+	}
+	refresh()
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				refresh()
+			}
+		}
+	}()
 }
 
 func startAdminSocket(path string, handler http.Handler) (*http.Server, net.Listener, error) {

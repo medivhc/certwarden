@@ -34,6 +34,21 @@ func TestMetricsRenderIsDeterministic(t *testing.T) {
 	}
 }
 
+func TestSchedulerTickMetric(t *testing.T) {
+	m := NewMetrics()
+	m.ObserveSchedulerTick(1500 * time.Millisecond)
+	out := m.Render()
+	for _, want := range []string{
+		"# HELP certwarden_scheduler_tick_seconds Duration of the last renewal scheduler scan in seconds.",
+		"# TYPE certwarden_scheduler_tick_seconds gauge",
+		"certwarden_scheduler_tick_seconds 1.5",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Render missing %q\n%s", want, out)
+		}
+	}
+}
+
 func TestMetricsHandlerAndMiddleware(t *testing.T) {
 	m := NewMetrics()
 	h := m.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
