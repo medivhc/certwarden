@@ -27,6 +27,11 @@
   `NotAfter`；报告新增 `simulated_at`、`renewed_due_at`、`renew_before_hours`，
   `rotation-drill` 汇总新增 `expiry_simulated` 与逐 worker 到期时间。
 - 新增 [`docs/drill.md`](docs/drill.md)：生命周期 drill、并行轮换、到期模拟、报告字段与排障。
+- 告警规则接入 tracekit：证书到期档位（`alert.certificate.expiring`）、续期失败
+  （`alert.renewal.failed`）和 drill 终态（`drill.result`）写入 NDJSON；未配置 webhook/SMTP
+  时仍产生事件，便于日志平台和事故复盘。
+- 迭代 [`docs/alerting.md`](docs/alerting.md)：新增 tracekit 事件契约、字段优先级、查询示例和
+  排障；[`docs/MONITORING.md`](docs/MONITORING.md) 补充 tracekit 作为第三条告警通道。
 - 新增 `deploy/monitoring/` 参考监控栈：Prometheus 抓取/规则接线、按 `tier` 路由的
   Alertmanager 配置、blackbox exporter、compose 文件与可独立运行的 webhook receiver。
 - 新增 `deploy/tests/monitoring-integration.sh` 与 `make monitoring-integration`：

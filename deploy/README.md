@@ -249,6 +249,10 @@ warden-server alert-test --url http://127.0.0.1:18080/hook \
 四类故障的可复现步骤与预期输出见 `docs/RUNBOOK.md` §6。`make alert-scenarios` 会一次验证所有 preset
 和并发投递。
 
+到期规则、续期失败和 drill 终态还会写入 tracekit NDJSON（`alert.certificate.expiring`、
+`alert.renewal.failed`、`drill.result`），即使没有配置 webhook/SMTP 也会产生；事件字段和查询示例见
+[`../docs/alerting.md`](../docs/alerting.md) §5。
+
 ## 4.1 Prometheus 规则
 
 ```bash

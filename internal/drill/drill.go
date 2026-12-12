@@ -38,6 +38,7 @@ import (
 	"github.com/medivhc/certwarden/internal/renewal"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/internal/telemetry"
+	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -162,6 +163,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 	defer func() {
 		report.DurationMS = time.Since(started).Milliseconds()
+		traceResult(report)
 	}()
 	step := func(name string, fn func() (string, error)) error {
 		stepStarted := time.Now()
@@ -379,6 +381,46 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		report.Kept = false
 	}
 	return report, nil
+}
+
+// TraceEventDrillResult is the stable tracekit event emitted once per drill run.
+const TraceEventDrillResult = "drill.result"
+
+// traceResult records the final drill outcome as a tracekit event. It runs from
+// the deferred finalizer so failed drills also produce evidence (ok=false)
+// instead of disappearing into a CLI exit code.
+func traceResult(report *Report) {
+	if report == nil {
+		return
+	}
+	level := tracing.LevelInfo
+	if !report.OK {
+		level = tracing.LevelError
+	}
+	// tracekit caps one event's KV at 256 bytes. This set is deliberately
+	// minimal and stays within the budget: certificate identity, version
+	// progression, expiry simulation clock, and duration. Full details remain
+	// in the JSON/Markdown report.
+	fields := []tracing.Field{tracing.Bool("ok", report.OK)}
+	if report.CertificateID != "" {
+		fields = append(fields, tracing.Str("certificate_id", report.CertificateID))
+	}
+	fields = append(fields,
+		tracing.Int("initial_version", int64(report.InitialVersion)),
+		tracing.Int("renewed_version", int64(report.RenewedVersion)),
+		tracing.Int("renewals", int64(report.Renewals)),
+	)
+	if !report.InitialNotAfter.IsZero() {
+		fields = append(fields, tracing.Str("initial_not_after", report.InitialNotAfter.UTC().Format(time.RFC3339)))
+	}
+	if !report.RenewedNotAfter.IsZero() {
+		fields = append(fields, tracing.Str("renewed_not_after", report.RenewedNotAfter.UTC().Format(time.RFC3339)))
+	}
+	if !report.SimulatedAt.IsZero() {
+		fields = append(fields, tracing.Str("simulated_at", report.SimulatedAt.UTC().Format(time.RFC3339)))
+	}
+	fields = append(fields, tracing.Int("duration_ms", report.DurationMS))
+	tracing.Emit(context.Background(), level, TraceEventDrillResult, fields...)
 }
 
 func ensureMasterKey(path string) (*cryptox.MasterKey, error) {
