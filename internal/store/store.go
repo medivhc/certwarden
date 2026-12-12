@@ -4,16 +4,9 @@ package store
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/model"
-)
-
-// Errors returned by Store implementations.
-var (
-	ErrNotFound = errors.New("store: not found")
-	ErrConflict = errors.New("store: conflict")
 )
 
 // CertificateVersionInput couples a new immutable version with the logical
