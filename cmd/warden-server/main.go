@@ -297,6 +297,7 @@ func unknownCommand(name string) error {
 	}
 	return usageErrHint(fmt.Sprintf("run '%s help' to list commands", prog), "%s", message)
 }
+
 // runHelp prints the root help page, or the full help page for one command.
 // The command page is rendered by asking the command's own flag set for help,
 // which keeps the documentation and parser in sync.
@@ -355,4 +356,3 @@ func runServe(ui *cliui.UI, args []string) error {
 	}
 	return runServeWithConfig(*configPath, *masterKeyPath)
 }
-

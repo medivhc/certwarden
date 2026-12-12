@@ -2,34 +2,58 @@
 
 本文说明如何生成、校验和安装版本化产物，以及升级/回滚的边界条件。日常命令速查见 [`RUNBOOK.md`](RUNBOOK.md)，完整部署见 [`DEPLOY.md`](DEPLOY.md)。
 
-> 当前状态：版本冻结为 **`v1.0.0-rc.1`（1.0 候选）**；`serve`、`warden-agent` 业务命令仍为骨架；
-> `migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个
-> 二进制的 `version`/`help` 已实现。发布包会如实标注版本，但生产上线仍以 release notes 和 staging 验收为准。
-> rc 验收通过、真实 ACME/DNS 在 staging 跑通后，才能冻结正式版 `v1.0.0`。
+> 当前状态：**正式版 `v1.0.0`**。`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；
+> `warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路。
+> 已知限制：ACME 签发/续期调度与 dashboard 发布仍待接线；真实 ACME/DNS 必须在 staging 单独验收。
 
 ## 1. 版本与产物
 
-- **版本号唯一来源是仓库根目录的 `VERSION` 文件**（当前为 `v1.0.0-rc.1`）；`Makefile`、`deploy/release.sh`、CI 和文档都读取它。
+- **版本号唯一来源是仓库根目录的 `VERSION` 文件**（当前为 `v1.0.0`）；`Makefile`、`deploy/release.sh`、CI 和文档都读取它。
 - 版本号使用 `vMAJOR.MINOR.PATCH`，预发布可用 `v1.2.3-rc.1`；不要包含 `/`、空格或 shell 元字符。
 - 发布前必须同时更新 `VERSION` 与 [`CHANGELOG.md`](../CHANGELOG.md) 的版本段，二者必须一致（`go test ./...` 会检查）。
 - 每个二进制包包含：`bin/warden-server`、`bin/warden-agent`、`deploy/`、`docs/`、`dashboard/`、`README.md`、`VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md`、`MANIFEST.json`、`go.mod`/`go.sum`。
 - 发布目录还包含 `SHA256SUMS` 和总 `MANIFEST.json`；干净工作树额外生成 `certwarden-<version>-source.tar.gz`。
 - 二进制包保持仓库布局，`deploy/install.sh` 可以直接从包内找到安装资产。
 
-### 1.1 1.0 候选冻结
+### 1.1 1.0 正式发布
 
-- `VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md` 已按 `v1.0.0-rc.1` 对齐；`go test ./deploy/tests` 会锁定版本/发布段一致。
-- 1.0 候选必须通过 `make e2e-acceptance`、`make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
-- 候选仍是 rc：`serve`/agent 业务命令为骨架，真实公网 ACME/DNS 未完成 staging 验收；正式 `v1.0.0` 需另开变更完成收口。
-- 发布报告、`SHA256SUMS`、`MANIFEST.json` 与 E2E 报告应一起归档。
+- `VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md` 已按 `v1.0.0` 对齐；`go test ./deploy/tests` 会锁定版本/发布段一致。
+- 1.0 发布必须通过 `make e2e-acceptance`、`make post-install-acceptance`、`make prometheus-verify`、
+  `make clean-install-smoke` 和完整发布清单。
+- 发布包、`SHA256SUMS`、`MANIFEST.json`、release notes 与验收报告应一起归档。
+- 已知限制：ACME 签发/续期调度与 dashboard 发布仍待接线；真实公网 ACME/DNS 须在 staging 用真实域名和凭据完成验收。
 
-示例产物（假设 `VERSION=v1.0.0-rc.1`）：
+### 1.2 Tag 与 GitHub Release
+
+版本号确认、测试门禁和安装包校验全部通过后，创建 annotated tag 并推送：
+
+```bash
+make check
+make e2e-acceptance
+make post-install-acceptance
+make clean-install-smoke
+make release
+(cd dist && sha256sum -c SHA256SUMS)
+
+git tag -a v1.0.0 -m "certwarden v1.0.0"
+git push origin v1.0.0
+```
+
+`.github/workflows/release.yml` 会在 `v*` tag 推送后自动执行：
+
+1. 校验 tag 与 `VERSION` 一致；
+2. 运行 race 测试并构建 linux/amd64、linux/arm64 安装包与 source archive；
+3. 校验 `SHA256SUMS`；
+4. 从 `CHANGELOG.md` 提取 `## [v1.0.0]` 段作为 release notes；
+5. 创建 GitHub Release 并上传 `certwarden-*.tar.gz`、`SHA256SUMS`、`MANIFEST.json`。
+
+示例产物（假设 `VERSION=v1.0.0`）：
 
 ```text
 dist/
-├── certwarden-v1.0.0-rc.1-linux-amd64.tar.gz
-├── certwarden-v1.0.0-rc.1-linux-arm64.tar.gz
-├── certwarden-v1.0.0-rc.1-source.tar.gz
+├── certwarden-v1.0.0-linux-amd64.tar.gz
+├── certwarden-v1.0.0-linux-arm64.tar.gz
+├── certwarden-v1.0.0-source.tar.gz
 ├── SHA256SUMS
 └── MANIFEST.json
 ```
@@ -70,8 +94,8 @@ sha256sum -c SHA256SUMS
 cat MANIFEST.json
 
 # 解包
-tar -xzf certwarden-v1.0.0-rc.1-linux-amd64.tar.gz
-cd certwarden-v1.0.0-rc.1-linux-amd64
+tar -xzf certwarden-v1.0.0-linux-amd64.tar.gz
+cd certwarden-v1.0.0-linux-amd64
 cat VERSION                 # 与发布版本一致
 head -40 CHANGELOG.md       # 发布说明
 ./bin/warden-server version
@@ -85,8 +109,8 @@ head -40 CHANGELOG.md       # 发布说明
 ## 4. 全新安装
 
 ```bash
-tar -xzf certwarden-v1.0.0-rc.1-linux-amd64.tar.gz
-cd certwarden-v1.0.0-rc.1-linux-amd64
+tar -xzf certwarden-v1.0.0-linux-amd64.tar.gz
+cd certwarden-v1.0.0-linux-amd64
 
 # 安装服务端；需要 agent 时加 --agent-binary
 sudo deploy/install.sh install \

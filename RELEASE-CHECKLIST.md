@@ -9,8 +9,9 @@
 > [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单)，命令与退出码见
 > [`docs/CLI.md`](docs/CLI.md)，on-call 处置见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 >
-> 当前版本为 **1.0 候选 `v1.0.0-rc.1`**：本清单全部通过只表示 rc 可发布；正式 `v1.0.0`
-> 还需完成真实 ACME/DNS staging 验收并单独更新 `VERSION` 与 `CHANGELOG.md`。
+> 当前版本为 **正式版 `v1.0.0`**：本清单全部通过后方可创建并推送 tag。
+> 已知限制（ACME 签发/续期调度、dashboard 发布、真实 ACME/DNS staging 验收）必须如实记录，
+> 不得用本地 CA 演练结果替代公网证书验收。
 
 ## 发布元数据
 
@@ -30,7 +31,7 @@
 ## 0. 发布决策与冻结
 
 - [ ] 发布范围已确认：本版本包含的功能、修复与不包含项已写入 `CHANGELOG.md`。
-- [ ] 1.0 候选范围已冻结：`VERSION` 为 `v1.0.0-rc.N` 或 `v1.0.0`，且本清单新门禁全部通过。
+- [ ] 正式版范围已冻结：`VERSION` 为 `v1.0.0`，且本清单新门禁全部通过。
 - [ ] `VERSION` 使用 `vMAJOR.MINOR.PATCH`（预发布可带 `-rc.N`），且与 `CHANGELOG.md` 的
       `## [<version>]` 段一致。
 - [ ] 已确认本次是否包含 schema 迁移、配置变更、systemd/Caddy 资产变更或 CLI 行为变更。
@@ -106,6 +107,7 @@ make product-drill
 make recovery-drill
 make p8-acceptance
 make e2e-acceptance
+make post-install-acceptance
 make prometheus-verify
 make clean-install-smoke
 ```
@@ -116,6 +118,8 @@ make clean-install-smoke
 - [ ] `make p8-acceptance` 通过：版本一致性、全链路 drill、告警投递、发布包校验和、staging 安装。
 - [ ] `make e2e-acceptance` 通过：一条命令完成安装 → 签发 → 续期 → 备份 → 恢复 → 独立校验，
       并生成 `e2e-report.json` / `e2e-report.md`（`ok: true`）。
+- [ ] `make post-install-acceptance` 通过：从发布包安装到隔离目录后，对安装后的二进制完成
+      签发 → 续期 → 备份 → 恢复 → 校验，并生成 `post-install-report.json` / `.md`。
 - [ ] `make prometheus-verify` 通过：指标/规则契约测试必跑；有 `promtool` 时规则语法也通过。
       `make prometheus-check` 是等价别名，可沿用旧流程。
 - [ ] `make clean-install-smoke` 通过：发布包在 `env -i` 干净环境、隔离 `CERTWARDEN_ROOT` 下完成安装、
@@ -134,6 +138,7 @@ product-drill: ______________________________
 recovery-drill: ______________________________
 p8-acceptance: ______________________________
 e2e-acceptance report: ______________________________
+post-install-acceptance report: ______________________________
 prometheus-verify: ______________________________
 clean-install-smoke: ______________________________
 doctor/verify: ______________________________
@@ -249,6 +254,8 @@ restore: ______________________________
 - [ ] 以上所有必选项已勾选，证据已归档。
 - [ ] 例外项已记录风险、影响范围、补偿措施和回滚方案，并由发布负责人与复核人共同签字。
 - [ ] 发布 tag 指向已验证的 commit，发布包哈希与 `MANIFEST.json` 已归档。
+- [ ] annotated tag `v1.0.0` 已推送，`.github/workflows/release.yml` 已创建 GitHub Release 并上传安装包与校验和。
+- [ ] release notes 与 `CHANGELOG.md` 的 `## [v1.0.0]` 段一致，包含已知限制与升级说明。
 - [ ] 发布完成公告已发送，包含版本、产物位置、升级方式、已知限制和回滚方式。
 
 ---
@@ -261,11 +268,15 @@ make fmt-check vet test cli-ux-smoke
 
 # 功能与发布验收
 make install-test product-drill recovery-drill p8-acceptance e2e-acceptance
-make prometheus-verify clean-install-smoke
+make post-install-acceptance prometheus-verify clean-install-smoke
 
 # 构建并校验发布包
 make release
 cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
+
+# 创建并推送 tag；release.yml 会构建安装包并创建 GitHub Release
+git tag -a v1.0.0 -m "certwarden v1.0.0"
+git push origin v1.0.0
 ```
 
 如任一命令失败：停止发布，记录失败输出，修复后从对应章节重新执行；不要用 `--allow-dirty`、

@@ -260,6 +260,7 @@ make p8-acceptance         # P8 验收：版本/演练/告警/发布包/staging 
 make e2e-acceptance        # P10 一键端到端验收 + JSON/Markdown 报告
 make prometheus-verify     # 指标/规则契约测试 + promtool 语法校验
 make clean-install-smoke   # 发布包在 env -i 干净环境安装冒烟
+make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> 恢复 + 报告
 make release               # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
 make build                 # bin/warden-server、bin/warden-agent
 docker build --build-arg VERSION=$(cat VERSION) -t certwarden:$(cat VERSION) .
@@ -271,7 +272,8 @@ sudo deploy/install.sh upgrade --binary bin/warden-server
 sudo deploy/install.sh rollback
 ```
 
-版本号唯一来源是根目录 `VERSION`（当前 1.0 候选 `v1.0.0-rc.1`），变更记录见 [`../CHANGELOG.md`](../CHANGELOG.md)；新手上线按
+版本号唯一来源是根目录 `VERSION`（当前正式版 `v1.0.0`），变更记录见 [`../CHANGELOG.md`](../CHANGELOG.md)；新手上线按
 [`../docs/DEPLOY.md` §7](../docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的 P8 检查单执行，
-一键回归见 [`../docs/E2E-ACCEPTANCE.md`](../docs/E2E-ACCEPTANCE.md)。
-发布包内容、校验、从发布包升级/回滚以及发布检查清单见 [`../docs/RELEASE.md`](../docs/RELEASE.md)；日常 on-call 命令见 [`../docs/RUNBOOK.md`](../docs/RUNBOOK.md)。
+一键回归见 [`../docs/E2E-ACCEPTANCE.md`](../docs/E2E-ACCEPTANCE.md)，安装后验收用
+`deploy/post-install-acceptance.sh`（签发 → 续期 → 恢复冒烟）。
+发布包内容、校验、从发布包升级/回滚、tag/release 流程以及发布检查清单见 [`../docs/RELEASE.md`](../docs/RELEASE.md)；日常 on-call 命令见 [`../docs/RUNBOOK.md`](../docs/RUNBOOK.md)。

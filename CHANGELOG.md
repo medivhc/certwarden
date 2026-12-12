@@ -8,8 +8,27 @@
 
 ## [Unreleased]
 
+### 计划中
+
+- `serve` 的 ACME 签发/续期调度与 dashboard 发布接入真实业务。
+- 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
+
+## [v1.0.0] - 2026-12-12
+
+certwarden 1.0 正式发布：真实 agent 注册/分发链路、一键端到端验收、安装后验收、三级告警与可复现故障演练。
+
 ### Added
 
+- 新增 `deploy/post-install-acceptance.sh` 与 `make post-install-acceptance`：在已安装环境执行版本/`doctor` 检查、
+  本地 CA 签发 → 续期 → 备份 → 恢复 → 独立校验，并生成 JSON/Markdown 报告。
+- 新增 `.github/workflows/release.yml`：`v*` tag 自动构建 linux/amd64 + linux/arm64 安装包、
+  `SHA256SUMS`、`MANIFEST.json`，并从 `CHANGELOG.md` 提取 release notes 创建 GitHub Release。
+- 新增 `deploy/tests/release_v1_contract_test.go`：锁定 `v1.0.0`、CHANGELOG、发布资产、安装后验收脚本与 CI 接线。
+- `warden-server serve`：agent 注册/令牌刷新、按域名授权的证书列表、密封 bundle 拉取（ETag/304）、
+  安装报告与续期请求 API；本地 admin Unix socket 支持创建/授权/吊销 agent；暴露 `/healthz`、`/readyz`、`/metrics`。
+- `warden-agent enroll/run/once/sync/status/doctor`：Ed25519 CW1 请求签名、refresh token 轮换、
+  X25519 密封私钥解封、digest/证书链/私钥匹配校验、原子版本安装与本地 hooks。
+- 严格 YAML 配置加载与校验、文件型 token 签名 keyring、分发链路单元与集成测试。
 - `docs/RUNBOOK.md` 新增“故障演练手册（可复现）”：CA 断连、磁盘满、时钟偏移、并发续期风暴，
   每项包含触发信号、隔离环境命令、预期日志/JSON/退出码和恢复验证步骤。
 - `warden-server alert-test` 新增 `--scenario`（`renewal`、`ca-disconnect`、`disk-full`、
@@ -21,6 +40,11 @@
 
 ### Changed
 
+- `VERSION` 从 `v1.0.0-rc.1` 提升为正式版 `v1.0.0`；`CHANGELOG.md` 增加 1.0 发布说明。
+- `README.md`、`docs/RELEASE.md`、`RELEASE-CHECKLIST.md`、`docs/DEPLOY.md`、`docs/E2E-ACCEPTANCE.md`、
+  `deploy/README.md` 更新为正式版版本号，并补充安装后验收与 tag/release 流程。
+- CI 修复 Prometheus 规则步骤中重复的 YAML `run` 键，确保 `make prometheus-check` 与
+  `make product-drill` 分别执行；新增安装后验收步骤并上传报告 artifact。
 - `docs/MONITORING.md`、`docs/DEPLOY.md`、`docs/CLI.md`、`deploy/README.md` 同步 alert-test 场景矩阵、
   `make alert-scenarios` 和 RUNBOOK §6 演练链接。
 - `deploy/tests/p8-acceptance.sh` 的告警验收说明同步场景 payload 与批量投递。
@@ -42,11 +66,21 @@
   基于 `tier` 的 Alertmanager 路由示例；`docs/DEPLOY.md`、`docs/RUNBOOK.md` 补充
   `make alert-selftest` 入口。
 
-### 计划中
+### Fixed
 
-- `warden-server serve` 与 `warden-agent` 业务命令（run/once/enroll/doctor/status/sync）从骨架接入真实业务。
-- 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
-- rc 验收通过后冻结正式版 `v1.0.0`。
+- 修复发布 CI 中 Prometheus 规则步骤重复 `run` 键导致规则校验被 `product-drill` 覆盖的问题。
+- 修正文档中残留的 `v1.0.0-rc.1` 示例，统一为正式版 `v1.0.0`（历史 CHANGELOG 段除外）。
+
+### Notes
+
+- 本版本是 certwarden 的 **1.0 正式版**。服务端 `serve` 已提供 agent 注册/分发 API 与本地 admin
+  Unix socket；agent 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路。
+- 已知限制：ACME 签发/续期调度与 dashboard 发布仍待接线；真实公网 ACME + DNS-01 需按
+  [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 在 staging 用真实域名和凭据
+  单独验收。本地 CA `drill` 与真实 ACME 走同一套存储、续期、备份、恢复、校验代码，但不应把本地
+  演练结果冒充公网证书已签发。
+- 发布资产（`linux/amd64`、`linux/arm64` 安装包、source archive、`SHA256SUMS`、`MANIFEST.json`）
+  与 `post-install` / `e2e` 验收报告应一起归档。
 
 ## [v1.0.0-rc.1] - 2026-12-12
 
@@ -86,13 +120,7 @@ P10 1.0 候选冻结：发布工程、一键端到端验收、Prometheus 指标/
 - `doctor` 增加通过/警告/失败计数摘要；`verify`/`restore`/`restore-drill` 的警告和错误使用统一标签与颜色。
 - `docs/CLI.md`、`docs/RELEASE.md`、`README.md` 补充输出约定、帮助入口、CLI UX 门禁和发布清单链接。
 
-
 ### Fixed
-
-- 将 ACME 签发/续期调度与 dashboard 发布接入 `serve`。
-- 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
-
-### Notes
 
 - 修正文档中残留的 `v0.8.0` 示例，统一为 1.0 候选版本。
 - 修复 Prometheus 规则校验在缺少 `promtool` 时只打印“跳过”、缺少确定性断言的问题。
@@ -155,29 +183,7 @@ P8 发布就绪：统一版本号、版本化发布包、CHANGELOG、新手上�
 - 监控/告警场景测试、`docs/MONITORING.md`、`docs/RUNBOOK.md`、`docs/CLI.md`。
 - P7 重构：抽取 `certutil` 共享校验并统一 store 错误分类。
 
-[Unreleased]: https://github.com/medivhc/certwarden/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/medivhc/certwarden/compare/v1.0.0...HEAD
+[v1.0.0]: https://github.com/medivhc/certwarden/releases/tag/v1.0.0
 [v1.0.0-rc.1]: https://github.com/medivhc/certwarden/releases/tag/v1.0.0-rc.1
 [v0.8.0]: https://github.com/medivhc/certwarden/releases/tag/v0.8.0
-- `warden-server serve`：agent 注册与令牌刷新、按域名授权的证书列表、密封 bundle 拉取（ETag/304）、
-  安装报告与续期请求 API；本地 admin Unix socket 支持创建/授权/吊销 agent；暴露
-  `/healthz`、`/readyz`、`/metrics`。
-- `warden-agent enroll/run/once/sync/status/doctor`：Ed25519 CW1 请求签名、refresh token 轮换、
-  X25519 密封私钥解封、digest/证书链/私钥匹配校验、原子版本安装与本地 hooks。
-- 严格 YAML 配置加载与校验、文件型 token 签名 keyring、分发链路单元与集成测试。
-- 新增根目录 [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)：覆盖代码质量、CLI UX、功能验收、发布产物、
-  安装/升级/回滚、文档、安全、可观测性与签字表，并要求记录命令输出或 CI 证据。
-- 新增 `internal/cliui` 共享展示层：分组帮助、状态标签、颜色控制、进度行、可操作 `hint:` 与命令拼写建议。
-- `warden-server` / `warden-agent` 新增 `help <command>`、`--version`/`-V`，以及 `-q/--quiet`、
-  `--no-color`、`--color auto|always|never`；全局选项可放在命令前或命令后。
-- 新增 `make cli-ux-smoke` 与 `deploy/tests/cli-ux-smoke.sh`，并在 CI 中执行；覆盖帮助、建议、退出码、
-  错误提示、quiet、颜色和 JSON/stdout 分离。
-- `warden-server drill` 支持实时步骤进度回调，长命令的进度写入 stderr。
-- 新增 CLI UX 与发布清单契约测试（`cmd/*/ux_test.go`、`internal/cliui/*_test.go`、
-  `deploy/tests/release_checklist_test.go`）。
-
-### Changed
-
-- 命令输出明确区分 stdout（结果/JSON）与 stderr（进度/警告/错误/提示）；`--json` 的 stdout 保持单一 JSON。
-- 错误信息统一为 `error: ...` + `hint: ...`；拼写错误命令给出 `did you mean ...?`，退出码保持 `0/1/2`。
-- `doctor` 增加通过/警告/失败计数摘要；`verify`/`restore`/`restore-drill` 的警告和错误使用统一标签与颜色。
-- `docs/CLI.md`、`docs/RELEASE.md`、`README.md` 补充输出约定、帮助入口、CLI UX 门禁和发布清单链接。

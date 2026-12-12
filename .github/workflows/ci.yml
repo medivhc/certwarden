@@ -29,10 +29,9 @@ jobs:
       - name: Installer smoke test
         run: bash deploy/tests/install-smoke.sh
       - name: Product drill
-        run: bash deploy/drill.sh
+        run: make product-drill
       - name: Prometheus rules
         run: make prometheus-check
-        run: make product-drill
       - name: Recovery drill
         run: make recovery-drill
       - name: Alert-test scenarios
@@ -54,6 +53,15 @@ jobs:
           if-no-files-found: warn
       - name: Clean environment install smoke
         run: make clean-install-smoke
+      - name: Post-install acceptance
+        run: make post-install-acceptance
+      - name: Upload post-install acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: post-install-acceptance-report
+          path: dist/post-install-*/
+          if-no-files-found: warn
       - name: Release bundle
         run: |
           version="ci-${GITHUB_SHA::12}"

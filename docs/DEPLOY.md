@@ -1078,10 +1078,10 @@ deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
 在仓库根目录或解包后的发布包内执行：
 
 ```bash
-cat VERSION                 # 唯一版本号，例如 v1.0.0-rc.1
+cat VERSION                 # 唯一版本号，例如 v1.0.0
 make build                  # 生成 bin/warden-server、bin/warden-agent
-./bin/warden-server version # 期望输出 warden-server v1.0.0-rc.1
-./bin/warden-agent version  # 期望输出 warden-agent v1.0.0-rc.1
+./bin/warden-server version # 期望输出 warden-server v1.0.0
+./bin/warden-agent version  # 期望输出 warden-agent v1.0.0
 make check                  # gofmt + vet + go test（发布包内用 go test ./...）
 ```
 
@@ -1099,8 +1099,18 @@ printf 'version=%s\ncommit=%s\ndate=%s\n' \
 ### 7.2 一键验收（推荐先跑）
 
 ```bash
-make e2e-acceptance    # P10：安装→签发→续期→备份→恢复→独立校验，产出 JSON/Markdown 报告
-make p8-acceptance     # P8：版本/演练/告警/发布包/ staging 安装
+make e2e-acceptance         # P10：安装→签发→续期→备份→恢复→独立校验，产出 JSON/Markdown 报告
+make post-install-acceptance # 安装后验收：版本/doctor → 签发 → 续期 → 备份 → 恢复
+make p8-acceptance          # P8：版本/演练/告警/发布包/ staging 安装
+```
+
+`make post-install-acceptance` 从发布包解包并安装到隔离目录，然后调用
+`deploy/post-install-acceptance.sh` 对安装后的二进制执行本地 CA 签发、续期、备份、恢复和独立校验，
+生成 `post-install-report.json` / `post-install-report.md`。它就是“安装后验收”的标准脚本；在真实主机上
+可直接运行：
+
+```bash
+sudo deploy/post-install-acceptance.sh --install-root / --expected-version v1.0.0
 ```
 
 `make e2e-acceptance` 会把完整生命周期收敛成一条命令，并在 `dist/e2e-<UTC>/` 生成
@@ -1108,7 +1118,7 @@ make p8-acceptance     # P8：版本/演练/告警/发布包/ staging 安装
 最后一行应为：
 
 ```text
-e2e-acceptance: OK — v1.0.0-rc.1
+e2e-acceptance: OK — v1.0.0
 ```
 
 `make p8-acceptance` 会依次执行：版本/CHANGELOG/文档契约检查 → 构建并校验两个二进制的 `version` →
