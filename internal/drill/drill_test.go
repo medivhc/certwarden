@@ -70,6 +70,27 @@ func TestRunReusesMasterKey(t *testing.T) {
 	}
 }
 
+func TestRunProgressCallback(t *testing.T) {
+	var seen []Step
+	report, err := Run(context.Background(), Options{
+		WorkDir: filepath.Join(t.TempDir(), "drill"),
+		OnStep: func(step Step) {
+			seen = append(seen, step)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(seen) != len(report.Steps) {
+		t.Fatalf("callback steps = %d, report steps = %d", len(seen), len(report.Steps))
+	}
+	for i, step := range seen {
+		if step.Name != report.Steps[i].Name || step.Status != "ok" {
+			t.Fatalf("callback step %d = %+v, report = %+v", i, step, report.Steps[i])
+		}
+	}
+}
+
 func TestRunCleansTemporaryWorkDir(t *testing.T) {
 	report, err := Run(context.Background(), Options{})
 	if err != nil {

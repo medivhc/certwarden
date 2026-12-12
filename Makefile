@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill release p8-acceptance prometheus-check docker clean
+.PHONY: all build server agent test race vet fmt fmt-check check install-test cli-ux-smoke product-drill recovery-drill release p8-acceptance prometheus-check docker clean
 
 all: check build
 
@@ -36,6 +36,11 @@ fmt-check:
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 check: fmt-check vet test
+
+# CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
+# color, and stdout/JSON separation. Builds both binaries in a temp directory.
+cli-ux-smoke:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/cli-ux-smoke.sh
 
 install-test:
 	bash deploy/tests/install-smoke.sh

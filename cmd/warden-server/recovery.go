@@ -4,24 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/cliui"
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/recovery"
 )
 
 func runVerify(args []string) error {
-	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	return runVerifyUI(defaultUI(), args)
+}
+
+func runVerifyUI(ui *cliui.UI, args []string) error {
+	fs := newFlagSet(ui, "verify")
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory to verify")
 	masterKeyPath := fs.String("master-key", "", "master key file used to decrypt certificate private keys")
 	skipKeyCheck := fs.Bool("skip-key-check", false, "downgrade the private-key check to a warning (not recommended)")
 	allowExpired := fs.Bool("allow-expired", false, "treat expired or not-yet-valid certificates as warnings")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
+	if err := cliui.Parse(fs, args); err != nil {
+		return commandParseError("verify", err)
+	}
+	if fs.NArg() > 0 {
+		return unexpectedArgs("verify", fs.Args())
 	}
 	opts := recovery.VerifyOptions{
 		AllowMissingMasterKey: *skipKeyCheck,
@@ -30,25 +38,32 @@ func runVerify(args []string) error {
 	if *masterKeyPath != "" {
 		master, err := cryptox.LoadMasterKey(*masterKeyPath)
 		if err != nil {
-			return err
+			return withHint(err, "the master key must be 32 raw bytes or base64; restore the original key instead of generating a new one")
 		}
 		opts.MasterKey = master
+	}
+	if !*jsonOut {
+		ui.Stepf("verify: checking %s", *dataDir)
 	}
 	report, err := recovery.Verify(context.Background(), *dataDir, opts)
 	if err != nil {
 		return err
 	}
-	if err := printVerifyReport(report, *jsonOut); err != nil {
+	if err := printVerifyReport(ui, report, *jsonOut); err != nil {
 		return err
 	}
 	if !report.OK {
-		return errors.New("verify: recovery checks failed")
+		return withHint(errors.New("verify: recovery checks failed"), "inspect the failed certificate rows, then restore from a known-good backup if needed")
 	}
 	return nil
 }
 
 func runRestore(args []string) error {
-	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	return runRestoreUI(defaultUI(), args)
+}
+
+func runRestoreUI(ui *cliui.UI, args []string) error {
+	fs := newFlagSet(ui, "restore")
 	backupPath := fs.String("backup", "", "backup .tar.gz to restore")
 	dataDir := fs.String("data-dir", "", "target data directory")
 	masterKeyPath := fs.String("master-key", "", "master key file used to verify the restored state")
@@ -58,14 +73,26 @@ func runRestore(args []string) error {
 	maxBytes := fs.Int64("max-bytes", 0, "maximum uncompressed archive size in bytes")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	verifyRestored := fs.Bool("verify", true, "run the recovery checks after restoring")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
+	if err := cliui.Parse(fs, args); err != nil {
+		return commandParseError("restore", err)
+	}
+	if fs.NArg() > 0 {
+		return unexpectedArgs("restore", fs.Args())
 	}
 	if *backupPath == "" {
-		return usageErr("restore: --backup is required")
+		return usageErrHint(
+			"pass --backup FILE and --data-dir DIR; see '"+prog+" help restore' for a complete example",
+			"restore: --backup is required",
+		)
 	}
 	if *dataDir == "" {
-		return usageErr("restore: --data-dir is required")
+		return usageErrHint(
+			"pass --data-dir DIR; use --force only after confirming the target can be replaced",
+			"restore: --data-dir is required",
+		)
+	}
+	if !*jsonOut {
+		ui.Stepf("restore: extracting %s", *backupPath)
 	}
 	result, err := recovery.Restore(context.Background(), *backupPath, *dataDir, recovery.RestoreOptions{
 		Force:           *force,
@@ -73,21 +100,27 @@ func runRestore(args []string) error {
 		SkipPathRewrite: *skipRewrite,
 	})
 	if err != nil {
-		return err
+		return withHint(err, "check that --backup is a certwarden archive and that --data-dir is empty or --force is set")
+	}
+	if !*jsonOut {
+		ui.Stepf("restore: extracted %d %s", result.Files, cliui.Plural(result.Files, "file", "files"))
 	}
 	if !*verifyRestored {
-		return printRestoreResult(result, *jsonOut)
+		return printRestoreResult(ui, result, *jsonOut)
 	}
 	opts := recovery.VerifyOptions{AllowExpired: *allowExpired}
 	if *masterKeyPath != "" {
 		master, err := cryptox.LoadMasterKey(*masterKeyPath)
 		if err != nil {
-			return err
+			return withHint(err, "the master key must be 32 raw bytes or base64; restore the original key instead of generating a new one")
 		}
 		opts.MasterKey = master
 	} else {
 		opts.AllowMissingMasterKey = true
-		fmt.Fprintln(os.Stderr, "restore: warning: --master-key not supplied; private-key verification skipped")
+		ui.Warnf("restore: --master-key not supplied; private-key verification skipped")
+	}
+	if !*jsonOut {
+		ui.Stepf("restore: verifying restored certificate state")
 	}
 	report, err := recovery.Verify(context.Background(), result.Dir, opts)
 	if err != nil {
@@ -98,25 +131,29 @@ func runRestore(args []string) error {
 			Restore *recovery.ExtractResult `json:"restore"`
 			Verify  *recovery.VerifyReport  `json:"verify"`
 		}{Restore: result, Verify: report}
-		if err := writeJSON(payload); err != nil {
+		if err := writeJSON(ui.Out, payload); err != nil {
 			return err
 		}
 	} else {
-		if err := printRestoreResult(result, false); err != nil {
+		if err := printRestoreResult(ui, result, false); err != nil {
 			return err
 		}
-		if err := printVerifyReport(report, false); err != nil {
+		if err := printVerifyReport(ui, report, false); err != nil {
 			return err
 		}
 	}
 	if !report.OK {
-		return errors.New("restore: restored state failed verification")
+		return withHint(errors.New("restore: restored state failed verification"), "do not start the service; restore an earlier backup or investigate the reported certificate errors")
 	}
 	return nil
 }
 
 func runRestoreDrill(args []string) error {
-	fs := flag.NewFlagSet("restore-drill", flag.ContinueOnError)
+	return runRestoreDrillUI(defaultUI(), args)
+}
+
+func runRestoreDrillUI(ui *cliui.UI, args []string) error {
+	fs := newFlagSet(ui, "restore-drill")
 	backupPath := fs.String("backup", "", "backup .tar.gz to restore into a temporary directory")
 	workDir := fs.String("work-dir", "", "empty directory to restore into (default: a fresh temporary directory)")
 	masterKeyPath := fs.String("master-key", "", "master key file used to decrypt certificate private keys")
@@ -125,11 +162,17 @@ func runRestoreDrill(args []string) error {
 	keep := fs.Bool("keep", false, "keep the restored working directory")
 	maxBytes := fs.Int64("max-bytes", 0, "maximum uncompressed archive size in bytes")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
+	if err := cliui.Parse(fs, args); err != nil {
+		return commandParseError("restore-drill", err)
+	}
+	if fs.NArg() > 0 {
+		return unexpectedArgs("restore-drill", fs.Args())
 	}
 	if *backupPath == "" {
-		return usageErr("restore-drill: --backup is required")
+		return usageErrHint(
+			"pass --backup FILE and --master-key FILE; see '"+prog+" help restore-drill'",
+			"restore-drill: --backup is required",
+		)
 	}
 	opts := recovery.VerifyOptions{
 		AllowMissingMasterKey: *skipKeyCheck,
@@ -138,7 +181,7 @@ func runRestoreDrill(args []string) error {
 	if *masterKeyPath != "" {
 		master, err := cryptox.LoadMasterKey(*masterKeyPath)
 		if err != nil {
-			return err
+			return withHint(err, "the master key must be 32 raw bytes or base64; restore the original key instead of generating a new one")
 		}
 		opts.MasterKey = master
 	}
@@ -163,9 +206,19 @@ func runRestoreDrill(args []string) error {
 	}()
 
 	started := time.Now()
+	if !*jsonOut {
+		if autoTemp {
+			ui.Stepf("restore-drill: using temporary directory %s", target)
+		}
+		ui.Stepf("restore-drill: restoring %s", *backupPath)
+	}
 	result, err := recovery.Restore(context.Background(), *backupPath, target, recovery.RestoreOptions{MaxBytes: *maxBytes})
 	if err != nil {
-		return err
+		return withHint(err, "check that --backup is a certwarden archive and that --work-dir is writable and empty")
+	}
+	if !*jsonOut {
+		ui.Stepf("restore-drill: extracted %d %s", result.Files, cliui.Plural(result.Files, "file", "files"))
+		ui.Stepf("restore-drill: verifying restored certificate state")
 	}
 	report, err := recovery.Verify(context.Background(), result.Dir, opts)
 	if err != nil {
@@ -184,49 +237,49 @@ func runRestoreDrill(args []string) error {
 			Kept:    kept,
 			Elapsed: time.Since(started).String(),
 		}
-		if err := writeJSON(payload); err != nil {
+		if err := writeJSON(ui.Out, payload); err != nil {
 			return err
 		}
 	} else {
-		if err := printRestoreResult(result, false); err != nil {
+		if err := printRestoreResult(ui, result, false); err != nil {
 			return err
 		}
-		if err := printVerifyReport(report, false); err != nil {
+		if err := printVerifyReport(ui, report, false); err != nil {
 			return err
 		}
-		fmt.Printf("restore drill completed in %s\n", time.Since(started).Round(time.Millisecond))
+		ui.Printf("restore drill completed in %s\n", time.Since(started).Round(time.Millisecond))
 		if kept {
-			fmt.Printf("restored working directory kept at %s\n", result.Dir)
+			ui.Printf("restored working directory kept at %s\n", result.Dir)
 		}
 	}
 	if !report.OK {
-		return errors.New("restore-drill: restored certificate state is not usable")
+		return withHint(errors.New("restore-drill: restored certificate state is not usable"), "do not attempt a real restore from this archive until the reported errors are resolved")
 	}
 	return nil
 }
 
-func printRestoreResult(result *recovery.ExtractResult, jsonOut bool) error {
+func printRestoreResult(ui *cliui.UI, result *recovery.ExtractResult, jsonOut bool) error {
 	if jsonOut {
-		return writeJSON(result)
+		return writeJSON(ui.Out, result)
 	}
 	if result == nil {
 		return nil
 	}
-	fmt.Printf("restored %s -> %s\n", result.Backup, result.Dir)
-	fmt.Printf("  files: %d (%d bytes)\n", result.Files, result.Bytes)
-	fmt.Printf("  database: %s\n", result.DatabasePath)
+	ui.Printf("restored %s -> %s\n", result.Backup, result.Dir)
+	ui.Printf("  files: %d (%s)\n", result.Files, cliui.HumanBytes(result.Bytes))
+	ui.Printf("  database: %s\n", result.DatabasePath)
 	if result.Manifest != nil && result.Manifest.DataDir != "" {
-		fmt.Printf("  source data dir: %s\n", result.Manifest.DataDir)
+		ui.Printf("  source data dir: %s\n", result.Manifest.DataDir)
 	}
 	for _, warning := range result.Warnings {
-		fmt.Fprintf(os.Stderr, "  warning: %s\n", warning)
+		ui.SubWarnf("%s", warning)
 	}
 	return nil
 }
 
-func printVerifyReport(report *recovery.VerifyReport, jsonOut bool) error {
+func printVerifyReport(ui *cliui.UI, report *recovery.VerifyReport, jsonOut bool) error {
 	if jsonOut {
-		return writeJSON(report)
+		return writeJSON(ui.Out, report)
 	}
 	if report == nil {
 		return nil
@@ -234,33 +287,50 @@ func printVerifyReport(report *recovery.VerifyReport, jsonOut bool) error {
 	status := "OK"
 	if !report.OK {
 		status = "FAILED"
+		if len(report.Errors) > 0 {
+			status += fmt.Sprintf(" (%d %s)", len(report.Errors), cliui.Plural(len(report.Errors), "error", "errors"))
+		}
 	}
-	fmt.Printf("recovery check: %s\n", status)
-	fmt.Printf("  data dir: %s\n", report.Dir)
-	fmt.Printf("  database: %s (schema %d)\n", report.DatabasePath, report.SchemaVersion)
-	fmt.Printf("  certificates: %d, signing keys: %d\n", len(report.Certificates), report.SigningKeys)
+	if report.OK {
+		status = ui.Green(status)
+	} else {
+		status = ui.Red(status)
+	}
+	ui.Printf("recovery check: %s\n", status)
+	ui.Printf("  data dir: %s\n", report.Dir)
+	ui.Printf("  database: %s (schema %d)\n", report.DatabasePath, report.SchemaVersion)
+	ui.Printf("  certificates: %d, signing keys: %d\n", len(report.Certificates), report.SigningKeys)
 	for _, cert := range report.Certificates {
-		fmt.Printf("  %s %s v%d: %s (expires %s, %d days left)\n",
-			cert.ID, cert.PrimaryDomain, cert.Version, cert.Status,
+		certStatus := cert.Status
+		switch cliui.VerifyStatus(cert.Status) {
+		case cliui.StatusPass:
+			certStatus = ui.Green(certStatus)
+		case cliui.StatusWarn:
+			certStatus = ui.Yellow(certStatus)
+		case cliui.StatusFail:
+			certStatus = ui.Red(certStatus)
+		}
+		ui.Printf("  %s %s v%d: %s (expires %s, %d days left)\n",
+			cert.ID, cert.PrimaryDomain, cert.Version, certStatus,
 			cert.NotAfter.UTC().Format(time.RFC3339), cert.DaysLeft)
 		for _, problem := range cert.Errors {
-			fmt.Fprintf(os.Stderr, "    error: %s\n", problem)
+			ui.SubErrorf("%s", problem)
 		}
 		for _, warning := range cert.Warnings {
-			fmt.Fprintf(os.Stderr, "    warning: %s\n", warning)
+			ui.SubWarnf("%s", warning)
 		}
 	}
 	for _, warning := range report.Warnings {
-		fmt.Fprintf(os.Stderr, "  warning: %s\n", warning)
+		ui.SubWarnf("%s", warning)
 	}
 	for _, problem := range report.Errors {
-		fmt.Fprintf(os.Stderr, "  error: %s\n", problem)
+		ui.SubErrorf("%s", problem)
 	}
 	return nil
 }
 
-func writeJSON(value any) error {
-	encoder := json.NewEncoder(os.Stdout)
+func writeJSON(w io.Writer, value any) error {
+	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)
 }

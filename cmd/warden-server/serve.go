@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
-	"flag"
 	"fmt"
 	"net"
 	"net/http"
@@ -29,17 +28,8 @@ import (
 // runServe starts the network distribution plane and the local admin socket.
 // ACME issuance/renewal orchestration is intentionally not started here yet;
 // the offline `drill` command exercises those code paths today.
-func runServe(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	configPath := fs.String("config", "/etc/certwarden/server.yaml", "path to server.yaml")
-	masterKeyPath := fs.String("master-key", "", "master key file (default: $CERTWARDEN_MASTER_KEY_FILE or <data_dir>/master.key)")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
-	}
-	if fs.NArg() > 0 {
-		return usageErr("serve: unexpected arguments: %v", fs.Args())
-	}
-	cfg, err := config.LoadServer(*configPath)
+func runServeWithConfig(configPath, masterKeyPath string) error {
+	cfg, err := config.LoadServer(configPath)
 	if err != nil {
 		return err
 	}
@@ -56,7 +46,7 @@ func runServe(args []string) error {
 	if err := st.Migrate(context.Background()); err != nil {
 		return err
 	}
-	path := *masterKeyPath
+	path := masterKeyPath
 	if path == "" {
 		path = os.Getenv("CERTWARDEN_MASTER_KEY_FILE")
 	}

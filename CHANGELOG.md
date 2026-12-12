@@ -10,12 +10,6 @@
 
 ### Added
 
-- `warden-server serve`：agent 注册与令牌刷新、按域名授权的证书列表、密封 bundle 拉取（ETag/304）、
-  安装报告与续期请求 API；本地 admin Unix socket 支持创建/授权/吊销 agent；暴露
-  `/healthz`、`/readyz`、`/metrics`。
-- `warden-agent enroll/run/once/sync/status/doctor`：Ed25519 CW1 请求签名、refresh token 轮换、
-  X25519 密封私钥解封、digest/证书链/私钥匹配校验、原子版本安装与本地 hooks。
-- 严格 YAML 配置加载与校验、文件型 token 签名 keyring、分发链路单元与集成测试。
 
 ### 计划中
 
@@ -73,3 +67,26 @@ P8 发布就绪：统一版本号、版本化发布包、CHANGELOG、新手上�
 
 [Unreleased]: https://github.com/medivhc/certwarden/compare/v0.8.0...HEAD
 [v0.8.0]: https://github.com/medivhc/certwarden/releases/tag/v0.8.0
+- `warden-server serve`：agent 注册与令牌刷新、按域名授权的证书列表、密封 bundle 拉取（ETag/304）、
+  安装报告与续期请求 API；本地 admin Unix socket 支持创建/授权/吊销 agent；暴露
+  `/healthz`、`/readyz`、`/metrics`。
+- `warden-agent enroll/run/once/sync/status/doctor`：Ed25519 CW1 请求签名、refresh token 轮换、
+  X25519 密封私钥解封、digest/证书链/私钥匹配校验、原子版本安装与本地 hooks。
+- 严格 YAML 配置加载与校验、文件型 token 签名 keyring、分发链路单元与集成测试。
+- 新增根目录 [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)：覆盖代码质量、CLI UX、功能验收、发布产物、
+  安装/升级/回滚、文档、安全、可观测性与签字表，并要求记录命令输出或 CI 证据。
+- 新增 `internal/cliui` 共享展示层：分组帮助、状态标签、颜色控制、进度行、可操作 `hint:` 与命令拼写建议。
+- `warden-server` / `warden-agent` 新增 `help <command>`、`--version`/`-V`，以及 `-q/--quiet`、
+  `--no-color`、`--color auto|always|never`；全局选项可放在命令前或命令后。
+- 新增 `make cli-ux-smoke` 与 `deploy/tests/cli-ux-smoke.sh`，并在 CI 中执行；覆盖帮助、建议、退出码、
+  错误提示、quiet、颜色和 JSON/stdout 分离。
+- `warden-server drill` 支持实时步骤进度回调，长命令的进度写入 stderr。
+- 新增 CLI UX 与发布清单契约测试（`cmd/*/ux_test.go`、`internal/cliui/*_test.go`、
+  `deploy/tests/release_checklist_test.go`）。
+
+### Changed
+
+- 命令输出明确区分 stdout（结果/JSON）与 stderr（进度/警告/错误/提示）；`--json` 的 stdout 保持单一 JSON。
+- 错误信息统一为 `error: ...` + `hint: ...`；拼写错误命令给出 `did you mean ...?`，退出码保持 `0/1/2`。
+- `doctor` 增加通过/警告/失败计数摘要；`verify`/`restore`/`restore-drill` 的警告和错误使用统一标签与颜色。
+- `docs/CLI.md`、`docs/RELEASE.md`、`README.md` 补充输出约定、帮助入口、CLI UX 门禁和发布清单链接。

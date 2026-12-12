@@ -133,7 +133,7 @@ copy_payload() {
 	local root=$1
 	mkdir -p "$root/bin" "$root/docs"
 	cp "$repo/README.md" "$root/"
-	for file in go.mod go.sum Dockerfile .dockerignore LICENSE LICENSE.md CHANGELOG.md; do
+	for file in go.mod go.sum Dockerfile .dockerignore LICENSE LICENSE.md CHANGELOG.md RELEASE-CHECKLIST.md; do
 		[ -f "$repo/$file" ] && cp "$repo/$file" "$root/"
 	done
 	cp -a "$repo/deploy" "$root/deploy"

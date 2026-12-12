@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -16,36 +15,6 @@ import (
 	"github.com/medivhc/certwarden/internal/telemetry"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
-
-func runWithConfig(name string, args []string) error {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	configPath := fs.String("config", "/etc/certwarden/agent.yaml", "path to agent.yaml")
-	token := fs.String("token", "", "one-time enrollment token (enroll only)")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
-	}
-	if fs.NArg() > 0 {
-		return usageErr("%s: unexpected arguments: %v", name, fs.Args())
-	}
-	cfg, err := config.LoadAgent(*configPath)
-	if err != nil {
-		return err
-	}
-	switch name {
-	case "enroll":
-		return runEnroll(cfg, *token)
-	case "run":
-		return runLoop(cfg)
-	case "once", "sync":
-		return runOnce(cfg)
-	case "doctor":
-		return runDoctor(cfg)
-	case "status":
-		return runStatus(cfg)
-	default:
-		return usageErr("unknown command %q", name)
-	}
-}
 
 func statePath(cfg *config.AgentConfig) string {
 	return cfg.StateDir + "/state.json"
