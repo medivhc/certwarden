@@ -124,6 +124,9 @@ func (c *ServerConfig) applyDefaults() {
 	if c.Renewal.CheckInterval == "" {
 		c.Renewal.CheckInterval = "5m"
 	}
+	if c.Renewal.Concurrency == 0 {
+		c.Renewal.Concurrency = 8
+	}
 	if c.Distribution.TokenTTL == "" {
 		c.Distribution.TokenTTL = "15m"
 	}
@@ -348,6 +351,9 @@ func (c *ServerConfig) Validate() error {
 		if err := positiveDuration(value, "renewal.retry_backoff"); err != nil {
 			return err
 		}
+	}
+	if c.Renewal.Concurrency < 1 || c.Renewal.Concurrency > 64 {
+		return fmt.Errorf("renewal.concurrency must be between 1 and 64")
 	}
 	if c.Dashboard.Enabled {
 		if err := positiveDuration(c.Dashboard.RefreshInterval, "dashboard.refresh_interval"); err != nil {

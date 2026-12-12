@@ -278,6 +278,7 @@ renewal:
   before: "720h"                  # 30d
   check_interval: "5m"
   retry_backoff: ["15m", "1h", "6h", "24h"]
+  concurrency: 8                  # 单轮最多 8 条并发续期（1–64）
   ari: true
 
 distribution:
@@ -305,6 +306,11 @@ alerts:
   queue_size: 128
   headers: {}
 ```
+
+续期并发：`renewal.concurrency` 控制单轮 `ProcessDue` 最多同时执行的续期数，默认 8，
+取值 1–64。并发用于重叠落盘 fsync 与 CA 往返；调高前先确认 CA 配额、DNS 传播时间
+和磁盘 fsync p99，`1` 可恢复逐条串行。基准对比见
+[`benchmarks.md`](benchmarks.md#p23-并发与落盘调优复测)。
 
 ACME 多 CA 与降级：
 
@@ -1304,6 +1310,7 @@ renewal:
   before: "720h"          # 剩余 30 天开始续期
   check_interval: "5m"
   retry_backoff: ["15m", "1h", "6h", "24h"]
+  concurrency: 8          # 默认 8 并发续期；确认 CA/磁盘余量后再调高
   ari: true
 ```
 

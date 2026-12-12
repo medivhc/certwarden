@@ -125,6 +125,24 @@ func TestLoadServerRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+func TestRenewalConcurrencyDefaultAndValidation(t *testing.T) {
+	path := writeConfig(t, "server.yaml", fmt.Sprintf("data_dir: %q\n", t.TempDir()))
+	cfg, err := LoadServer(path)
+	if err != nil {
+		t.Fatalf("LoadServer: %v", err)
+	}
+	if cfg.Renewal.Concurrency != 8 {
+		t.Fatalf("renewal.concurrency = %d, want 8", cfg.Renewal.Concurrency)
+	}
+
+	for _, value := range []int{-1, 65} {
+		bad := writeConfig(t, "bad.yaml", fmt.Sprintf("data_dir: %q\nrenewal:\n  concurrency: %d\n", t.TempDir(), value))
+		if _, err := LoadServer(bad); err == nil {
+			t.Fatalf("LoadServer accepted renewal.concurrency=%d", value)
+		}
+	}
+}
+
 func TestServerRedactAndMarshalDropSecrets(t *testing.T) {
 	cfg := ServerConfig{
 		Listen:  "127.0.0.1:8443",

@@ -425,7 +425,8 @@ warden-server verify --data-dir /var/lib/certwarden \
 
 - 大量证书同时进入续期窗口，`CertwardenRenewalFailureRepeated` 或 `CertwardenRenewalFailure` 连续触发；
 - 日志出现大量 `renewal failed ... 429`、`rate limited`、CA 超时；
-- `ProcessDue` 每次最多取 100 条到期记录并**顺序**执行，积压时吞吐受限；
+- `ProcessDue` 每次最多取 100 条到期记录，默认按 `renewal.concurrency: 8` 并发执行；
+  仍积压时优先查 CA 限流、DNS 传播和磁盘 fsync p99，而不是无限调高并发；
 - webhook 队列可能满（`alerts: webhook queue is full`），或接收端被瞬时流量打爆。
 
 **A. 告警风暴演练（现在可跑）**
@@ -529,8 +530,9 @@ go test ./internal/alerts \
   单次续期从几十毫秒推到数百毫秒。每证书保留 3 个版本（`GC keep=3`）、每版本 5 个文件，
   50k 证书约 0.75–1.2 GB 证书数据，另加 SQLite、WAL 和备份保留。
 - **备份**：按“数据目录 × 2 + 30 天增量”预留；恢复演练需要额外临时空间。
-- **突发**：`ProcessDue` 每轮最多 100 条，16 并发约 1 秒处理完；稳态瓶颈通常是 CA 限流与
-  DNS 传播，不要为了追吞吐盲目放大单库并发。
+- **突发**：`ProcessDue` 每轮最多 100 条，默认 `renewal.concurrency: 8`，p23 实测
+  约 0.9 秒处理完；稳态瓶颈通常是 CA 限流与 DNS 传播，不要为了追吞吐盲目放大
+  单库并发（建议不超过 16）。
 
 ### 7.1 巡检与告警对照
 

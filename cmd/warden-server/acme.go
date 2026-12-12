@@ -253,6 +253,7 @@ func buildACMERuntime(
 		Alerts:           notifier,
 		AlertRules:       alertRules,
 		AlertMinInterval: alertMinInterval,
+		Concurrency:      cfg.Renewal.Concurrency,
 		Logger:           logger,
 	})
 	worker := orders.NewWorkerWithOptions(st, issuer, factory, orders.Options{

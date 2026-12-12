@@ -83,19 +83,31 @@ func benchIssueResultAt(names []string, notBefore, notAfter time.Time) (*acme.Is
 }
 
 // newRenewalBench builds a real SQLite store, certrepo layout, and scheduler
-// with certs already persisted. Setup writes rows directly instead of going
-// through certrepo so per-file fsync costs do not inflate fixture creation;
-// the measured renewal path still uses the production certrepo writer.
+// with certs already persisted.
 func newRenewalBench(b *testing.B, certs int) (*Scheduler, *store.SQLiteStore, []string) {
 	b.Helper()
-	dir := b.TempDir()
+	st, repo, ids := newRenewalRepo(b, certs)
+	s := NewSchedulerWithOptions(st, benchIssuer{}, Options{
+		Saver:  repo,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	return s, st, ids
+}
+
+// newRenewalRepo seeds a real SQLite store and certrepo layout. Setup writes
+// rows directly instead of going through certrepo so per-file fsync costs do
+// not inflate fixture creation; the measured renewal path still uses the
+// production certrepo writer.
+func newRenewalRepo(tb testing.TB, certs int) (*store.SQLiteStore, *certrepo.Service, []string) {
+	tb.Helper()
+	dir := tb.TempDir()
 	st, err := store.Open(filepath.Join(dir, "certwarden.db"))
 	if err != nil {
-		b.Fatalf("store.Open: %v", err)
+		tb.Fatalf("store.Open: %v", err)
 	}
-	b.Cleanup(func() { _ = st.Close() })
+	tb.Cleanup(func() { _ = st.Close() })
 	if err := st.Migrate(context.Background()); err != nil {
-		b.Fatalf("Migrate: %v", err)
+		tb.Fatalf("Migrate: %v", err)
 	}
 	master := &cryptox.MasterKey{ID: cryptox.DefaultMasterKeyID}
 	master.Key[0] = 1
@@ -149,16 +161,11 @@ func newRenewalBench(b *testing.B, certs int) (*Scheduler, *store.SQLiteStore, [
 			Names:       names,
 			Version:     version,
 		}); err != nil {
-			b.Fatalf("SaveCertificateVersion: %v", err)
+			tb.Fatalf("SaveCertificateVersion: %v", err)
 		}
 		ids[i] = certID
 	}
-
-	s := NewSchedulerWithOptions(st, benchIssuer{}, Options{
-		Saver:  repo,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	return s, st, ids
+	return st, repo, ids
 }
 
 // BenchmarkConcurrentRenewal measures end-to-end local renewal throughput:
@@ -218,7 +225,7 @@ func BenchmarkConcurrentRenewal(b *testing.B) {
 
 // BenchmarkBatchRenewal100 measures one batch of 100 due renewals through the
 // production scheduler path: schedule every certificate, then ProcessDue
-// executes the serial production loop (list due, issue, persist, update).
+// executes the bounded worker pool (list due, issue, persist, update).
 // Each iteration is one full 100-certificate batch; the benchmark reports
 // batch time, per-renewal time, and aggregate throughput.
 func BenchmarkBatchRenewal100(b *testing.B) {

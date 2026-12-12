@@ -227,7 +227,9 @@ notifier 是否构造成功，最后用 `alert-test` 绕过业务路径验证。
 
 1. **磁盘满**：`doctor` 磁盘项、`df -h`/`df -i`、日志 `no space left on device`；先保护现场，再扩容/清理旧备份。演练见 RUNBOOK §6.2。
 2. **时钟偏移**：`timedatectl`、`chronyc tracking`、ACME `badNonce`/`JWS`；服务端和 agent 都要检查，恢复 NTP 后再触发续期。演练见 RUNBOOK §6.3。
-3. **续期风暴**：`CertwardenRenewalFailureRepeated`、CA 429、`ProcessDue` 每次最多 100 条且顺序执行；不要手工批量重排，先恢复 CA/网络，让 `retry_backoff` 收敛。演练见 RUNBOOK §6.4。
+3. **续期风暴**：`CertwardenRenewalFailureRepeated`、CA 429、`ProcessDue` 每次最多 100 条
+   且默认 8 并发（`renewal.concurrency`）；不要手工批量重排，先恢复 CA/网络，让
+   `retry_backoff` 收敛。演练见 RUNBOOK §6.4。
 
 告警通道自身也要演练：用 `alert-test --scenario renewal-storm --repeat N --concurrency M` 压接收端，
 确认不会重复轰炸、不会阻塞续期，并检查 webhook 队列满时的日志。
