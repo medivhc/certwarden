@@ -69,6 +69,8 @@
 
 ### Changed
 
+- 发布文档审计：同步 p23 落盘调优后的常规续期同步次数（7 次）、示例配置/quickstart 与
+  当前 CLI 输出，并清理“ACME 未接线”等已过时描述；示例配置与 5 分钟流程已按文档级复跑。
 - 监控契约扩展到 `certwarden_scheduler_tick_seconds`；`deploy/prometheus/README.md` 标注
   `certwarden_certificates_total` 已由 `serve` 自动刷新，并补充容量告警清单与处置链接。
 - 修正监控 compose/prometheus 样例的监听地址说明：容器内抓取要求 certwarden 监听可达地址
@@ -114,7 +116,7 @@
 
 ### 计划中
 
-- `serve` 的 ACME 签发/续期调度与 dashboard 发布接入真实业务。
+- dashboard 静态页发布接线；ACME 订单与续期调度已接入 `serve`。
 - 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
 
 ## [v1.0.0] - 2026-12-12

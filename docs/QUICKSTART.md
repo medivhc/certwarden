@@ -85,8 +85,8 @@ export CERTWARDEN_TRACE=off
 ==> drill: using work directory /tmp/cw-quick/drill
   [ok] master-key         0ms
   [ok] migrate          479ms
-  [ok] issue           1500ms  cert_a7c274585f3a445ca5ec v1
-  [ok] renew            456ms  1 -> 2 (1 round(s), simulated 2027-02-11T04:19:25Z)
+  [ok] issue           1500ms  cert_a7c274585f3a445ca5ec v1 (certwarden drill CA)
+  [ok] renew            456ms  1 -> 2 (1 round(s), simulated 2027-02-11T04:19:25Z; 1 CA(s), 0 rotation(s), 0 fallback(s))
   [ok] metrics            0ms  renewal and expiry series present
   [ok] backup          1149ms  11 files
   [ok] restore         4505ms  12 files
@@ -98,6 +98,7 @@ certwarden drill: OK
   backup:     /tmp/cw-quick/drill/certwarden-backup.tar.gz
   domain:     quickstart.example
   certificate: cert_a7c274585f3a445ca5ec (v1 -> v2)
+  CA pool:    1 (rotations 0, fallbacks 0)
   artifacts:  kept
   duration:   8.692s
   steps:      8/8 succeeded
