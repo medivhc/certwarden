@@ -38,6 +38,7 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 		"已知偏差",
 		"make bench",
 		"make bench-storm",
+		"make ops-drill",
 		"fsync",
 	} {
 		if !strings.Contains(doc, want) {
@@ -116,6 +117,54 @@ func TestBenchmarkDocDoesNotClaimCIRun(t *testing.T) {
 	}
 	if !strings.Contains(doc, "不进入 CI") && !strings.Contains(doc, "not part of CI") {
 		t.Error("docs/benchmarks.md does not explain that benchmarks are excluded from CI")
+	}
+}
+
+// TestOpsDrillEntrypointCoversStormAndAlertChain keeps the p27 one-command
+// drill wired to the p25 alert/rotation-chain SOP and the p26 rotation-storm
+// benchmark. It also guards the documented quick/full profiles and the
+// machine-readable report contract.
+func TestOpsDrillEntrypointCoversStormAndAlertChain(t *testing.T) {
+	makefile := readFile(t, "Makefile")
+	script := readFile(t, "deploy/ops-drill.sh")
+	runbook := readFile(t, "docs/RUNBOOK.md")
+	benchmarks := readFile(t, "docs/benchmarks.md")
+
+	for _, want := range []string{"\nops-drill:\n", "OPS_DRILL_PROFILE", "deploy/ops-drill.sh"} {
+		if !strings.Contains(makefile, want) {
+			t.Errorf("Makefile does not expose %q", want)
+		}
+	}
+	for _, want := range []string{
+		"OPS_DRILL_PROFILE",
+		"BenchmarkRotationStorm",
+		"deploy/rotation-drill.sh",
+		"alert-scenarios.sh",
+		"drill.result",
+		"ops-drill.json",
+		"--skip-alert",
+		"--skip-rotation",
+		"--skip-bench",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("deploy/ops-drill.sh is missing %q", want)
+		}
+	}
+	for _, want := range []string{"演练 SOP", "make ops-drill", "dist/ops-drill-<UTC>"} {
+		if !strings.Contains(runbook, want) {
+			t.Errorf("docs/RUNBOOK.md is missing %q", want)
+		}
+	}
+	if !strings.Contains(benchmarks, "make ops-drill") {
+		t.Error("docs/benchmarks.md does not link the ops drill smoke")
+	}
+
+	info, err := os.Stat(filepath.Join(repoRoot, "deploy/ops-drill.sh"))
+	if err != nil {
+		t.Fatalf("stat deploy/ops-drill.sh: %v", err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Error("deploy/ops-drill.sh is not executable")
 	}
 }
 

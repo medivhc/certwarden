@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -203,6 +203,16 @@ monitoring-integration:
 
 rotation-drill:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/rotation-drill.sh $(ROTATION_DRILL_FLAGS)
+
+# One-command operational drill: alert/rotation-chain evidence, a parallel
+# rotation storm, and a scaled BenchmarkRotationStorm smoke. Defaults to the
+# quick profile; set OPS_DRILL_PROFILE=full for 32 workers x 3 rounds and a
+# 500-certificate benchmark smoke. Extra flags pass through OPS_DRILL_FLAGS.
+OPS_DRILL_PROFILE ?= quick
+OPS_DRILL_FLAGS ?=
+ops-drill:
+	@GO="$(GO)" VERSION="$(VERSION)" OPS_DRILL_PROFILE="$(OPS_DRILL_PROFILE)" \
+		bash deploy/ops-drill.sh $(OPS_DRILL_FLAGS)
 
 verify-deployment:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/verify-deployment.sh $(VERIFY_DEPLOYMENT_FLAGS)

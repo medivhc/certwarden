@@ -23,6 +23,9 @@ deploy/rotation-drill.sh --workers 2 --renewals 2 --report-dir /tmp/cw-rotation
 
 # 全流程 dry-run：真实跑完整 pipeline，但产物写入一次性目录并删除
 deploy/rotation-drill.sh --dry-run
+
+# 告警链路 + 轮换风暴 + BenchmarkRotationStorm smoke 的一键演练
+make ops-drill
 ```
 
 首次运行会按 `VERSION` 构建 `warden-server`，之后复用同一构建方式。脚本退出码为 `0`
@@ -196,6 +199,7 @@ artifact 上传；本地复跑时建议显式传 `--report-dir`，避免混入�
 | 轮换压力 drill | `deploy/rotation-drill.sh` / `make rotation-drill` | 多 worker、多轮版本递增、到期模拟 |
 | 恢复演练 | `deploy/recovery-drill.sh` | 备份 → 恢复 → 独立校验 |
 | 告警/轮换链路失效 | `RUNBOOK.md` §6.5 | `drill.result` 失败证据、webhook 断连与恢复 |
+| 告警+轮换风暴一键演练 | `deploy/ops-drill.sh` / `make ops-drill` | 告警链路证据、并行轮换风暴、p26 基准 smoke |
 | 部署验证 | `deploy/verify-deployment.sh` | 安装、serve、指标、agent、告警 |
 | 真实 ACME | `make pebble-integration` | 本地 Pebble 真实 HTTP-01 签发 |
 

@@ -674,13 +674,69 @@ jq -c 'select(.event == "alert.renewal.failed") | {ts, level, kv}' \
 ```text
 日期/UTC：
 环境（隔离 VM / staging / 生产只读观察）：
-演练项：CA 断连 | 磁盘满 | 时钟偏移 | 续期风暴 | 告警/轮换链路
+演练项：CA 断连 | 磁盘满 | 时钟偏移 | 续期/轮换风暴 | 告警/轮换链路
 触发命令与退出码：
 关键日志（renewal_id / cert_id / error）：
 告警通道与 payload（scenario / severity / days_left）：
 恢复动作与验证命令：
 遗留问题/后续工单：
 ```
+
+### 6.7 演练 SOP（一键）
+
+日常巡检和发布前用一条命令串起告警链路、轮换链路与 p26 轮换风暴，避免每次手工
+复制 §6.5 的命令：
+
+```bash
+# quick：16 worker x 2 轮轮换风暴 + 200 张 / 16 worker 基准 smoke，约 10–20 秒
+make ops-drill
+
+# full：32 worker x 3 轮 + 500 张 / 32 worker 基准 smoke
+make ops-drill OPS_DRILL_PROFILE=full
+
+# 只跑其中一段、保留/指定报告目录、机器可读输出
+deploy/ops-drill.sh --skip-bench --report-dir /tmp/cw-ops
+deploy/ops-drill.sh --skip-alert --skip-rotation --json
+```
+
+`deploy/ops-drill.sh` 只使用隔离临时目录和本地 CA，不需要 root、systemd、DNS、公网
+ACME 或网络访问；不会读写生产数据目录。默认三个步骤：
+
+1. **alert-chain**：先制造 `migrate` 失败，断言 `drill` 非零退出、JSON `ok=false`、
+   trace 的 `drill.result` 为 `error`/`kv.ok=false`；再跑 3-CA、2 轮、第 2 轮主 CA
+   故障的成功路径，断言 `ok=true`、版本 `1 → 3`、`ca_rotations >= 1`、
+   `ca_fallbacks == 1`、`initial_not_after < simulated_at < renewed_not_after`，
+   且 trace 为 `info`。最后复用同一二进制执行 `deploy/tests/alert-scenarios.sh`：
+   所有 `alert-test` preset、12 条并发风暴和不可达 webhook 失败路径。
+2. **rotation-storm**：调用 `deploy/rotation-drill.sh`，按 quick/full 配置并行轮换
+   （默认 16/32 worker、2/3 轮、3 个 CA、第 2 轮模拟主 CA 故障），断言每个 worker
+   版本递增、到期模拟、CA 轮换/降级和报告 `ok=true`。
+3. **bench-smoke**：以 `-benchtime=1x -count=1` 跑一次
+   `BenchmarkRotationStorm/certs=200/workers=16`（full 为 500/32），确保 p26 风暴基准
+   仍可运行；小规模 smoke 不用于容量结论。
+
+产物默认写入 `dist/ops-drill-<UTC>/`：
+
+```text
+ops-drill.json / ops-drill.md        # 汇总、逐步状态、配置与耗时
+alert/                               # drill 失败/成功 JSON、err、trace、alert 矩阵日志
+rotation/rotation-report.json/.md    # 轮换风暴逐 worker 报告
+bench-storm.log                      # BenchmarkRotationStorm smoke 输出
+```
+
+判据与处置：
+
+- 命令退出码 `0`，`ops-drill.json` 的 `ok=true`，三个步骤均为 `ok`；
+- 任一步失败时报告仍会落盘并保留现场，先看 `ops-drill.md` 的失败步骤和对应日志，
+  不要在未清理的目录上反复重跑；失败路径可加 `--keep` 或显式 `--work-dir` 保留；
+- `alert-chain` 失败优先按 §6.5 的“升级”段处理；`rotation-storm` 失败按
+  [`drill.md` §8](drill.md#8-排障) 的 worker 明细定位；`bench-smoke` 失败通常说明
+  基准代码/编译回归，不是容量问题；
+- 建议在发布前、告警规则或续期/落盘路径变更后、以及每季度各跑一次 quick；
+  需要容量对比时再单独跑 `make bench-storm` 并记录磁盘 fsync p99。
+
+> benchmark smoke 只验证“能跑”，数字仍受共享盘抖动影响；容量结论以
+> [`benchmarks.md`](benchmarks.md) 的中位数和区间为准。
 
 ## 7. 容量与规模
 

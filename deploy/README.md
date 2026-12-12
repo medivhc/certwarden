@@ -8,6 +8,7 @@
 deploy/
 ├── install.sh                # 安装/升级/回滚/doctor
 ├── drill.sh                  # 一键部署 + 签发/续期/恢复全链路演练
+├── ops-drill.sh              # 告警链路 + 轮换风暴 + 基准 smoke 一键演练
 ├── recovery-drill.sh         # 一条命令重演备份 -> 恢复 -> 校验
 ├── release.sh                # 版本化发布包 + SHA256SUMS + MANIFEST
 ├── caddy/
@@ -220,6 +221,18 @@ python3 -m json.tool /tmp/cw-rotation/rotation-report.json
 
 报告默认写入 `dist/rotation-<UTC>/`；字段、到期模拟机制和排障见 [`docs/drill.md`](../docs/drill.md)。
 
+告警链路与轮换风暴可以一条命令串起来，并额外跑一次 `BenchmarkRotationStorm` smoke：
+
+```bash
+make ops-drill                              # quick: 16 worker x 2 轮 + 200/16 smoke
+make ops-drill OPS_DRILL_PROFILE=full       # 32 worker x 3 轮 + 500/32 smoke
+deploy/ops-drill.sh --skip-bench --json     # 机器可读，跳过基准 smoke
+```
+
+报告默认写入 `dist/ops-drill-<UTC>/`（`ops-drill.json`/`.md`、告警证据、轮换报告和
+基准日志）；SOP 见 [`docs/RUNBOOK.md`](../docs/RUNBOOK.md) §6.7。脚本不需要 root、
+systemd、DNS 或公网 ACME。
+
 恢复演练可以单独重演：
 
 ```bash
@@ -288,6 +301,7 @@ make prometheus-verify     # 指标/规则契约测试 + promtool 语法校验
 make clean-install-smoke   # 发布包在 env -i 干净环境安装冒烟
 make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> 恢复 + 报告
 make rotation-drill        # 并发证书轮换演练（N workers x R rounds）+ 报告
+make ops-drill             # 告警链路 + 轮换风暴 + BenchmarkRotationStorm smoke
 make monitoring-integration # 监控配置契约 + 三种严重度真实投递 + Alertmanager payload
 make verify-deployment     # 部署一键验证：安装 -> serve -> 指标 -> agent -> 告警 + 报告
 make ga-acceptance         # GA 门禁：rotation + monitoring + deployment 三项

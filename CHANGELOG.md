@@ -50,6 +50,10 @@
   `make bench-multica`。单 CA 与 8-CA 在无停顿轮次都约 176–238 rotations/s，说明
   CA 池大小不提升吞吐，SQLite 与共享盘 fsync 才是瓶颈；2000 张批次会放大秒级尾延迟，
   建议单批控制在 1000 张以内。数据见 [`docs/benchmarks.md`](docs/benchmarks.md)。
+- 演练常态化：新增 `deploy/ops-drill.sh` 与 `make ops-drill`，一条命令串起告警/轮换链路
+  证据（`drill.result` 失败/成功、`alert-test` 全 preset 与 12 条并发风暴）、并行轮换风暴
+  和 `BenchmarkRotationStorm` smoke，默认产出 `dist/ops-drill-<UTC>/` JSON/Markdown 报告；
+  `alert-scenarios.sh` 支持复用预构建二进制，SOP 见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md) §6.7。
 - `serve` 接入真实 ACME：配置 `acme.cas` 后启动时注册账户、运行订单 worker 与续期调度，
   自动处理签发、版本化入库、失败重试和告警/trace 事件；未配置 `acme.cas` 时保持纯分发模式。
 - 新增 SQLite 持久化 ACME 账户（私钥经 master key 加密，落盘为 `data/acme/accounts/*.key`）。

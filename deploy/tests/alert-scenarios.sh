@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Smoke-test every `alert-test --scenario` preset and the storm delivery path.
 #
-# The script builds warden-server, validates each dry-run payload, then sends
-# the presets and a concurrent batch to a local receiver. It does not need
-# root, systemd, DNS, or a public ACME endpoint.
+# The script builds (or reuses a prebuilt) warden-server, validates each
+# dry-run payload, then sends the presets and a concurrent batch to a local
+# receiver. It does not need root, systemd, DNS, or a public ACME endpoint.
 #
 # Usage: deploy/tests/alert-scenarios.sh
-# Environment: GO, ALERT_SCENARIOS_KEEP.
+# Environment: GO, ALERT_SCENARIOS_BINARY, ALERT_SCENARIOS_KEEP.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 go=${GO:-go}
 keep=${ALERT_SCENARIOS_KEEP:-0}
+binary=${ALERT_SCENARIOS_BINARY:-}
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/certwarden-alert-scenarios.XXXXXX")
 trap 'if [ "$keep" = 1 ]; then echo "alert-scenarios: artifacts kept in $tmp" >&2; else rm -rf "$tmp"; fi' EXIT
@@ -26,13 +27,19 @@ fail() {
 command -v python3 >/dev/null 2>&1 || fail "python3 is required"
 [ -f "$repo/go.mod" ] || fail "cannot find repository root at $repo"
 
-say "building warden-server"
-(cd "$repo" && CGO_ENABLED=0 "$go" build -trimpath -o "$tmp/warden-server" ./cmd/warden-server)
+if [ -z "$binary" ]; then
+	say "building warden-server"
+	(cd "$repo" && CGO_ENABLED=0 "$go" build -trimpath -o "$tmp/warden-server" ./cmd/warden-server)
+	binary="$tmp/warden-server"
+else
+	[ -x "$binary" ] || fail "ALERT_SCENARIOS_BINARY is not executable: $binary"
+	say "using prebuilt warden-server: $binary"
+fi
 
 scenarios="renewal expiry ca-disconnect disk-full clock-skew renewal-storm"
 for scenario in $scenarios; do
 	out="$tmp/$scenario.json"
-	"$tmp/warden-server" alert-test --dry-run --scenario "$scenario" \
+	"$binary" alert-test --dry-run --scenario "$scenario" \
 		--domain drill.example >"$out"
 	python3 - "$scenario" "$out" <<'PY'
 import json, sys
@@ -70,7 +77,7 @@ PY
 	pass "dry-run payload: $scenario"
 done
 
-"$tmp/warden-server" alert-test --list-scenarios >"$tmp/scenarios.txt"
+"$binary" alert-test --list-scenarios >"$tmp/scenarios.txt"
 for scenario in $scenarios; do
 	grep -q "^$scenario " "$tmp/scenarios.txt" || fail "--list-scenarios is missing $scenario"
 done
@@ -112,12 +119,12 @@ done
 url="http://127.0.0.1:$(cat "$port_file")/hook"
 
 for scenario in $scenarios; do
-	"$tmp/warden-server" alert-test --url "$url" --scenario "$scenario" \
+	"$binary" alert-test --url "$url" --scenario "$scenario" \
 		--max-retries 0 --timeout 2s --domain drill.example >/dev/null
 done
 pass "delivered all presets to the local receiver"
 
-"$tmp/warden-server" alert-test --url "$url" --scenario renewal-storm \
+"$binary" alert-test --url "$url" --scenario renewal-storm \
 	--repeat 12 --concurrency 4 --max-retries 0 --timeout 2s \
 	--domain drill.example >/dev/null
 python3 - "$body_file" <<'PY'
@@ -133,7 +140,7 @@ assert {r["type"] for r in rows} <= {"renewal.failed", "certificate.expiring"}, 
 PY
 pass "concurrent storm delivered 12 unique alerts"
 
-if "$tmp/warden-server" alert-test --url http://127.0.0.1:9/hook \
+if "$binary" alert-test --url http://127.0.0.1:9/hook \
 	--scenario ca-disconnect --max-retries 0 --timeout 1s >/dev/null 2>&1; then
 	fail "ca-disconnect scenario unexpectedly succeeded against an unreachable webhook"
 fi
