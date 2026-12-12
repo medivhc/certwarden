@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -36,6 +36,26 @@ fmt-check:
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 check: fmt-check vet test
+
+# Cross-platform gate: build and vet the agent (and the rest of the module) for
+# Windows and Android, then compile every test binary for both targets. CI runs
+# the Windows tests natively; Android tests execute in Termux.
+cross-check:
+	@set -eu; \
+	for target in windows/amd64 android/arm64; do \
+		os=$${target%/*}; arch=$${target#*/}; \
+		echo "cross-check: build $$os/$$arch"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build ./...; \
+		echo "cross-check: vet $$os/$$arch"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) vet ./...; \
+		out="$$(mktemp -d)"; \
+		for pkg in $$(CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) list ./...); do \
+			name=$$(printf '%s' "$$pkg" | tr '/.' '__'); \
+			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) test -c -o "$$out/$$name.test" "$$pkg"; \
+		done; \
+		rm -rf "$$out"; \
+	done
+	@echo "cross-check: OK (windows/amd64, android/arm64)"
 
 # Control-plane benchmarks. These are intentionally not part of CI: absolute
 # numbers depend on the host disk (fsync latency), so run them on an idle
@@ -112,6 +132,12 @@ RELEASE_FLAGS ?=
 release:
 	@GO="$(GO)" bash deploy/release.sh --version "$(VERSION)" --out "$(RELEASE_OUT)" \
 		--targets "$(RELEASE_TARGETS)" $(RELEASE_FLAGS)
+
+# Linux server bundles plus Windows and Android agent bundles.
+RELEASE_PLATFORM_TARGETS ?= linux/amd64 linux/arm64 windows/amd64 android/arm64
+release-platforms:
+	@GO="$(GO)" bash deploy/release.sh --version "$(VERSION)" --out "$(RELEASE_OUT)" \
+		--targets "$(RELEASE_PLATFORM_TARGETS)" $(RELEASE_FLAGS)
 
 prometheus-check:
 	bash deploy/tests/prometheus-check.sh

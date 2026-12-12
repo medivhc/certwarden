@@ -1,0 +1,37 @@
+# certwarden agent configuration for Windows.
+# Install as an Administrator; see docs/PLATFORMS.md §3.
+server_url: "https://warden.example.com:8443"
+fallback_url: ""
+agent_name: "win-web-1"
+state_dir: "C:\\ProgramData\\certwarden\\agent-state"
+output_dir: "C:\\ProgramData\\certwarden\\certs"
+check_interval: "6h"
+jitter: "10m"
+renew_before: "720h"
+http_timeout: "30s"
+
+tls:
+  ca_file: ""
+  server_name: "warden.example.com"
+  pin_sha256: ""
+
+nexus:
+  enabled: false
+  expected_node_id: ""
+  use_http_proxy: false
+  proxy_url: ""
+
+manage: []
+
+files:
+  # Modes are parsed for portability; Windows ACLs are authoritative.
+  key_mode: "0600"
+  cert_mode: "0644"
+  owner: ""
+  keep_versions: 2
+
+# Windows hooks are argv-only. .exe runs directly, .bat/.cmd via cmd.exe,
+# and .ps1 via powershell.exe. Keep hooks empty until the local web server
+# reload path is tested.
+hooks: []
+hooks_disabled: false

@@ -92,6 +92,90 @@ jobs:
           test "$("./$bundle/bin/warden-server" version)" = "warden-server $version"
           test "$("./$bundle/bin/warden-agent" version)" = "warden-agent $version"
 
+  windows:
+    name: windows/amd64
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      # The race detector needs a working cgo toolchain on Windows; the Linux
+      # job already runs the full race suite, so this job focuses on Windows
+      # behaviour and cross-platform tests. Packages run one at a time so a
+      # failure is reported as a check annotation with the package name and
+      # failing assertions (job logs are not downloadable without admin rights).
+      - name: Test
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($pkg in go list ./...) {
+            Write-Host "==> $pkg"
+            $output = & go test -count=1 $pkg 2>&1
+            $code = $LASTEXITCODE
+            $output | ForEach-Object { Write-Host $_ }
+            if ($code -ne 0) {
+              $failed += $pkg
+              $detail = ($output | Select-String -Pattern '--- FAIL:|_test\.go:\d+:|^FAIL|panic:' | Select-Object -First 8) -join ' | '
+              if ([string]::IsNullOrWhiteSpace($detail)) { $detail = 'go test failed' }
+              Write-Host "::error title=Windows test failure::$pkg :: $detail"
+            }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "::error title=Windows test summary::failed packages: $($failed -join ', ')"
+            exit 1
+          }
+      - name: Cross-compile windows/amd64
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        run: go build ./...
+      - name: Verify agent binary
+        run: |
+          go build -trimpath -o "$env:RUNNER_TEMP\warden-agent.exe" ./cmd/warden-agent
+          Get-Item "$env:RUNNER_TEMP\warden-agent.exe" | Select-Object Name, Length
+
+  android:
+    name: android/arm64
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      GOOS: android
+      GOARCH: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      # Android test binaries cannot run on the glibc host, so compile every
+      # package's tests for android/arm64. Runtime checks happen in Termux.
+      - name: Compile tests for android/arm64
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/android-tests"
+          mkdir -p "$out"
+          for pkg in $(go list ./...); do
+            name=$(printf '%s' "$pkg" | tr '/.' '__')
+            go test -c -o "$out/$name.test" "$pkg"
+          done
+          echo "compiled $(find "$out" -name '*.test' | wc -l) test binaries"
+      - name: Verify agent binary
+        run: |
+          go build -trimpath -o "${RUNNER_TEMP}/warden-agent-android-arm64" ./cmd/warden-agent
+          file "${RUNNER_TEMP}/warden-agent-android-arm64"
+
   image:
     runs-on: ubuntu-latest
     steps:

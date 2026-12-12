@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/medivhc/certwarden/internal/cryptox"
+	"github.com/medivhc/certwarden/internal/platform"
 )
 
 // FileKeyring loads every <kid>.key file in a directory and selects the most
@@ -147,13 +148,8 @@ func (k *FileKeyring) ActiveKID() string {
 }
 
 func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("auth: open signing key directory: %w", err)
-	}
-	defer f.Close()
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("auth: sync signing key directory: %w", err)
+	if err := platform.SyncDir(dir); err != nil {
+		return fmt.Errorf("auth: signing key directory: %w", err)
 	}
 	return nil
 }

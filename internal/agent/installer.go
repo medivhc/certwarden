@@ -239,15 +239,7 @@ func (i *InstallerService) activate(p *InstallPlan) error {
 	if err := syncDir(filepath.Dir(p.VersionDir)); err != nil {
 		return err
 	}
-	tmpLink := p.CurrentDir + ".tmp"
-	_ = os.Remove(tmpLink)
-	if err := os.Symlink(strconv.Itoa(p.Version), tmpLink); err != nil {
-		return fmt.Errorf("agent: create current symlink: %w", err)
-	}
-	if err := os.Rename(tmpLink, p.CurrentDir); err != nil {
-		return fmt.Errorf("agent: switch current symlink: %w", err)
-	}
-	return syncDir(filepath.Dir(p.CurrentDir))
+	return switchCurrent(p.VersionDir, p.CurrentDir, p.Version)
 }
 
 func (i *InstallerService) prune(p *InstallPlan) error {
@@ -347,7 +339,10 @@ func writeSynced(path string, data []byte, mode os.FileMode) error {
 	if err := os.Chmod(path, mode); err != nil {
 		return fmt.Errorf("agent: chmod %s: %w", filepath.Base(path), err)
 	}
-	f, err := os.Open(path)
+	// Open for read-write: FlushFileBuffers on Windows fails with access
+	// denied when the handle is read-only. The file was just written by this
+	// process, so write access is available on every supported platform.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("agent: open %s: %w", path, err)
 	}
@@ -419,8 +414,8 @@ func (d *Doctor) Check(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("agent: stat state_dir: %w", err)
 	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("agent: state_dir %s is accessible by group/other (%o)", d.cfg.StateDir, info.Mode().Perm())
+	if err := checkPrivateDir(d.cfg.StateDir, info); err != nil {
+		return err
 	}
 	if _, err := LoadOrCreateKeys(d.cfg.StateDir); err != nil {
 		return err

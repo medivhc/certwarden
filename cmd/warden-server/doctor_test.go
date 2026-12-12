@@ -1,3 +1,8 @@
+//go:build linux
+
+// The doctor permission/disk checks are Linux-specific; warden-server is only
+// delivered on Linux. Keeping this test file Linux-only lets the Windows agent
+// job run the rest of the server package without false permission failures.
 package main
 
 import (

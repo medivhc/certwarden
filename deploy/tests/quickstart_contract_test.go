@@ -101,16 +101,21 @@ func buildCLI(t *testing.T) (server, agent string) {
 		goTool = candidate
 	}
 	dir := t.TempDir()
+	outputs := make(map[string]string, 2)
 	for _, name := range []string{"warden-server", "warden-agent"} {
 		out := filepath.Join(dir, name)
+		if runtime.GOOS == "windows" {
+			out += ".exe"
+		}
 		cmd := exec.Command(goTool, "build", "-trimpath", "-o", out, "./cmd/"+name)
 		cmd.Dir = repoRoot
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", name, err, output)
 		}
+		outputs[name] = out
 	}
-	return filepath.Join(dir, "warden-server"), filepath.Join(dir, "warden-agent")
+	return outputs["warden-server"], outputs["warden-agent"]
 }
 
 type commandRef struct {

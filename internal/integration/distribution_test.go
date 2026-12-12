@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -274,7 +275,7 @@ func TestAgentRunnerInstallsAndReports(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if name == "privkey.pem" && info.Mode().Perm() != 0o600 {
+		if name == "privkey.pem" && runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Fatalf("privkey mode = %o", info.Mode().Perm())
 		}
 	}

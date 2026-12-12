@@ -29,3 +29,5 @@ files:
   keep_versions: 2
 
 hooks: []
+# Set to true on Android/Termux or when no local service needs reloading.
+hooks_disabled: false
