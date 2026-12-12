@@ -67,6 +67,10 @@ curl --unix-socket /tmp/cw-quick/admin.sock -sS http://localhost/v1/admin/agents
   可用 `--disk-min-free`/`--disk-warn-free` 显式调整阈值（例如 `128MiB`/`256MiB`）；
 - `backups: 没有备份归档`：还没有执行 `backup`。
 
+`doctor --config` 只做静态检查（可读性、权限、私钥材料、`public_url`/`listen`
+等关键字段），不会完整解析 YAML；配置文件能否被 `serve` 接受，以
+`warden-server serve --config ...` 的启动结果为准。
+
 ### Q8：端口 18443 或 admin socket 被占用怎么办？
 
 改 `server.yaml` 的 `listen` 和 `admin_socket`，agent 的 `server_url` 同步改端口。Unix socket
@@ -106,6 +110,9 @@ curl --unix-socket /tmp/cw-quick/admin.sock -sS http://localhost/v1/admin/agents
 | `agent: server 403 domain_not_granted` | `grants` 未覆盖证书 SAN | `curl .../v1/admin/agents`、证书 SAN | 用 `POST /v1/admin/agents/{id}/grants` 追加域名后重试 |
 | `agent: server 404 not_found: certificate not found` | 服务端没有该证书或 ID 过期 | `admin/status` 的 `certificates` 数 | 先跑 `drill` 生成证书，或确认 `data_dir` |
 | `enroll: --token or CERTWARDEN_ENROLL_TOKEN is required` | 没传令牌 | 查看命令 | 从创建 agent 的响应里取 `enroll_token`，或设置环境变量 |
+| `config: ... no such file or directory` | `--config` 路径错误或文件未创建 | `ls -l <config>`、启动命令 | 按 `hint:` 指向的 `deploy/examples/server.yaml` / `agent.yaml` 创建配置 |
+| `config: parse ... field ... not found` | YAML 出现未知字段、缩进或类型错误 | 报错行号与配置内容 | 只使用 [`CLI.md`](CLI.md) 支持的字段；`serve`/agent 启动时会完整解析 |
+| `config: ... server_url "http://..." must use https outside localhost` | 非本机地址使用明文 HTTP | agent 配置与 `date -u` | 生产必须用 `https://`；本地教程改用 `127.0.0.1` |
 | `verify: recovery checks failed` | 证书/私钥/DB 不一致或过期 | `verify --json` 与 `[FAIL]` 行 | 从已知可用备份恢复；不要手工改 DB |
 | `cryptox: load master key ... invalid master key` | 不是 32 字节原始内容或合法 base64 | `wc -c <master.key>`、权限 | 恢复正确的离线 master key；**不要重新生成** |
 | `doctor: one or more checks failed` | 权限、磁盘、配置或数据问题 | `doctor` 的 `[FAIL]` 行 | 按行修复；`[WARN]` 可暂缓 |

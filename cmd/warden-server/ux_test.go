@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -18,6 +19,28 @@ func newTestUI() (*cliui.UI, *bytes.Buffer, *bytes.Buffer) {
 	ui := cliui.New(out, errOut)
 	ui.SetColor(false)
 	return ui, out, errOut
+}
+
+func TestServeConfigErrorHasActionableHint(t *testing.T) {
+	ui, _, errOut := newTestUI()
+	missing := filepath.Join(t.TempDir(), "missing-server.yaml")
+	err := runUI(ui, []string{"serve", "--config", missing})
+	if err == nil {
+		t.Fatal("serve with a missing config returned nil")
+	}
+	if hint := hintOf(err); !strings.Contains(hint, "deploy/examples/server.yaml") {
+		t.Fatalf("hint = %q, want a pointer to deploy/examples/server.yaml", hint)
+	}
+	if code := reportError(ui, err); code != 1 {
+		t.Fatalf("reportError = %d, want 1", code)
+	}
+	got := errOut.String()
+	if !strings.Contains(got, "hint:") || !strings.Contains(got, "deploy/examples/server.yaml") {
+		t.Fatalf("stderr missing actionable hint:\n%s", got)
+	}
+	if strings.Contains(got, "open: open") {
+		t.Fatalf("stderr duplicates the open prefix:\n%s", got)
+	}
 }
 
 func TestRootHelpListsCommandsAndGlobalOptions(t *testing.T) {

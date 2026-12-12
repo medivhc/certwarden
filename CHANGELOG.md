@@ -40,6 +40,8 @@
 - 清理误提交的 `deploy/tests/out/` 测试产物，并将该目录与 `deploy/monitoring/received/`
   加入 `.gitignore`。
 - `deploy/README.md`、`README.md`、`docs/MONITORING.md`、`docs/QUICKSTART.md` 同步新门禁与监控栈。
+- `README.md`、`docs/QUICKSTART.md`、`docs/FAQ.md`、`docs/CLI.md` 补充最小 server/agent 配置、
+  `migrate`/`backup` 示例，以及配置加载、端口占用、agent 注册/授权的排障章节。
 
 ### Fixed
 
@@ -54,6 +56,10 @@
   首轮离群值与 P5 基线对比；README 文档表与 DEPLOY 容量建议新增入口。
 - 新增 `make bench`：一条命令复现四组控制面基准，支持 `BENCH_COUNT` 与各组
   `benchtime` 覆盖；基准不进入 CI，避免共享磁盘抖动造成假失败。
+- `serve` 与 `warden-agent` 的配置加载错误补充可执行的 `hint:`（指向
+  `deploy/examples/server.yaml` / `agent.yaml`），缺失配置文件不再显示重复的
+  `open: open` 前缀。
+
 ### 计划中
 
 - `serve` 的 ACME 签发/续期调度与 dashboard 发布接入真实业务。

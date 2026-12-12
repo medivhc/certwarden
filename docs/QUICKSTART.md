@@ -24,7 +24,8 @@
 - Linux 或 macOS；本文以 Linux 为例。
 - Go 1.25.x（`go.mod` 要求 `go 1.25.0`，`toolchain go1.25.5`）。
 - `make`、`git`、`curl`。
-- 约 1 GiB 可用磁盘；`doctor` 建议至少 2 GiB。
+- 约 1 GiB 可用磁盘；`doctor` 默认建议至少 2 GiB，小磁盘主机可加
+  `--disk-min-free 128MiB --disk-warn-free 256MiB`。
 - 端口 `18443` 空闲（示例端口，避免与默认 `8443` 冲突）。
 
 ```bash
@@ -325,6 +326,22 @@ rm -rf /tmp/cw-quick
 | 备份/恢复/演练脚本 | [`deploy/README.md`](../deploy/README.md) |
 
 ## 8. 五分钟内没跑通？
+
+### 8.1 常见错误速查
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `config: /tmp/cw-quick/server.yaml: open ... no such file or directory` | 还没写配置或 `--config` 路径不对 | 按 §5.1 创建配置；错误后的 `hint:` 会指向 `deploy/examples/server.yaml` |
+| `listen tcp 127.0.0.1:18443: bind: address already in use` | 端口被占用 | 停掉旧 `serve`，或同时修改 `server.yaml` 的 `listen` 与 agent 的 `server_url` |
+| `enroll: --token or CERTWARDEN_ENROLL_TOKEN is required` | `TOKEN` 提取为空 | 确认 `/tmp/cw-quick/agent.json` 含 `enroll_token`，重新执行 §5.3 的 `sed` 命令 |
+| `agent: no active session; enroll first` | 未注册，或 `state_dir` 与注册时不一致 | 用新的 `enroll_token` 重新 `enroll`；确认 agent 配置的 `state_dir` 没变 |
+| `agent: server 401 unauthenticated` | token 过期、被撤销或系统时钟偏移 | 重新创建 agent 并 `enroll`；用 `date -u` 检查时钟 |
+| `agent: server 403 domain_not_granted` | `grants` 没覆盖证书 SAN（含 `www.`） | 重新创建 agent 时补全域名，或通过 admin API 追加授权 |
+| `curl: (7) Couldn't connect to server` | `serve` 未启动或 socket 路径不一致 | 看 `tail -n 50 /tmp/cw-quick/serve.log`；确认 `admin_socket` 路径 |
+| `doctor` 报 `master-key`/`data-dir` `[FAIL]` | 路径写错或演练没成功 | 确认使用 `/tmp/cw-quick/drill/data` 与 `/tmp/cw-quick/drill/master.key` |
+| `disk: 可用空间仅 ...，低于 512 MiB` | 本机磁盘余量不足 | 清理空间，或显式调低阈值：`--disk-min-free 128MiB --disk-warn-free 256MiB` |
+
+### 8.2 收集诊断信息
 
 先看 [`FAQ.md`](FAQ.md) 的“常见故障排查表”，再按下面的顺序收集信息：
 

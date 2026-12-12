@@ -55,7 +55,7 @@ func LoadAgent(path string) (*AgentConfig, error) {
 func decodeYAML(path string, out any) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("config: open: %w", err)
+		return fmt.Errorf("config: %s: %w", path, err)
 	}
 	defer f.Close()
 	dec := yaml.NewDecoder(io.LimitReader(f, 1<<20))

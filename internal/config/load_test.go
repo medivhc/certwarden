@@ -18,6 +18,21 @@ func writeConfig(t *testing.T, name, body string) string {
 	return path
 }
 
+func TestLoadServerMissingFileErrorIsReadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.yaml")
+	_, err := LoadServer(path)
+	if err == nil {
+		t.Fatal("LoadServer(missing) = nil error")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "open: open") {
+		t.Fatalf("error duplicates the open prefix: %q", msg)
+	}
+	if !strings.Contains(msg, path) {
+		t.Fatalf("error does not name the config path: %q", msg)
+	}
+}
+
 func TestLoadAgentAppliesDefaults(t *testing.T) {
 	path := writeConfig(t, "agent.yaml", `server_url: "https://warden.example.com"
 state_dir: "/var/lib/certwarden-agent"
