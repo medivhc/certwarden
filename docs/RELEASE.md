@@ -142,7 +142,7 @@ sudo deploy/install.sh upgrade \
   --health-url https://warden.example.com/healthz
 ```
 
-`--health-url` 可选；`serve` 仍为骨架、unit 无法常驻时可加 `--skip-service-check`，但 `verify` 门禁仍会执行。升级前备份写入 `/var/backups/certwarden/pre-upgrade-<UTC>.tar.gz`。
+`--health-url` 可选；unit 无法常驻（例如没有 systemd 的 staging）时可加 `--skip-service-check`，但 `verify` 门禁仍会执行。升级前备份写入 `/var/backups/certwarden/pre-upgrade-<UTC>.tar.gz`。
 
 ### 5.2 同步 unit、配置和脚本
 
@@ -258,4 +258,4 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] 用发布包执行一次 `install.sh upgrade` 和 `install.sh rollback`；
 - [ ] 按 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单) 完成上线验收记录表；
 - [ ] 按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 完成安全、可观测性、回滚准备与签字；
-- [ ] 归档发布说明，记录已知限制（`serve`/agent 业务命令仍为骨架、真实 ACME 待接线）。
+- [ ] 归档发布说明，记录已知限制（ACME 自动签发/续期调度、dashboard 发布与真实公网 DNS 待接线）。

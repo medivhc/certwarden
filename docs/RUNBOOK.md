@@ -2,7 +2,7 @@
 
 > 一页式 on-call 速查与可复现故障演练。命令以当前仓库 CLI 为准；部署细节见 [`DEPLOY.md`](DEPLOY.md)，发布包与升级回滚见 [`RELEASE.md`](RELEASE.md)，完整 flag 见 [`CLI.md`](CLI.md)，监控信号见 [`MONITORING.md`](MONITORING.md)。
 >
-> 当前 `serve` 仍是骨架，因此生产入口相关章节带 **staging/接线后** 标记；`drill`、`alert-test`、`verify`、`restore-drill` 和本文的测试命令现在就可以离线执行。
+> `serve` 已实现 agent 注册/分发 API 与本地 admin socket，但 ACME 自动签发/续期调度尚未接线；生产入口相关章节仍带 **staging/接线后** 标记。`drill`、`alert-test`、`verify`、`restore-drill` 和本文的测试命令现在就可以离线或在本机执行。
 
 ## 0. 先确认版本与状态
 
@@ -13,7 +13,7 @@ systemctl status certwarden-server --no-pager
 journalctl -u certwarden-server -n 200 --no-pager
 ```
 
-`serve`、`warden-agent run/once/enroll/doctor/status/sync` 仍是骨架，返回 `not implemented`；`version`、`help` 可用。不要把它们当成已上线的业务能力。
+`warden-agent run/once/enroll/doctor/status/sync` 已接通注册/分发链路；`serve` 已提供注册、令牌、分发与 admin socket，但 ACME 自动签发/续期调度尚未接线。生产上线仍以 release notes 与 staging 验收为准。
 
 ## 1. 发布、安装、升级、回滚
 
@@ -510,4 +510,4 @@ go test ./internal/alerts \
 - **不要直接删除 `/var/lib/certwarden`**：先停止服务、整体移走并保留现场。
 - **不要在未备份时升级**：`install.sh upgrade` 会自动预备份，手工升级也必须先备份。
 - **不要把 drill 证书导入生产信任链**：drill 使用本地临时 CA，只验证产品链路。
-- **不要依赖 `serve`/agent 业务命令**：当前仍是骨架，生产入口以 release notes 为准。
+- **不要把 `drill`/本地 CA 当作生产签发**：真实 ACME/DNS staging 验收完成前，生产入口以 release notes 为准。

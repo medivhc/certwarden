@@ -1,6 +1,7 @@
 # certwarden CLI 使用手册
 
 > 适用版本：当前 `main`。命令以 `warden-server <command> [flags]` 形式调用。
+> 第一次使用先看 [`QUICKSTART.md`](QUICKSTART.md)（5 分钟本地全链路），常见问题见 [`FAQ.md`](FAQ.md)；
 > 部署、systemd、Caddy 与升级回滚见 [`DEPLOY.md`](DEPLOY.md)；本手册只聚焦 CLI。
 
 ## 1. 命令状态

@@ -224,7 +224,7 @@ L1/L2/L3 矩阵与 `tier`/`severity` 映射；`deploy/tests/alert-selftest.sh` �
 
 ## 6. 已知限制
 
-- `serve` 仍为骨架，订单、DNS、分发、看板、证书总数等指标尚未全部由生产调度器产生；
+- `serve` 已提供注册/分发与健康指标，但订单、DNS、看板、证书总数等指标尚未全部由生产调度器产生；
   规则可以安全加载，待对应子系统接线后自动生效。
 - `certwarden_http_request_duration_seconds` 是**最近一次**请求的 gauge，不是直方图；
   延迟分位数需要后续引入 histogram。

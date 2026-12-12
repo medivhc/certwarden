@@ -28,7 +28,7 @@ func TestAgentRootHelp(t *testing.T) {
 		"warden-agent",
 		"Certificate distribution client",
 		"Usage:",
-		"Agent lifecycle (skeleton):",
+		"Agent lifecycle:",
 		"Utility:",
 		"run",
 		"enroll",
@@ -57,23 +57,25 @@ func TestAgentMissingCommandPrintsUsageToStderr(t *testing.T) {
 	}
 }
 
-func TestAgentSkeletonCommandHelp(t *testing.T) {
+func TestAgentImplementedCommandHelp(t *testing.T) {
 	ui, out, _ := newTestUI()
 	if err := runUI(ui, []string{"help", "run"}); err != nil {
 		t.Fatalf("help run: %v", err)
 	}
 	got := out.String()
 	for _, want := range []string{
-		"warden-agent run — run the agent loop (skeleton)",
+		"warden-agent run — run the agent loop",
 		"Usage:",
 		"--config FILE",
 		"Options:",
 		"-config string",
-		"skeleton",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("run help missing %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "skeleton") || strings.Contains(got, "not implemented") {
+		t.Errorf("run help still describes an implemented command as a skeleton:\n%s", got)
 	}
 }
 
