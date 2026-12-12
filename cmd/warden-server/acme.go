@@ -208,6 +208,10 @@ func buildACMERuntime(
 		backoff = append(backoff, parsed)
 	}
 
+	alertRules, err := cfg.Alerts.AlertRules()
+	if err != nil {
+		return nil, err
+	}
 	scheduler := renewal.NewSchedulerWithOptions(st, issuer, renewal.Options{
 		Before:        before,
 		CheckInterval: checkInterval,
@@ -220,6 +224,7 @@ func buildACMERuntime(
 		GC:            repo,
 		Metrics:       metrics,
 		Alerts:        notifier,
+		AlertRules:    alertRules,
 		Logger:        logger,
 	})
 	worker := orders.NewWorkerWithOptions(st, issuer, factory, orders.Options{

@@ -3,6 +3,8 @@
 // variable names are accepted.
 package config
 
+import "github.com/medivhc/certwarden/internal/alerts"
+
 // ServerConfig mirrors /etc/certwarden/server.yaml in docs/DESIGN.md §4.2.
 type ServerConfig struct {
 	Listen       string             `yaml:"listen"`
@@ -115,17 +117,38 @@ type PublishConfig struct {
 	CommitTimeout string   `yaml:"commit_timeout"`
 }
 
-// AlertsConfig configures optional webhook notifications.
+// AlertsConfig configures the expiry rule ladder and notification channels.
 //
-// The webhook receives the JSON schema defined by internal/alerts. Repeated
-// failures for the same certificate are suppressed for MinInterval.
+// Rules may be supplied inline or, preferably, loaded from RulesFile so the
+// ladder is reviewed and versioned on disk. Repeated failures for the same
+// certificate are suppressed for MinInterval.
 type AlertsConfig struct {
 	WebhookURL  string            `yaml:"webhook_url"`
+	RulesFile   string            `yaml:"rules_file"`
+	Rules       []alerts.Rule     `yaml:"rules"`
 	MinInterval string            `yaml:"min_interval"`
 	Timeout     string            `yaml:"timeout"`
 	MaxRetries  int               `yaml:"max_retries"`
 	QueueSize   int               `yaml:"queue_size"`
 	Headers     map[string]string `yaml:"headers"`
+	SMTP        SMTPConfig        `yaml:"smtp"`
+}
+
+// SMTPConfig configures the optional email notification channel. The password
+// is read from PasswordFile or PasswordEnv; it is never accepted inline.
+type SMTPConfig struct {
+	Enabled       bool     `yaml:"enabled"`
+	Host          string   `yaml:"host"`
+	Port          int      `yaml:"port"`
+	Username      string   `yaml:"username"`
+	PasswordFile  string   `yaml:"password_file"`
+	PasswordEnv   string   `yaml:"password_env"`
+	From          string   `yaml:"from"`
+	To            []string `yaml:"to"`
+	TLS           string   `yaml:"tls"`
+	SubjectPrefix string   `yaml:"subject_prefix"`
+	Timeout       string   `yaml:"timeout"`
+	QueueSize     int      `yaml:"queue_size"`
 }
 
 // AgentConfig mirrors /etc/certwarden/agent.yaml in docs/DESIGN.md §7.2.

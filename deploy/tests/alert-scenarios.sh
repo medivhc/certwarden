@@ -29,7 +29,7 @@ command -v python3 >/dev/null 2>&1 || fail "python3 is required"
 say "building warden-server"
 (cd "$repo" && CGO_ENABLED=0 "$go" build -trimpath -o "$tmp/warden-server" ./cmd/warden-server)
 
-scenarios="renewal ca-disconnect disk-full clock-skew renewal-storm"
+scenarios="renewal expiry ca-disconnect disk-full clock-skew renewal-storm"
 for scenario in $scenarios; do
 	out="$tmp/$scenario.json"
 	"$tmp/warden-server" alert-test --dry-run --scenario "$scenario" \
@@ -39,12 +39,18 @@ import json, sys
 scenario, path = sys.argv[1], sys.argv[2]
 doc = json.load(open(path))
 assert doc["schema"] == "certwarden.alert/v1", doc
-assert doc["type"] == "renewal.failed", doc
 assert doc["primary_domain"] == "drill.example", doc
 assert doc["title"], doc
 assert doc["message"], doc
-assert doc["error"], doc
 assert "PRIVATE KEY" not in json.dumps(doc), doc
+if scenario == "expiry":
+    assert doc["type"] == "certificate.expiring", doc
+    assert doc["severity"] == "warning", doc
+    assert doc["rule"] == "expiring-14d", doc
+    assert doc["days_left"] == 14, doc
+else:
+    assert doc["type"] == "renewal.failed", doc
+    assert doc["error"], doc
 if scenario == "renewal":
     assert doc["severity"] == "error", doc
     assert doc["days_left"] == 5, doc
@@ -109,7 +115,7 @@ for scenario in $scenarios; do
 	"$tmp/warden-server" alert-test --url "$url" --scenario "$scenario" \
 		--max-retries 0 --timeout 2s --domain drill.example >/dev/null
 done
-pass "delivered all five presets to the local receiver"
+pass "delivered all presets to the local receiver"
 
 "$tmp/warden-server" alert-test --url "$url" --scenario renewal-storm \
 	--repeat 12 --concurrency 4 --max-retries 0 --timeout 2s \
@@ -117,12 +123,13 @@ pass "delivered all five presets to the local receiver"
 python3 - "$body_file" <<'PY'
 import json, sys
 rows = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
-assert len(rows) == 17, f"received {len(rows)} alerts, want 17"
+assert len(rows) == 18, f"received {len(rows)} alerts, want 18"
 storm = [r for r in rows if r["certificate_id"].startswith("cert_alerttest-")]
 assert len(storm) == 12, f"storm delivered {len(storm)} alerts"
 ids = {r["certificate_id"] for r in storm}
 assert len(ids) == 12, f"storm ids are not unique: {ids}"
-assert all(r["type"] == "renewal.failed" for r in rows), "unexpected event type"
+assert all(r["type"] == "renewal.failed" for r in storm), "unexpected storm event type"
+assert {r["type"] for r in rows} <= {"renewal.failed", "certificate.expiring"}, "unexpected event type"
 PY
 pass "concurrent storm delivered 12 unique alerts"
 

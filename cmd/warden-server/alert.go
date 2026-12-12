@@ -29,13 +29,13 @@ func runAlertTestUI(ui *cliui.UI, args []string) error {
 	retryDelay := fs.Duration("retry-delay", 2*time.Second, "base exponential backoff between attempts")
 	dryRun := fs.Bool("dry-run", false, "print the JSON payload without sending it")
 
-	scenarioName := fs.String("scenario", defaultAlertScenario, "scenario preset: renewal, ca-disconnect, disk-full, clock-skew, renewal-storm")
+	scenarioName := fs.String("scenario", defaultAlertScenario, "scenario preset: renewal, expiry, ca-disconnect, disk-full, clock-skew, renewal-storm")
 	listScenarios := fs.Bool("list-scenarios", false, "list scenario presets and exit")
 	repeat := fs.Int("repeat", 1, "number of synthetic alerts to deliver (requires --url; max 10000)")
 	concurrency := fs.Int("concurrency", 1, "number of concurrent senders used with --repeat")
 
 	eventType := fs.String("type", alerts.EventRenewalFailed, "event type")
-	severity := fs.String("severity", "error", "event severity (error or critical)")
+	severity := fs.String("severity", "error", "event severity (info, warning, error, or critical)")
 	title := fs.String("title", "", "alert title")
 	message := fs.String("message", "", "alert message")
 	certID := fs.String("cert-id", "cert_alerttest", "certificate id placed in the payload")

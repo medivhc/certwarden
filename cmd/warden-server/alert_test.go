@@ -65,16 +65,18 @@ func TestRunAlertTestRejectsMissingURL(t *testing.T) {
 func TestRunAlertTestScenarioPresets(t *testing.T) {
 	cases := []struct {
 		scenario     string
+		wantType     string
 		wantSeverity string
 		wantTitle    string
 		wantError    string
 		wantDays     int
 	}{
-		{"renewal", "error", "certwarden synthetic alert", "synthetic test alert", 5},
-		{"ca-disconnect", "critical", "CA unreachable", "connection timed out", 5},
-		{"disk-full", "critical", "storage full", "no space left on device", 2},
-		{"clock-skew", "error", "clock skew", "badNonce", 12},
-		{"renewal-storm", "error", "renewal storm", "rate limited", 20},
+		{"renewal", alerts.EventRenewalFailed, "error", "certwarden synthetic alert", "synthetic test alert", 5},
+		{"expiry", alerts.EventExpiryWarning, "warning", "certificate expiring in 14 days", "", 14},
+		{"ca-disconnect", alerts.EventRenewalFailed, "critical", "CA unreachable", "connection timed out", 5},
+		{"disk-full", alerts.EventRenewalFailed, "critical", "storage full", "no space left on device", 2},
+		{"clock-skew", alerts.EventRenewalFailed, "error", "clock skew", "badNonce", 12},
+		{"renewal-storm", alerts.EventRenewalFailed, "error", "renewal storm", "rate limited", 20},
 	}
 	for _, tc := range cases {
 		t.Run(tc.scenario, func(t *testing.T) {
@@ -100,8 +102,8 @@ func TestRunAlertTestScenarioPresets(t *testing.T) {
 			}
 			select {
 			case event := <-events:
-				if event.Type != alerts.EventRenewalFailed {
-					t.Fatalf("type = %q, want %q", event.Type, alerts.EventRenewalFailed)
+				if event.Type != tc.wantType {
+					t.Fatalf("type = %q, want %q", event.Type, tc.wantType)
 				}
 				if event.Severity != tc.wantSeverity {
 					t.Fatalf("severity = %q, want %q", event.Severity, tc.wantSeverity)
@@ -109,8 +111,11 @@ func TestRunAlertTestScenarioPresets(t *testing.T) {
 				if !strings.Contains(event.Title, tc.wantTitle) {
 					t.Fatalf("title = %q, want substring %q", event.Title, tc.wantTitle)
 				}
-				if !strings.Contains(event.Error, tc.wantError) {
+				if tc.wantError != "" && !strings.Contains(event.Error, tc.wantError) {
 					t.Fatalf("error = %q, want substring %q", event.Error, tc.wantError)
+				}
+				if tc.scenario == "expiry" && event.Rule != "expiring-14d" {
+					t.Fatalf("rule = %q, want expiring-14d", event.Rule)
 				}
 				if event.DaysLeft == nil || *event.DaysLeft != tc.wantDays {
 					t.Fatalf("days_left = %v, want %d", event.DaysLeft, tc.wantDays)
@@ -222,8 +227,8 @@ func TestAlertScenarioTableCoversEveryPreset(t *testing.T) {
 			t.Fatalf("scenario table is missing %q:\n%s", name, table)
 		}
 	}
-	if !strings.Contains(table, alerts.EventRenewalFailed) {
-		t.Fatalf("scenario table does not show the event type:\n%s", table)
+	if !strings.Contains(table, alerts.EventRenewalFailed) || !strings.Contains(table, alerts.EventExpiryWarning) {
+		t.Fatalf("scenario table does not show both event types:\n%s", table)
 	}
 }
 

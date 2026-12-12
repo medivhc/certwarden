@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
@@ -100,6 +101,9 @@ type Options struct {
 	Metrics Metrics
 	// Alerts receives failure notifications. Nil disables alerting.
 	Alerts alerts.Notifier
+	// AlertRules is the expiry ladder evaluated by ExpiryTick. An empty list
+	// disables expiry warnings.
+	AlertRules []alerts.Rule
 	// ARI optionally supplies RFC 9773 suggested windows.
 	ARI ARIProvider
 	// Logger receives scheduler diagnostics. Nil uses slog.Default().
@@ -124,6 +128,9 @@ type Scheduler struct {
 	gc              CertificateGC
 	metrics         Metrics
 	alerts          alerts.Notifier
+	alertRules      []alerts.Rule
+	expiryMu        sync.Mutex
+	expirySent      map[string]string
 	ari             ARIProvider
 	logger          *slog.Logger
 	now             func() time.Time
@@ -183,6 +190,8 @@ func NewSchedulerWithOptions(s store.Store, issuer acme.Issuer, opts Options) *S
 		gc:              opts.GC,
 		metrics:         opts.Metrics,
 		alerts:          opts.Alerts,
+		alertRules:      append([]alerts.Rule(nil), opts.AlertRules...),
+		expirySent:      make(map[string]string),
 		ari:             opts.ARI,
 		logger:          logger,
 		now:             now,
@@ -204,6 +213,11 @@ func (s *Scheduler) SetMetrics(metrics Metrics) { s.metrics = metrics }
 
 // SetAlerts wires failure notifications after construction.
 func (s *Scheduler) SetAlerts(notifier alerts.Notifier) { s.alerts = notifier }
+
+// SetAlertRules replaces the expiry rule ladder after construction.
+func (s *Scheduler) SetAlertRules(rules []alerts.Rule) {
+	s.alertRules = append([]alerts.Rule(nil), rules...)
+}
 
 // SetARI wires an ARI provider after construction.
 func (s *Scheduler) SetARI(ari ARIProvider) { s.ari = ari }
@@ -239,7 +253,77 @@ func (s *Scheduler) runOnce(ctx context.Context) error {
 	if err := s.ProcessDue(ctx, now); err != nil {
 		errs = append(errs, err)
 	}
+	if err := s.ExpiryTick(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
+}
+
+// ExpiryTick scans certificates inside the widest expiry rule window and emits
+// one warning when a certificate first crosses each severity threshold. The
+// last-sent rule is tracked in memory, so a restart can re-send one warning per
+// certificate but steady-state scans stay quiet. Certificates that are renewed
+// or removed drop out of the window and their state is forgotten.
+func (s *Scheduler) ExpiryTick(ctx context.Context, now time.Time) error {
+	if s == nil || s.store == nil {
+		return errors.New("renewal: store is not configured")
+	}
+	if s.alerts == nil || len(s.alertRules) == 0 {
+		return nil
+	}
+	if now.IsZero() {
+		now = s.now().UTC()
+	}
+	ctx, _ = tracing.Start(ctx, "renewal.expiry_tick")
+	defer tracing.End(ctx)
+	window := time.Duration(alerts.MaxDaysBefore(s.alertRules)) * 24 * time.Hour
+	certs, err := s.store.ListExpiring(ctx, now.Add(window))
+	if err != nil {
+		return fmt.Errorf("renewal: list expiring certificates for alerts: %w", err)
+	}
+
+	s.expiryMu.Lock()
+	defer s.expiryMu.Unlock()
+	if s.expirySent == nil {
+		s.expirySent = make(map[string]string)
+	}
+	matched := make(map[string]struct{}, len(certs))
+	for _, cert := range certs {
+		if cert == nil || cert.Status != model.CertificateActive {
+			continue
+		}
+		rule, daysLeft, ok := alerts.EvaluateExpiry(cert.NotAfter, now, s.alertRules)
+		if !ok {
+			continue
+		}
+		matched[cert.ID] = struct{}{}
+		if s.expirySent[cert.ID] == rule.Name {
+			continue
+		}
+		notAfter := cert.NotAfter.UTC()
+		event := alerts.Event{
+			Type:          alerts.EventExpiryWarning,
+			Severity:      rule.Severity,
+			Title:         fmt.Sprintf("certificate expiring in %d days: %s", daysLeft, cert.PrimaryDomain),
+			Message:       fmt.Sprintf("certificate %s (%s) has %d day(s) left and matched rule %s", cert.PrimaryDomain, cert.ID, daysLeft, rule.Name),
+			CertificateID: cert.ID,
+			PrimaryDomain: cert.PrimaryDomain,
+			Rule:          rule.Name,
+			NotAfter:      &notAfter,
+			DaysLeft:      &daysLeft,
+		}
+		if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
+			s.logger.Warn("renewal: expiry alert notification failed", "cert_id", cert.ID, "rule", rule.Name, "error", err)
+			continue
+		}
+		s.expirySent[cert.ID] = rule.Name
+	}
+	for certID := range s.expirySent {
+		if _, ok := matched[certID]; !ok {
+			delete(s.expirySent, certID)
+		}
+	}
+	return nil
 }
 
 // Tick performs one scan at the supplied time. Certificates inside the lead

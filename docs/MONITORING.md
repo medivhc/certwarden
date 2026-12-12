@@ -92,7 +92,7 @@ increase(certwarden_health_checks_total{status="not_ready"}[10m])
 
 ## 3. 服务端 webhook 告警语义
 
-配置项与接收端示例见 [`DEPLOY.md` §5](DEPLOY.md#5-续期失败告警)。关键行为：
+配置项与接收端示例见 [`DEPLOY.md` §5](DEPLOY.md#5-续期失败告警)；到期规则、SMTP 渠道和完整参考见 [`alerting.md`](alerting.md)。关键行为：
 
 | 行为 | 说明 | 覆盖测试 |
 |---|---|---|
@@ -105,6 +105,7 @@ increase(certwarden_health_checks_total{status="not_ready"}[10m])
 | 上下文取消 | 排障用 `Send` 在重试等待中可被取消 | `TestSendStopsRetryingOnContextCancel` |
 | Payload 隐私 | 仅证书元数据与截断错误，无密钥/token/密码；字段名固定 | `TestEventPayloadContract` |
 | 严重度升级 | 剩余 `<=7d` 为 critical，其余 error | `TestFailedRenewalAlertSeverityFollowsRemainingDays` |
+| 到期分级 | 按落盘规则选最紧急档位，同档只发一次，跨档升级 | `TestExpiryTickSendsEachTierOnce`、`TestEvaluateExpiryPicksMostUrgentRule` |
 | 告警故障隔离 | webhook 失败不影响续期失败记录、指标与重试 | `TestAlertDeliveryFailureDoesNotMaskRenewalFailure` |
 
 `send` 与 `notify` 的区别：
