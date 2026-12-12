@@ -161,6 +161,9 @@ func runAlertTestUI(ui *cliui.UI, args []string) error {
 		return webhook.Send(ctx, e)
 	}
 	if *repeat == 1 {
+		if err := send(event); err != nil {
+			return withHint(fmt.Errorf("alert-test: %w", err), "check --url, --header, and the receiver status; use --dry-run to validate the payload")
+		}
 		ui.Printf("alert-test: webhook delivered\n")
 		return nil
 	}
