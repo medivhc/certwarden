@@ -10,6 +10,9 @@
 
 ### Added
 
+- admin API 现在把成功的 agent/order/certificate 写操作追加到 SQLite `audit_log`
+  （actor、action、target、detail、request id），新增 `GET /v1/admin/audit` 与
+  `warden-server audit`（支持时间窗口、动作/actor/target 过滤和 `--json`）。
 - `serve` 接入真实 ACME：配置 `acme.cas` 后启动时注册账户、运行订单 worker 与续期调度，
   自动处理签发、版本化入库、失败重试和告警/trace 事件；未配置 `acme.cas` 时保持纯分发模式。
 - 新增 SQLite 持久化 ACME 账户（私钥经 master key 加密，落盘为 `data/acme/accounts/*.key`）。

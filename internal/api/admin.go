@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,6 +77,7 @@ func (a *AdminAPI) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/admin/status", a.Status)
 	mux.HandleFunc("GET /v1/admin/agents", a.ListAgents)
+	mux.HandleFunc("GET /v1/admin/audit", a.ListAudit)
 	mux.HandleFunc("POST /v1/admin/providers", a.AddDNSProvider)
 	mux.HandleFunc("POST /v1/admin/domains", a.AddDomain)
 	mux.HandleFunc("POST /v1/admin/agents", a.CreateAgent)
@@ -161,6 +165,95 @@ func (a *AdminAPI) ListAgents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 }
 
+// ListAudit implements GET /v1/admin/audit. Times are RFC3339 timestamps;
+// since is inclusive and until is exclusive.
+func (a *AdminAPI) ListAudit(w http.ResponseWriter, r *http.Request) {
+	if a.Store == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "store is not configured")
+		return
+	}
+	query := r.URL.Query()
+	filter := store.AuditFilter{
+		Actor:  strings.TrimSpace(query.Get("actor")),
+		Action: strings.TrimSpace(query.Get("action")),
+		Target: strings.TrimSpace(query.Get("target")),
+	}
+	var err error
+	if raw := strings.TrimSpace(query.Get("since")); raw != "" {
+		if filter.Since, err = parseAuditQueryTime(raw); err != nil {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "since must be an RFC3339 timestamp")
+			return
+		}
+	}
+	if raw := strings.TrimSpace(query.Get("until")); raw != "" {
+		if filter.Until, err = parseAuditQueryTime(raw); err != nil {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "until must be an RFC3339 timestamp")
+			return
+		}
+	}
+	if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
+		limit, convErr := strconv.Atoi(raw)
+		if convErr != nil || limit < 1 || limit > 1000 {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "limit must be between 1 and 1000")
+			return
+		}
+		filter.Limit = limit
+	}
+	entries, err := a.Store.ListAudit(r.Context(), filter)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "count": len(entries)})
+}
+
+func parseAuditQueryTime(raw string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.UTC(), nil
+		}
+	}
+	return time.Time{}, errors.New("invalid audit timestamp")
+}
+
+// audit appends a best-effort audit entry. A failed audit write must not undo a
+// completed administrative action, but it is logged so operators can notice a
+// broken database before compliance review.
+func (a *AdminAPI) audit(r *http.Request, action, target string, detail map[string]any) {
+	if a == nil || a.Store == nil || strings.TrimSpace(action) == "" {
+		return
+	}
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	actor := "admin"
+	requestID := ""
+	if r != nil {
+		if value := strings.TrimSpace(r.Header.Get("X-Admin-Actor")); value != "" {
+			actor = value
+		}
+		requestID = strings.TrimSpace(r.Header.Get("X-Request-ID"))
+	}
+	payload := "{}"
+	if len(detail) > 0 {
+		if raw, err := json.Marshal(detail); err == nil {
+			payload = string(raw)
+		}
+	}
+	entry := &model.AuditEntry{
+		At:         a.now().UTC(),
+		Actor:      actor,
+		Action:     action,
+		Target:     target,
+		DetailJSON: payload,
+		RequestID:  requestID,
+	}
+	if err := a.Store.RecordAudit(ctx, entry); err != nil {
+		slog.Warn("admin audit write failed", "action", action, "target", target, "error", err)
+	}
+}
+
 type createAgentRequest struct {
 	Name    string   `json:"name"`
 	Grants  []string `json:"grants"`
@@ -235,6 +328,7 @@ func (a *AdminAPI) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
+	a.audit(r, "agent.create", agent.ID, map[string]any{"name": agent.Name, "grants": grants})
 	writeJSON(w, http.StatusCreated, createAgentResponse{
 		AgentID:         agent.ID,
 		Name:            agent.Name,
@@ -269,12 +363,14 @@ func (a *AdminAPI) ReplaceGrants(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
+	a.audit(r, "agent.grants", agentID, map[string]any{"grants": grants})
 	writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "grants": grants})
 }
 
 // RevokeAgent implements POST /v1/admin/agents/{id}/revoke.
 func (a *AdminAPI) RevokeAgent(w http.ResponseWriter, r *http.Request) {
-	if err := a.Store.RevokeAgent(r.Context(), r.PathValue("id"), a.now().UTC()); err != nil {
+	agentID := r.PathValue("id")
+	if err := a.Store.RevokeAgent(r.Context(), agentID, a.now().UTC()); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "agent not found")
 			return
@@ -282,6 +378,7 @@ func (a *AdminAPI) RevokeAgent(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
+	a.audit(r, "agent.revoke", agentID, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -360,6 +457,11 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
 		return
 	}
+	a.audit(r, "order.create", order.ID, map[string]any{
+		"names":          order.Domains,
+		"challenge_type": order.ChallengeType,
+		"trigger":        order.Trigger,
+	})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"order_id":       order.ID,
 		"status":         order.Status,
@@ -397,6 +499,11 @@ func (a *AdminAPI) ContinueOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
 		return
 	}
+	action := "order.continue"
+	if req.Cancel {
+		action = "order.cancel"
+	}
+	a.audit(r, action, id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -416,6 +523,7 @@ func (a *AdminAPI) RenewCertificate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
 		return
 	}
+	a.audit(r, "certificate.renew", id, map[string]any{"renewal_id": renewal.ID, "trigger": renewal.Trigger})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"renewal_id":     renewal.ID,
 		"certificate_id": renewal.CertificateID,
@@ -459,6 +567,7 @@ func (a *AdminAPI) RevokeCertificate(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
+	a.audit(r, "certificate.revoke", cert.ID, map[string]any{"reason": int(req.Reason)})
 	w.WriteHeader(http.StatusNoContent)
 }
 
