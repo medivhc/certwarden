@@ -1,4 +1,4 @@
-# Certwarden 压力与规模基准（P5）
+# Certwarden 压力与规模基准
 
 本文记录证书续期、SQLite 存储与持久化写入路径的基准数据，并据此给出容量建议。
 基准代码位于：
@@ -7,34 +7,63 @@
 - `internal/certrepo/benchmark_test.go`：单次续期落盘（校验 + 私钥封装 + fsync + SQLite）
 - `internal/renewal/benchmark_test.go`：多证书并发续期端到端吞吐、调度扫描
 
-> 数据来自开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
+> 适用版本：`v1.0.0`（以仓库根目录 [`VERSION`](../VERSION) 为准）。
+> 最近复测：2026-12-12 UTC，基于 `origin/main` @ `3b074e3`。
+> 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
+
+## v1.0.0 复测摘要
+
+与 P5 基线相比，Store 扫描、单次落盘和调度扫描基本一致（差异在共享磁盘抖动范围内）；
+到期查询和并发吞吐对 fsync 延迟更敏感。所有数据表已替换为 v1.0.0 复测值。
+
+| 指标 | P5 基线 | v1.0.0 复测 | 说明 |
+|---|---:|---:|---|
+| 50k 证书续期扫描 | 263 ms | 265 ms | 线性扫描，基本不变 |
+| 50k 到期任务查询（`LIMIT 100`） | 0.44 ms | 1.11 ms | 仍为毫秒级，受缓存/负载影响 |
+| 单次落盘（2 SAN） | 46–57 ms | 48.0 ms | fsync 主导 |
+| 16 并发续期吞吐 | 103.9/s | 89–91/s | `-count=2` 复测区间；先前单轮测量为 112/s |
+| 5k 证书调度 Tick | 280 ms | 279 ms | 约 55.9 µs/证书 |
+
+> 首次并发基准的 1 worker 出现 175 ms/op 的磁盘抖动离群值；`-count=2` 复测回到
+> 53–60 ms/op，与单次落盘基准一致。下表采用复测区间，未计入该离群值。
+> 需要更稳定的对比时使用 `make bench BENCH_COUNT=3`，并保持机器空闲。
 
 ## 测试环境
 
 | 项目 | 值 |
 |---|---|
 | CPU | 12th Gen Intel(R) Core(TM) i7-12700（12 核 / 20 线程） |
-| 内存 | 共享开发机，未隔离 |
-| 磁盘 | ext4 + NVMe，使用率 98%，共享 I/O |
+| 内存 | 31 GiB，共享开发机，未隔离；测试时 load average 约 1–3 |
+| 磁盘 | ext4 + NVMe，使用率 100%，可用空间 <1 GiB，共享 I/O |
 | OS | Linux amd64 |
 | Go | go1.25.5 |
 | SQLite | `modernc.org/sqlite`，WAL，`synchronous=NORMAL`，`MaxOpenConns(1)` |
 | 文件持久化 | 每个证书版本 5 个文件，逐文件 `fsync`，另加 2 次目录 `fsync` |
 
-该机器单次 `fsync` 实测约 **7.5 ms**，明显高于空闲 NVMe。持久化密集型基准
-主要受此影响，绝对值会随磁盘/云盘 fsync 延迟大幅变化，但相对趋势可复用。
+该机器单次 4 KiB 文件 `fsync` 实测（100 次）：中位数 **7.18 ms**，P95 **9.37 ms**，
+均值 **7.56 ms**，明显高于空闲 NVMe。持久化密集型基准主要受此影响，绝对值会随
+磁盘/云盘 fsync 延迟大幅变化，但相对趋势可复用。作为对照，`/dev/shm` 上同样操作的
+`fsync` 约 0.3 µs，说明瓶颈在真实块设备而非系统调用本身。
 
 ## 复现命令
 
 ```bash
 export PATH=/home/appen/go1.25.5/go/bin:$PATH
 
-go test ./internal/store    -run '^$' -bench . -benchtime=20x -count=1
-go test ./internal/certrepo -run '^$' -bench . -benchtime=20x -count=1
+# 一次跑完四组基准（可用 BENCH_COUNT=3 增加采样轮数）
+make bench
+
+# 等价的手工命令
+go test ./internal/store    -run '^$' -bench .                     -benchtime=20x -count=1
+go test ./internal/certrepo -run '^$' -bench .                     -benchtime=20x -count=1
 go test ./internal/renewal  -run '^$' -bench 'BenchmarkConcurrentRenewal' -benchtime=60x -count=1
-go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'      -benchtime=10x -count=1
+go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'     -benchtime=10x -count=1
 ```
+
+> `-run '^$'` 跳过普通测试，只跑 benchmark。基准会创建临时 SQLite 库和证书文件，
+> 建议在接近生产数据盘的本地 SSD 上执行，并避免与其他 I/O 密集任务并发。
+> 这些基准不进入 CI（绝对耗时依赖宿主磁盘），只用于容量评估和发布前的人工检查。
 
 ## Store 规模基准
 
@@ -42,47 +71,51 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'      -benc
 
 | 证书数 | 耗时 | 内存分配 | allocs/op |
 |---:|---:|---:|---:|
-| 1,000 | 4.82 ms | 1.19 MB | 44 k |
-| 10,000 | 55.5 ms | 12.1 MB | 440 k |
-| 50,000 | 263 ms | 61.0 MB | 2.2 M |
+| 1,000 | 5.00 ms | 1.19 MB | 44 k |
+| 10,000 | 54.3 ms | 12.1 MB | 440 k |
+| 50,000 | 265 ms | 61.0 MB | 2.2 M |
 
 `BenchmarkStoreListDueRenewals` 取到期续期任务（`LIMIT 100`，走索引）：
 
 | renewal 行数 | 耗时 |
 |---:|---:|
-| 1,000 | 0.30 ms |
-| 10,000 | 0.73 ms |
-| 50,000 | 0.44 ms |
+| 1,000 | 0.29 ms |
+| 10,000 | 1.24 ms |
+| 50,000 | 1.11 ms |
 
-其余点操作（50,000 证书库）：
+其余点操作（50,000 证书库，`BenchmarkStoreGetCertificate` 与
+`BenchmarkStoreSaveCertificateVersion`）：
 
-| 操作 | 耗时 | allocs/op |
-|---|---:|---:|
-| `GetCertificate` | 16.8 µs | 70 |
-| `SaveCertificateVersion`（仅 DB 事务，不含文件） | 0.28 ms | 209 |
+| 操作 | 耗时 | 内存分配 | allocs/op |
+|---|---:|---:|---:|
+| `GetCertificate` | 16.9 µs | 2.18 KB | 70 |
+| `SaveCertificateVersion`（仅 DB 事务，不含文件） | 0.185 ms | 8.68 KB | 210 |
 
 结论：
 
 - 扫描成本**线性**于窗口内证书数，约 5.3 µs/证书；到 50k 仍是亚秒级。
-- 到期任务查询与表规模基本无关，瓶颈在索引与 `LIMIT`。
+- 到期任务查询与表规模基本无关（0.3–1.2 ms），瓶颈在索引与 `LIMIT`，不在数据量。
 - 每次扫描会为全部命中证书分配内存（50k 约 61 MB），大库需关注 GC 峰值。
 
 ## 单次续期落盘基准
 
 `BenchmarkSaveIssuedVersion` 走完整生产路径：证书/私钥校验、AES-256-GCM
 私钥封装、5 个文件 `fsync`、2 次目录 `fsync`、版本与 current 指针事务。
+`BenchmarkSaveIssuedVersionsSizes` 在同一路径上对比 1 个和 100 个 SAN。
 
 | 场景 | 耗时 | 内存分配 |
 |---|---:|---:|
-| 2 个 SAN | 46–57 ms | 56 KB / 934 allocs |
-| 1 个 SAN | 46 ms | 55 KB |
-| 100 个 SAN | 46–57 ms | 188 KB / 2.5 k allocs |
+| 2 个 SAN | 48.0 ms | 56 KB / 935 allocs |
+| 1 个 SAN | 49.9 ms | 55 KB / 913 allocs |
+| 100 个 SAN | 53.8 ms | 187 KB / 2.5 k allocs |
 
 结论：
 
-- 时间由 **fsync 次数**主导，SAN 数量从 1 增到 100 对耗时没有显著影响。
-- 在 fsync 7.5 ms 的磁盘上，约 8 次同步写解释了几乎全部耗时；CPU/加密不是瓶颈。
+- 时间由 **fsync 次数**主导，SAN 数量从 1 增到 100 对耗时没有显著影响（约 +8%）。
+- 在文件 fsync 中位数 7.18 ms 的磁盘上，约 8 次同步写解释了几乎全部耗时；
+  CPU/加密不是瓶颈。
 - 若更换为低延迟本地 SSD，该路径可降到数毫秒量级（需以目标环境实测为准）。
+- 生产使用网络盘/高延迟云盘时，应按 fsync p95 而非平均值规划续期窗口与并发。
 
 ## 多证书并发续期
 
@@ -92,16 +125,16 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'      -benc
 
 | workers | 单次耗时 | 本地吞吐 |
 |---:|---:|---:|
-| 1 | 51.2 ms | 19.5 renewals/s |
-| 4 | 26.8 ms | 37.3 renewals/s |
-| 8 | 15.4 ms | 65.1 renewals/s |
-| 16 | 9.63 ms | 103.9 renewals/s |
+| 1 | 53–60 ms | 17–19 renewals/s |
+| 4 | 29–34 ms | 30–35 renewals/s |
+| 8 | 18–20 ms | 49–57 renewals/s |
+| 16 | 11.0–11.2 ms | 89–91 renewals/s |
 
 结论：
 
-- 单 worker 与单次落盘基准一致（约 50 ms），说明调度与状态更新开销很小。
-- 16 并发相对单并发约 **5.3×**，但远低于线性：SQLite 单写连接 + fsync 串行化。
-- 本地控制面吞吐上限约 **100 renewals/s**；继续加 worker 收益递减，建议
+- 单 worker 与单次落盘基准一致（约 50–60 ms），说明调度与状态更新开销很小。
+- 16 并发相对单并发约 **5×**，但远低于线性：SQLite 单写连接 + fsync 串行化。
+- 本地控制面吞吐上限约 **90–110 renewals/s**；继续加 worker 收益递减，建议
   `ProcessDue` 并发不超过 8–16。
 
 ## 调度扫描
@@ -109,12 +142,12 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'      -benc
 `BenchmarkSchedulerTick` 在稳态下（每证书已有 active renewal，`Schedule`
 幂等返回）测量一次完整扫描：
 
-| 证书数 | 每次 Tick | allocs/op |
-|---:|---:|---:|
-| 1,000 | 56.5 ms | 235 k |
-| 5,000 | 280 ms | 1.17 M |
+| 证书数 | 每次 Tick | 内存分配 | allocs/op |
+|---:|---:|---:|---:|
+| 1,000 | 55.9 ms | 7.05 MB | 235 k |
+| 5,000 | 279 ms | 35.3 MB | 1.17 M |
 
-约 **56 µs/证书**。按默认 5 分钟扫描周期：
+约 **55.9 µs/证书**。按默认 5 分钟扫描周期：
 
 | 证书数 | 预计 Tick | 每 5 分钟占用 |
 |---:|---:|---:|
@@ -155,6 +188,8 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'      -benc
 
 - in-process issuer 省去了 ACME 账户、订单轮询、CA 签名、DNS-01 传播与网络
   重试；真实续期 P95 通常由这些外部步骤决定。
-- 开发机共享且磁盘接近满载，fsync 延迟波动大；同一基准不同时间点的绝对值
-  可能相差数倍（已观测到 50–440 ms/op）。
-- 基准使用临时目录，未包含备份、压缩、异地复制等运维链路的开销。
+- 开发机共享且磁盘接近满载（复测时使用率 100%、可用 <1 GiB），fsync 延迟波动大；
+  同一基准不同时间点的绝对值可能相差数倍。已观测到单 worker 53–175 ms/op。
+- 基准使用 `/tmp` 临时目录，未包含备份、压缩、异地复制等运维链路的开销；
+  生产数据盘、文件系统和挂载参数不同会改变绝对耗时。
+- 表中并发吞吐为 `-count=2` 的复测区间；单轮 `-count=1` 仅用于快速判断量级。

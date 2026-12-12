@@ -47,6 +47,8 @@
 - 仅开放 SSH 和 443；管理面（8443、admin socket）只允许本机或 Nexus 内网访问。
 - 时间同步（chrony/systemd-timesyncd）必须正常，ACME、token 和证书有效期都依赖准确时间。
 - 磁盘建议启用 LUKS 或云盘加密；备份归档必须再加密后异地保存。
+- 证书规模、续期吞吐与磁盘 fsync 对容量的影响见 [`benchmarks.md`](benchmarks.md)；
+  50k 证书以内通常单实例足够，超过 100k 建议分片。
 
 ### 1.2 节点 agent
 
