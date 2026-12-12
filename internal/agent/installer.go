@@ -339,7 +339,10 @@ func writeSynced(path string, data []byte, mode os.FileMode) error {
 	if err := os.Chmod(path, mode); err != nil {
 		return fmt.Errorf("agent: chmod %s: %w", filepath.Base(path), err)
 	}
-	f, err := os.Open(path)
+	// Open for read-write: FlushFileBuffers on Windows fails with access
+	// denied when the handle is read-only. The file was just written by this
+	// process, so write access is available on every supported platform.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("agent: open %s: %w", path, err)
 	}
