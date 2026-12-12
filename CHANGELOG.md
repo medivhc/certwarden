@@ -39,6 +39,11 @@
   8/16/32/64）、`BenchmarkRenewalStorm`（500/1000 张续期风暴）和
   `BenchmarkRotationStorm`（200/500/1000 张、3-CA 轮换风暴），并新增 `make bench-storm`；
   实测吞吐、尾延迟与调优边界写入 [`docs/benchmarks.md`](docs/benchmarks.md)。
+- p26 并发轮换规模再扩展：新增 `BenchmarkMultiCARotationConcurrent`（1/3/5/8 个 CA）
+  与 `BenchmarkMultiCertRotationScale`（250/1000/2000 张证书），并新增
+  `make bench-multica`。单 CA 与 8-CA 在无停顿轮次都约 176–238 rotations/s，说明
+  CA 池大小不提升吞吐，SQLite 与共享盘 fsync 才是瓶颈；2000 张批次会放大秒级尾延迟，
+  建议单批控制在 1000 张以内。数据见 [`docs/benchmarks.md`](docs/benchmarks.md)。
 - `serve` 接入真实 ACME：配置 `acme.cas` 后启动时注册账户、运行订单 worker 与续期调度，
   自动处理签发、版本化入库、失败重试和告警/trace 事件；未配置 `acme.cas` 时保持纯分发模式。
 - 新增 SQLite 持久化 ACME 账户（私钥经 master key 加密，落盘为 `data/acme/accounts/*.key`）。

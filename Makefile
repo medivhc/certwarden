@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -76,6 +76,9 @@ BENCH_ISSUE_COUNT ?= 3
 # Storm benchmarks: one full 500/1000-cert burst per iteration.
 BENCH_STORM_TIME ?= 1x
 BENCH_STORM_COUNT ?= 3
+# Multi-CA / multi-cert concurrent rotation: one full rotation batch per iteration.
+BENCH_MULTICA_TIME ?= 1x
+BENCH_MULTICA_COUNT ?= 3
 
 bench:
 	$(GO) test ./internal/store    -run '^$$' -bench . -benchtime=$(BENCH_STORE_TIME) -count=$(BENCH_COUNT)
@@ -102,6 +105,12 @@ bench-storm:
 	$(GO) test ./internal/renewal -run '^$$' -bench 'BenchmarkBatchRenewalHighConcurrency' -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
 	$(GO) test ./internal/renewal -run '^$$' -bench 'BenchmarkRenewalStorm'                -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
 	$(GO) test ./internal/drill   -run '^$$' -bench 'BenchmarkRotationStorm'               -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
+
+# Multi-CA / multi-cert concurrent rotation: 1/3/5/8 CA pools at 500 certs and
+# 250/1000/2000 certs at a 3-CA pool. Deliberately I/O heavy; run on an idle
+# machine and compare medians, not best runs.
+bench-multica:
+	$(GO) test ./internal/drill -run '^$$' -bench 'BenchmarkMultiCARotationConcurrent|BenchmarkMultiCertRotationScale' -benchtime=$(BENCH_MULTICA_TIME) -count=$(BENCH_MULTICA_COUNT)
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.
