@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -15,7 +14,7 @@ const renewalColumns = `id, certificate_id, trigger, status, scheduled_at, start
 // Ping verifies that the database is reachable.
 func (s *SQLiteStore) Ping(ctx context.Context) error {
 	if s == nil || s.db == nil {
-		return errors.New("store: database is not open")
+		return ErrClosed
 	}
 	var one int
 	if err := s.db.QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
@@ -29,7 +28,7 @@ func (s *SQLiteStore) Ping(ctx context.Context) error {
 // ErrConflict when another renewal is already active for the certificate.
 func (s *SQLiteStore) CreateRenewal(ctx context.Context, r *model.Renewal) error {
 	if r == nil || r.CertificateID == "" {
-		return errors.New("store: renewal requires a certificate id")
+		return invalidf("store: renewal requires a certificate id")
 	}
 	if r.ID == "" {
 		r.ID = newID("ren_")
@@ -40,12 +39,12 @@ func (s *SQLiteStore) CreateRenewal(ctx context.Context, r *model.Renewal) error
 	switch r.Status {
 	case model.RenewalScheduled, model.RenewalRunning, model.RenewalSucceeded, model.RenewalFailed, model.RenewalSkipped:
 	default:
-		return fmt.Errorf("store: invalid renewal status %q", r.Status)
+		return invalidf("store: invalid renewal status %q", r.Status)
 	}
 	switch r.Trigger {
 	case model.RenewalTriggerScheduler, model.RenewalTriggerAgent, model.RenewalTriggerManual, model.RenewalTriggerARI:
 	default:
-		return fmt.Errorf("store: invalid renewal trigger %q", r.Trigger)
+		return invalidf("store: invalid renewal trigger %q", r.Trigger)
 	}
 	now := time.Now().UTC()
 	if r.ScheduledAt.IsZero() {
@@ -65,7 +64,7 @@ func (s *SQLiteStore) CreateRenewal(ctx context.Context, r *model.Renewal) error
 // UpdateRenewal persists status, timing, and error changes.
 func (s *SQLiteStore) UpdateRenewal(ctx context.Context, r *model.Renewal) error {
 	if r == nil || r.ID == "" {
-		return errors.New("store: renewal update requires an id")
+		return invalidf("store: renewal update requires an id")
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE renewals
 		SET trigger = ?, status = ?, scheduled_at = ?, started_at = ?, finished_at = ?, error = ?
@@ -108,16 +107,7 @@ func (s *SQLiteStore) ListDueRenewals(ctx context.Context, before time.Time, lim
 	if err != nil {
 		return nil, fmt.Errorf("store: list due renewals: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.Renewal
-	for rows.Next() {
-		r, err := scanRenewal(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanRenewal)
 }
 
 // ListRenewals returns renewal history for one certificate (or all
@@ -134,16 +124,7 @@ func (s *SQLiteStore) ListRenewals(ctx context.Context, certID string) ([]*model
 	if err != nil {
 		return nil, fmt.Errorf("store: list renewals: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.Renewal
-	for rows.Next() {
-		r, err := scanRenewal(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanRenewal)
 }
 
 func scanRenewal(scanner interface{ Scan(...any) error }) (*model.Renewal, error) {
@@ -177,16 +158,7 @@ func (s *SQLiteStore) ListCertificates(ctx context.Context) ([]*model.Certificat
 	if err != nil {
 		return nil, fmt.Errorf("store: list certificates: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.Certificate
-	for rows.Next() {
-		c, err := scanCertificate(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanCertificate)
 }
 
 // ListAgents returns all registered agents, ordered by name.
@@ -195,16 +167,7 @@ func (s *SQLiteStore) ListAgents(ctx context.Context) ([]*model.Agent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list agents: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.Agent
-	for rows.Next() {
-		a, err := scanAgent(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanAgent)
 }
 
 // ListReports returns agent installation reports for one certificate (or all
@@ -222,12 +185,10 @@ func (s *SQLiteStore) ListReports(ctx context.Context, certID string) ([]*model.
 	if err != nil {
 		return nil, fmt.Errorf("store: list reports: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.AgentReport
-	for rows.Next() {
+	return collectRows(rows, func(scanner interface{ Scan(...any) error }) (*model.AgentReport, error) {
 		var r model.AgentReport
 		var installed, lastSeen string
-		if err := rows.Scan(&r.AgentID, &r.CertificateID, &r.Version, &r.FingerprintSHA256,
+		if err := scanner.Scan(&r.AgentID, &r.CertificateID, &r.Version, &r.FingerprintSHA256,
 			&installed, &lastSeen, &r.ReloadStatus, &r.ReloadError); err != nil {
 			return nil, mapErr(err)
 		}
@@ -238,7 +199,6 @@ func (s *SQLiteStore) ListReports(ctx context.Context, certID string) ([]*model.
 		if r.LastSeenAt, err = parseTime(lastSeen); err != nil {
 			return nil, err
 		}
-		out = append(out, &r)
-	}
-	return out, rows.Err()
+		return &r, nil
+	})
 }
