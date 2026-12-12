@@ -85,13 +85,20 @@ func (m *fakeMetrics) count(result string) int {
 type fakeAlerts struct {
 	mu     sync.Mutex
 	events []alerts.Event
+	err    error
 }
 
 func (f *fakeAlerts) Notify(_ context.Context, event alerts.Event) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, event)
-	return nil
+	return f.err
+}
+
+func (f *fakeAlerts) setErr(err error) {
+	f.mu.Lock()
+	f.err = err
+	f.mu.Unlock()
 }
 
 func (f *fakeAlerts) snapshot() []alerts.Event {

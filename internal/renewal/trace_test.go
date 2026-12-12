@@ -45,6 +45,38 @@ func TestExpiryTickTracesWithoutNotifier(t *testing.T) {
 	}
 }
 
+func TestRenewalFailureTraceHonoursAlertMinInterval(t *testing.T) {
+	rt, dir := initTrace(t)
+	f := newFixture(t, time.Now().UTC().Add(10*24*time.Hour))
+	s := newTestScheduler(t, f, &fakeIssuer{}, Options{AlertMinInterval: time.Hour})
+	ctx := context.Background()
+
+	trace := func(id string, at time.Time) {
+		r := &model.Renewal{
+			ID:            id,
+			CertificateID: f.cert.ID,
+			Trigger:       model.RenewalTriggerScheduler,
+		}
+		s.notifyFailure(ctx, r, f.cert, errors.New("CA unavailable"), at)
+	}
+
+	trace("ren_first", f.now)
+	trace("ren_inside_window", f.now.Add(59*time.Minute))
+	if events := queryEvents(t, rt, dir, alerts.TraceEventRenewalFailed); len(events) != 1 {
+		t.Fatalf("renewal trace events inside MinInterval = %d, want 1", len(events))
+	}
+
+	// The boundary itself is allowed, mirroring Webhook.Notify.
+	trace("ren_boundary", f.now.Add(time.Hour))
+	events := queryEvents(t, rt, dir, alerts.TraceEventRenewalFailed)
+	if len(events) != 2 {
+		t.Fatalf("renewal trace events after boundary = %d, want 2", len(events))
+	}
+	if got := fmt.Sprint(events[1].KV["renewal_id"]); got != "ren_boundary" {
+		t.Fatalf("boundary renewal_id = %q", got)
+	}
+}
+
 func TestNotifyFailureTracesWithoutNotifier(t *testing.T) {
 	rt, dir := initTrace(t)
 	f := newFixture(t, time.Now().UTC().Add(10*24*time.Hour))

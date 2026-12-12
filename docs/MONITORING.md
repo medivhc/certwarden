@@ -115,6 +115,8 @@ increase(certwarden_health_checks_total{status="not_ready"}[10m])
 | 到期分级 | 按落盘规则选最紧急档位，同档只发一次，跨档升级 | `TestExpiryTickSendsEachTierOnce`、`TestEvaluateExpiryPicksMostUrgentRule` |
 | 告警故障隔离 | webhook 失败不影响续期失败记录、指标与重试 | `TestAlertDeliveryFailureDoesNotMaskRenewalFailure` |
 | trace 事件 | 到期档位、续期失败、drill 终态写入 tracekit；无通知渠道时仍然产生 | `TestTraceRecordsExpiryAndRenewalEvents`、`TestRunEmitsDrillResultTrace` |
+| trace 冷却 | `alert.renewal.failed` 复用 webhook 的 `min_interval`（`type + certificate_id`），重试风暴不放大 trace | `TestRenewalFailureTraceHonoursAlertMinInterval` |
+| trace 投递失败 | 到期告警投递失败仍写 trace，但不记 `expirySent`，下轮重试 | `TestExpiryTickTracesFailedDeliveryAndRetriesSameTier` |
 | trace 隐私 | 事件只含证书元数据/版本/截断错误，不含密钥或凭据 | `TestTraceRecordsExpiryAndRenewalEvents` |
 
 `send` 与 `notify` 的区别：
