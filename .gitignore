@@ -9,3 +9,5 @@
 *.db-wal
 *.db-shm
 coverage.out
+/deploy/tests/out/
+/deploy/monitoring/received/

@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check install-test p8-acceptance post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release server test vet
+.PHONY: agent alert-scenarios alert-selftest all build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -84,6 +84,26 @@ clean-install-smoke:
 POST_INSTALL_ACCEPTANCE_FLAGS ?=
 post-install-acceptance:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/post-install-acceptance.sh $(POST_INSTALL_ACCEPTANCE_FLAGS)
+
+# Parallel certificate rotation drill: N workers x R forced renewal rounds.
+ROTATION_DRILL_FLAGS ?=
+rotation-drill:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/rotation-drill.sh $(ROTATION_DRILL_FLAGS)
+
+# Monitoring/alerting integration: config contract, reference receiver, real
+# alert delivery, optional Alertmanager/promtool/compose checks.
+MONITORING_INTEGRATION_FLAGS ?=
+monitoring-integration:
+	@GO="$(GO)" bash deploy/tests/monitoring-integration.sh $(MONITORING_INTEGRATION_FLAGS)
+
+# One-command deployment verification: installer -> serve -> metrics -> agent
+# -> alert delivery, with a JSON/Markdown report.
+VERIFY_DEPLOYMENT_FLAGS ?=
+verify-deployment:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/verify-deployment.sh $(VERIFY_DEPLOYMENT_FLAGS)
+
+# GA iteration gate: rotation, monitoring wiring, and deployed product checks.
+ga-acceptance: rotation-drill monitoring-integration verify-deployment
 
 RELEASE_OUT ?= dist
 RELEASE_TARGETS ?= linux/amd64 linux/arm64

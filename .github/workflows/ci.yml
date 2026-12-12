@@ -62,6 +62,21 @@ jobs:
           name: post-install-acceptance-report
           path: dist/post-install-*/
           if-no-files-found: warn
+      - name: Certificate rotation drill
+        run: make rotation-drill
+      - name: Monitoring and alerting integration
+        run: make monitoring-integration
+      - name: Deployment verification
+        run: make verify-deployment
+      - name: Upload GA iteration reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ga-iteration-reports
+          path: |
+            dist/rotation-*/
+            dist/deploy-*/
+          if-no-files-found: warn
       - name: Release bundle
         run: |
           version="ci-${GITHUB_SHA::12}"

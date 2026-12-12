@@ -38,6 +38,9 @@ make e2e-acceptance # P10 一键端到端：安装/签发/续期/备份/恢复/�
 make prometheus-verify    # 指标/规则契约测试 + promtool 语法校验（有则执行）
 make clean-install-smoke  # 发布包在 env -i 干净环境中的安装冒烟
 make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> 恢复 -> 校验 + 报告
+make rotation-drill       # 并发证书轮换演练（workers x renewals）+ JSON/Markdown 报告
+make monitoring-integration # Prometheus/Alertmanager 配置契约 + 真实告警投递
+make verify-deployment    # 部署一键验证：安装 -> serve -> 指标 -> agent -> 告警
 
 # 版本化发布包（版本取自仓库根目录 VERSION；linux/amd64 + linux/arm64 + SHA256SUMS）
 make release

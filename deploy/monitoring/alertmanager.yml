@@ -1,0 +1,43 @@
+# Alertmanager routing for certwarden alerts.
+#
+# The sample receiver (deploy/monitoring/receiver) captures every routed
+# notification to disk so a drill can assert delivery. Replace the webhook URLs
+# with the real chat/on-call endpoints in production.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: certwarden-chat
+  group_by: [alertname, service, scenario]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['service="certwarden"', 'tier="L3"']
+      receiver: certwarden-oncall
+      repeat_interval: 1h
+    - matchers: ['service="certwarden"', 'tier="L2"']
+      receiver: certwarden-chat
+      repeat_interval: 4h
+    - matchers: ['service="certwarden"', 'tier="L1"']
+      receiver: certwarden-chat
+      repeat_interval: 12h
+
+inhibit_rules:
+  # A critical alert on the same scenario suppresses the lower tiers.
+  - source_matchers: ['tier="L3"']
+    target_matchers: ['tier=~"L1|L2"']
+    equal: [scenario, service]
+  - source_matchers: ['tier="L2"']
+    target_matchers: ['tier="L1"']
+    equal: [scenario, service]
+
+receivers:
+  - name: certwarden-oncall
+    webhook_configs:
+      - url: http://receiver:19090/alerts
+        send_resolved: true
+  - name: certwarden-chat
+    webhook_configs:
+      - url: http://receiver:19090/alerts
+        send_resolved: true

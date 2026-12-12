@@ -191,7 +191,36 @@ notifier 是否构造成功，最后用 `alert-test` 绕过业务路径验证。
 告警通道自身也要演练：用 `alert-test --scenario renewal-storm --repeat N --concurrency M` 压接收端，
 确认不会重复轰炸、不会阻塞续期，并检查 webhook 队列满时的日志。
 
-## 5. 规则校验与测试
+## 5. 可启动的监控栈与接入验证
+
+`deploy/monitoring/` 提供一套可直接启动的参考栈，避免手工拼 Prometheus/Alertmanager 配置：
+
+| 文件 | 作用 |
+|---|---|
+| `prometheus.yml` | 抓取 `serve` 的 `/metrics`、加载 `certwarden.rules.yaml`、指向 Alertmanager |
+| `alertmanager.yml` | 按 `tier=L1/L2/L3` 路由到 chat/on-call，并用 inhibit 规则抑制低级重复告警 |
+| `compose.yaml` | Prometheus + Alertmanager + blackbox exporter + 参考 receiver |
+| `receiver/` | 独立 webhook sink，接受 certwarden 告警和 Alertmanager webhook v4 |
+
+```bash
+# 配置契约 + 真实投递（默认无需容器）
+make monitoring-integration
+
+# 启动样例栈；receiver 会把路由后的通知写到 deploy/monitoring/received/
+docker compose -f deploy/monitoring/compose.yaml up -d --build
+curl -fsS http://127.0.0.1:9090/-/ready
+curl -fsS http://127.0.0.1:9093/-/ready
+curl -fsS http://127.0.0.1:19090/healthz
+docker compose -f deploy/monitoring/compose.yaml down
+```
+
+`make monitoring-integration` 会先跑 `go test ./deploy/monitoring ./deploy/monitoring/receiver`，
+校验抓取目标、规则文件、三级路由和 compose 服务；随后启动 receiver，用真实 `alert-test`
+投递 info/warning/critical 三种严重度，再发送 Alertmanager webhook v4 payload 并检查落盘。
+本机有 `amtool`、`promtool` 或 `docker compose` 时会追加对应校验，缺失时明确记录为可选步骤。
+设置 `MONITORING_STACK=1` 可让脚本直接启动 compose 栈。
+
+## 6. 规则校验与测试
 
 ```bash
 export PATH=/home/appen/go1.25.5/go/bin:$PATH
@@ -222,7 +251,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 L1/L2/L3 矩阵与 `tier`/`severity` 映射；`deploy/tests/alert-selftest.sh` 是可重复执行的
 运维自测入口。
 
-## 6. 已知限制
+## 7. 已知限制
 
 - `serve` 已提供注册/分发与健康指标，但订单、DNS、看板、证书总数等指标尚未全部由生产调度器产生；
   规则可以安全加载，待对应子系统接线后自动生效。

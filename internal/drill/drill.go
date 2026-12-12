@@ -61,6 +61,11 @@ type Options struct {
 	WorkDir string
 	// Domain is the primary certificate name. Empty uses DefaultDomain.
 	Domain string
+	// Renewals is the number of forced renewal rounds to run after the initial
+	// issue. Zero or negative means one round. Each round advances the
+	// certificate by one immutable version, which makes the option useful for
+	// rotation drills.
+	Renewals int
 	// Keep preserves an automatically created work directory.
 	Keep bool
 	// OnStep, when set, is called after each lifecycle step finishes. It is
@@ -90,6 +95,7 @@ type Report struct {
 	CertificateID        string    `json:"certificate_id,omitempty"`
 	InitialVersion       int       `json:"initial_version,omitempty"`
 	RenewedVersion       int       `json:"renewed_version,omitempty"`
+	Renewals             int       `json:"renewals,omitempty"`
 	InitialNotAfter      time.Time `json:"initial_not_after,omitempty"`
 	RenewedNotAfter      time.Time `json:"renewed_not_after,omitempty"`
 	BackupFiles          int       `json:"backup_files,omitempty"`
@@ -227,6 +233,10 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 
 	metrics := telemetry.NewMetrics()
+	renewals := opts.Renewals
+	if renewals <= 0 {
+		renewals = 1
+	}
 	if err := step("renew", func() (string, error) {
 		issuer := &localIssuer{ca: ca, validity: renewedValidity}
 		scheduler := renewal.NewSchedulerWithOptions(st, issuer, renewal.Options{
@@ -236,31 +246,43 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			Metrics: metrics,
 			Logger:  logger,
 		})
-		now := time.Now().UTC()
-		if err := scheduler.Tick(ctx, now); err != nil {
-			return "", err
-		}
-		if err := scheduler.ProcessDue(ctx, now); err != nil {
-			return "", err
+		// Each round simulates the clock moving past the next renewal window.
+		// The renewal scheduler and certrepo write real immutable versions, so
+		// the drill exercises the same rotation code path as production.
+		base := time.Now().UTC()
+		for i := 1; i <= renewals; i++ {
+			now := base.Add(time.Duration(i) * 61 * 24 * time.Hour)
+			scheduler.SetClock(func() time.Time { return now })
+			if err := scheduler.Tick(ctx, now); err != nil {
+				return "", fmt.Errorf("round %d: %w", i, err)
+			}
+			if err := scheduler.ProcessDue(ctx, now); err != nil {
+				return "", fmt.Errorf("round %d: %w", i, err)
+			}
+			cert, err := st.GetCertificate(ctx, report.CertificateID)
+			if err != nil {
+				return "", err
+			}
+			want := report.InitialVersion + i
+			if cert.CurrentVersion != want {
+				return "", fmt.Errorf("round %d: current version is %d, want %d", i, cert.CurrentVersion, want)
+			}
+			history, err := st.ListRenewals(ctx, cert.ID)
+			if err != nil {
+				return "", err
+			}
+			if len(history) < i || history[0].Status != model.RenewalSucceeded {
+				return "", fmt.Errorf("round %d: renewal history is %+v, want a succeeded renewal", i, history)
+			}
 		}
 		cert, err := st.GetCertificate(ctx, report.CertificateID)
 		if err != nil {
 			return "", err
 		}
-		want := report.InitialVersion + 1
-		if cert.CurrentVersion != want {
-			return "", fmt.Errorf("current version is %d, want %d", cert.CurrentVersion, want)
-		}
-		history, err := st.ListRenewals(ctx, cert.ID)
-		if err != nil {
-			return "", err
-		}
-		if len(history) == 0 || history[0].Status != model.RenewalSucceeded {
-			return "", fmt.Errorf("renewal history is %+v, want a succeeded renewal", history)
-		}
+		report.Renewals = renewals
 		report.RenewedVersion = cert.CurrentVersion
 		report.RenewedNotAfter = cert.NotAfter.UTC()
-		return fmt.Sprintf("%d -> %d", report.InitialVersion, cert.CurrentVersion), nil
+		return fmt.Sprintf("%d -> %d (%d round(s))", report.InitialVersion, cert.CurrentVersion, renewals), nil
 	}); err != nil {
 		return report, fmt.Errorf("drill: renew: %w", err)
 	}

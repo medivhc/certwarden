@@ -1,0 +1,43 @@
+# Prometheus configuration for the certwarden monitoring stack.
+#
+# Used by deploy/monitoring/compose.yaml. The `host.docker.internal` target
+# resolves to the Docker host; compose adds the host-gateway mapping on Linux.
+# Point the target at the real certwarden listen address when running outside
+# the sample stack.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules/certwarden.rules.yaml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: certwarden
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets: ["host.docker.internal:8443"]
+        labels:
+          service: certwarden
+          env: production
+
+  # Optional blackbox probe for /readyz. Enable the blackbox exporter service
+  # in compose.yaml before relying on CertwardenReadinessFailing.
+  - job_name: certwarden-readyz
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["http://host.docker.internal:8443/readyz"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

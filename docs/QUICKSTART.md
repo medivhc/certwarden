@@ -314,6 +314,7 @@ rm -rf /tmp/cw-quick
 | 想做 | 去哪里 |
 |---|---|
 | 生产安装、systemd、Caddy、升级/回滚 | [`DEPLOY.md`](DEPLOY.md) |
+| 一条命令验证已安装的 serve + agent + 指标 + 告警 | `make verify-deployment`，见 [`GA-ITERATION.md`](GA-ITERATION.md) |
 | 命令、flag、退出码、JSON 字段 | [`CLI.md`](CLI.md) |
 | 安装/运行/证书分发常见问题 | [`FAQ.md`](FAQ.md) |
 | on-call 巡检、故障处置、CA 断连/磁盘满/时钟偏移/续期风暴演练 | [`RUNBOOK.md`](RUNBOOK.md) |

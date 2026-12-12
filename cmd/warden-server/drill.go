@@ -21,6 +21,7 @@ func runDrillUI(ui *cliui.UI, args []string) error {
 	fs := newFlagSet(ui, "drill")
 	workDir := fs.String("work-dir", "", "directory for drill data, backup, and restored state (default: temporary)")
 	domain := fs.String("domain", drill.DefaultDomain, "primary certificate name")
+	renewals := fs.Int("renewals", 1, "forced renewal rounds after the initial issue (rotation drill)")
 	keep := fs.Bool("keep", false, "keep an automatically created work directory")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := cliui.Parse(fs, args); err != nil {
@@ -31,6 +32,9 @@ func runDrillUI(ui *cliui.UI, args []string) error {
 	}
 	if *domain == "" {
 		return usageErrHint("omit --domain to use the safe default "+drill.DefaultDomain, "drill: --domain must not be empty")
+	}
+	if *renewals < 1 {
+		return usageErrHint("--renewals must be at least 1", "drill: --renewals must be >= 1")
 	}
 
 	var onStep func(drill.Step)
@@ -52,10 +56,11 @@ func runDrillUI(ui *cliui.UI, args []string) error {
 
 	started := time.Now()
 	report, err := drill.Run(context.Background(), drill.Options{
-		WorkDir: *workDir,
-		Domain:  *domain,
-		Keep:    *keep,
-		OnStep:  onStep,
+		WorkDir:  *workDir,
+		Domain:   *domain,
+		Renewals: *renewals,
+		Keep:     *keep,
+		OnStep:   onStep,
 	})
 	if report == nil {
 		return withHint(err, "check that --work-dir is writable and has enough free space")
