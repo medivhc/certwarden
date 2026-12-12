@@ -28,7 +28,7 @@ func TestCrossPlatformDocsAndCIWiring(t *testing.T) {
 	ci := readFile(t, ".github/workflows/ci.yml")
 	for _, want := range []string{
 		"windows-latest", "android/arm64", "GOOS: android",
-		"Compile tests for android/arm64", "go test -count=1 ./...",
+		"Compile tests for android/arm64", "go test -count=1 $pkg",
 	} {
 		if !strings.Contains(ci, want) {
 			t.Errorf(".github/workflows/ci.yml is missing %q", want)

@@ -109,9 +109,29 @@ jobs:
         run: go vet ./...
       # The race detector needs a working cgo toolchain on Windows; the Linux
       # job already runs the full race suite, so this job focuses on Windows
-      # behaviour and cross-platform tests.
+      # behaviour and cross-platform tests. Packages run one at a time so a
+      # failure is reported as a check annotation with the package name and
+      # failing assertions (job logs are not downloadable without admin rights).
       - name: Test
-        run: go test -count=1 ./...
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($pkg in go list ./...) {
+            Write-Host "==> $pkg"
+            $output = & go test -count=1 $pkg 2>&1
+            $code = $LASTEXITCODE
+            $output | ForEach-Object { Write-Host $_ }
+            if ($code -ne 0) {
+              $failed += $pkg
+              $detail = ($output | Select-String -Pattern '--- FAIL:|^FAIL|panic:' | Select-Object -First 8) -join ' | '
+              if ([string]::IsNullOrWhiteSpace($detail)) { $detail = 'go test failed' }
+              Write-Host "::error title=Windows test failure::$pkg :: $detail"
+            }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "::error title=Windows test summary::failed packages: $($failed -join ', ')"
+            exit 1
+          }
       - name: Cross-compile windows/amd64
         env:
           GOOS: windows

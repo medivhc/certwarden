@@ -99,7 +99,7 @@ func TestLoadAgentRejectsInsecureURLAndShellHooks(t *testing.T) {
 
 func TestLoadServerAppliesDefaultsAndDerivesAdminSocket(t *testing.T) {
 	dataDir := t.TempDir()
-	path := writeConfig(t, "server.yaml", "data_dir: \""+dataDir+"\"\n")
+	path := writeConfig(t, "server.yaml", fmt.Sprintf("data_dir: %q\n", dataDir))
 	cfg, err := LoadServer(path)
 	if err != nil {
 		t.Fatalf("LoadServer: %v", err)
@@ -119,7 +119,7 @@ func TestLoadServerAppliesDefaultsAndDerivesAdminSocket(t *testing.T) {
 }
 
 func TestLoadServerRejectsUnknownFields(t *testing.T) {
-	path := writeConfig(t, "server.yaml", "data_dir: \""+t.TempDir()+"\"\nextra: 1\n")
+	path := writeConfig(t, "server.yaml", fmt.Sprintf("data_dir: %q\nextra: 1\n", t.TempDir()))
 	if _, err := LoadServer(path); err == nil {
 		t.Fatal("unknown field was accepted")
 	}
