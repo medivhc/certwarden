@@ -18,7 +18,10 @@ journalctl -u certwarden-server -n 200 --no-pager
 ## 1. 发布、安装、升级、回滚
 
 ```bash
-# 生成版本化产物（源码仓库内）
+# 发布前自检（源码仓库内；无 root、无公网 ACME）
+deploy/pre-release-check.sh
+
+# 生成版本化产物
 make release VERSION=v1.2.3
 
 # 校验产物
@@ -44,7 +47,9 @@ sudo deploy/install.sh rollback
 sudo deploy/install.sh rollback --to v1.2.2-<sha256前12位>
 ```
 
-回滚不会回退数据库 schema；不兼容迁移后用升级前备份执行 `warden-server restore --force`，见 [`RELEASE.md`](RELEASE.md) §6。
+升级顺序是 **server → canary agent → 全量 agent**；`install.sh rollback` 只覆盖服务端，agent 用旧二进制
+重装回滚。回滚不会回退数据库 schema；不兼容迁移后用升级前备份执行 `warden-server restore --force`。
+完整检查单、分批升级与回滚决策见 [`RELEASE.md`](RELEASE.md) §5/§6。
 
 ## 2. 日常巡检
 
@@ -804,6 +809,8 @@ p25 已在 `origin/main` @ `0ff028d` 上复跑并确认 p23 后的量级，见
 - [ ] `certwarden_certificates_total{status="active"}` 已确认；接近 50k 时安排季度复测，
       达到 100k 前完成分片设计。
 - [ ] `certwarden_scheduler_tick_seconds` 基线 < 30 秒；升级后对比同规模下的峰值。
+- [ ] 已确认 `renewal.concurrency`（默认 8，范围 1–64）：CA 限流或磁盘抖动时降到 4/1，
+      升级/扩容后再按 `bench-storm` 与生产 tick 逐步恢复。
 - [ ] 数据盘为本地 SSD，`df -h` 与 inode 余量满足“证书数据 + SQLite/WAL + 备份 ×2”。
 - [ ] 备份 timer 与最新 `restore-drill` 成功，恢复临时空间充足。
 - [ ] `doctor`、`check`、`verify` 无 FAIL；Prometheus 已抓取 `certwarden_certificates_total` 与

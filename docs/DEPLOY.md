@@ -936,9 +936,11 @@ curl -fsS https://warden.example.com/readyz
 
 ### 6.3 看板与监控
 
-- `dashboard.enabled` 开启后按 `refresh_interval` 生成静态页；
-- `warning` / `critical` 阈值默认 30d / 7d；
-- 看板不是唯一告警通道；Prometheus 指标应接 Alertmanager；
+- `dashboard.enabled` 与 `publish.*` 目前只做配置校验；静态页生成/发布尚未接线，
+  开启后不会产生页面，`POST /v1/admin/dashboard/publish` 与 `warden-server dashboard` 仍返回
+  `not implemented`；
+- `warning` / `critical` 阈值默认 30d / 7d，保留给看板接线后的到期分级；
+- 看板不是唯一告警通道；在发布接线前以 Prometheus 指标 + Alertmanager 为准；
 - 关键指标：证书剩余天数、续期失败次数、ACME 错误率、agent 离线数、备份年龄、最近一次恢复演练结果。
 
 `/metrics` 使用 Prometheus 文本格式。仓库提供可直接加载的告警规则与抓取示例：
@@ -1010,6 +1012,8 @@ cat /usr/local/lib/certwarden/warden-server.previous
 6. 任一步失败自动切回上一版并再次校验，命令返回非零。
 
 回滚只切换二进制，不自动恢复数据库。若 schema 已发生不兼容迁移，仍需按第 4 章用升级前备份做真实恢复；升级前备份路径会在升级日志中打印。unit、配置、脚本的变更用幂等的 `deploy/install.sh install` 同步（不会覆盖已有 master key 和配置）。
+
+`install.sh upgrade`/`rollback` 只覆盖 `warden-server`；agent 需要按 [`RELEASE.md`](RELEASE.md) §5.4 分批升级、按 §6.3 用旧二进制回滚。
 
 保留策略：默认保留 `--keep 3` 个旧版本，`.current`/`.previous` 永不清理。手工排障时可直接执行：
 

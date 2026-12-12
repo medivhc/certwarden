@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -36,6 +36,14 @@ fmt-check:
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 check: fmt-check vet test
+
+# Fast local release gate: VERSION/CHANGELOG, required assets, shell scripts,
+# worktree hygiene, tracked secrets, versioned builds, and the Go test suite.
+# PRE_RELEASE_FLAGS="--allow-dirty" is useful while preparing the release commit;
+# PRE_RELEASE_FLAGS="--skip-tests" performs the metadata-only checks.
+PRE_RELEASE_FLAGS ?=
+pre-release-check:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/pre-release-check.sh $(PRE_RELEASE_FLAGS)
 
 # Cross-platform gate: build and vet the agent (and the rest of the module) for
 # Windows and Android, then compile every test binary for both targets. CI runs

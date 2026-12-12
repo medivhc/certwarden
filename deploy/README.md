@@ -288,6 +288,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 ## 5. 升级检查与发布
 
 ```bash
+deploy/pre-release-check.sh # 发布前自检：版本/资产/脚本/构建/gofmt/vet/test
 make check                 # gofmt + vet + go test
 make deploy-check          # 完整门禁：安装器 + drill + Prometheus 规则
 make install-test          # 安装器 staging 端到端（无需 root）
@@ -312,9 +313,14 @@ docker build --build-arg VERSION=$(cat VERSION) -t certwarden:$(cat VERSION) .
 # 生产升级（自动预备份、verify 门禁、失败自动回滚）
 sudo deploy/install.sh upgrade --binary bin/warden-server
 
+# server 稳定后分批升级 agent（rollback 只覆盖 server）
+sudo deploy/install.sh install --agent-binary bin/warden-agent
+
 # 回滚
 sudo deploy/install.sh rollback
 ```
+
+升级前检查、agent 分批升级与回滚决策见 [`../docs/RELEASE.md`](../docs/RELEASE.md) §5/§6。
 
 版本号唯一来源是根目录 `VERSION`（当前正式版 `v1.0.0`），变更记录见 [`../CHANGELOG.md`](../CHANGELOG.md)；新手上线按
 [`../docs/DEPLOY.md` §7](../docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的 P8 检查单执行，
