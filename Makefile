@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check install-test p8-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release server test vet
+.PHONY: agent alert-scenarios alert-selftest all build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check install-test p8-acceptance post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release server test vet
 
 all: check build
 
@@ -78,6 +78,12 @@ CLEAN_INSTALL_KEEP ?= 0
 clean-install-smoke:
 	@GO="$(GO)" VERSION="$(VERSION)" CLEAN_INSTALL_KEEP="$(CLEAN_INSTALL_KEEP)" \
 		bash deploy/tests/clean-install-smoke.sh
+
+# Install a release bundle into an isolated root, then run the shipped
+# post-install acceptance: issue -> renew -> backup -> restore -> verify.
+POST_INSTALL_ACCEPTANCE_FLAGS ?=
+post-install-acceptance:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/post-install-acceptance.sh $(POST_INSTALL_ACCEPTANCE_FLAGS)
 
 RELEASE_OUT ?= dist
 RELEASE_TARGETS ?= linux/amd64 linux/arm64

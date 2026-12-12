@@ -10,6 +10,9 @@ build -> install -> doctor -> issue -> renew -> backup -> restore-drill -> verif
 > 使用本地临时 CA 和隔离目录，不访问公网 ACME、不需要 DNS 凭据、不需要 root/systemd。
 > 它验证的是仓库内真实的 `certrepo`、`renewal`、`backup`、`recovery`、`alerts` 代码路径。
 > 真实公网 ACME/DNS 仍需按 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单) 在 staging 单独验收。
+>
+> 安装完成后的主机验收使用 `deploy/post-install-acceptance.sh`（或 `make post-install-acceptance`），
+> 它先检查已安装版本与 `doctor`，再复用同一套本地 CA 链路做签发 → 续期 → 备份 → 恢复冒烟。
 
 ## 1. 快速开始
 
@@ -33,7 +36,7 @@ make e2e-acceptance
 成功时最后一行类似：
 
 ```text
-e2e-acceptance: OK — v1.0.0-rc.1
+e2e-acceptance: OK — v1.0.0
   report: /path/to/dist/e2e-20261212T.../e2e-report.md
   json:   /path/to/dist/e2e-20261212T.../e2e-report.json
 ```
@@ -78,7 +81,7 @@ JSON 结构：
 {
   "product": "certwarden",
   "kind": "p10-e2e-acceptance",
-  "version": "v1.0.0-rc.1",
+  "version": "v1.0.0",
   "commit": "abcdef123456",
   "domain": "e2e.certwarden.internal",
   "started_at": "2026-12-12T00:00:00Z",
@@ -87,8 +90,8 @@ JSON 结构：
   "work_dir": "/tmp/...",
   "report_dir": "dist/e2e-...",
   "steps": [
-    {"name": "build", "status": "ok", "duration_ms": 1200, "detail": "warden-server v1.0.0-rc.1 / warden-agent v1.0.0-rc.1"},
-    {"name": "install", "status": "ok", "duration_ms": 300, "detail": "staged install + doctor + warden-server v1.0.0-rc.1"},
+    {"name": "build", "status": "ok", "duration_ms": 1200, "detail": "warden-server v1.0.0 / warden-agent v1.0.0"},
+    {"name": "install", "status": "ok", "duration_ms": 300, "detail": "staged install + doctor + warden-server v1.0.0"},
     {"name": "issue-renew", "status": "ok", "duration_ms": 500, "detail": "drill v1 -> v2; encrypted key; metrics asserted"},
     {"name": "backup", "status": "ok", "duration_ms": 40, "detail": "backup 12345 bytes"},
     {"name": "recovery-drill", "status": "ok", "duration_ms": 150, "detail": "restored and verified backup in a second directory"},
@@ -123,6 +126,7 @@ JSON 结构：
 | 命令 | 侧重点 |
 |---|---|
 | `make e2e-acceptance` | 一条命令跑通安装到恢复的完整生命周期，并产出报告 |
+| `make post-install-acceptance` | 从发布包安装到隔离目录，再对安装后的二进制跑签发 → 续期 → 恢复冒烟 |
 | `make product-drill` | 安装 + drill 的快速产品演练（无报告） |
 | `make recovery-drill` | 备份 → 恢复 → 独立 verify 的恢复专项 |
 | `make p8-acceptance` | 版本/CHANGELOG 契约、告警投递、发布包校验和 staging 安装 |

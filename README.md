@@ -5,7 +5,7 @@
 中央化 ACME 签发 + 分发：服务端跑在 VPS，各节点跑轻量 agent 自动拉取/续期证书。
 解决"每个域名手动两跳续期、每台机器各自 certbot"的碎片化管理。
 
-> **实现状态**：版本冻结为 **1.0 候选 `v1.0.0-rc.1`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。ACME 签发/续期调度与 dashboard 发布仍待接线，生产上线前请在 staging 验收，并以 release notes 为准。
+> **实现状态**：正式版 **`v1.0.0`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。ACME 签发/续期调度与 dashboard 发布仍待接线，生产上线前请在 staging 验收，并以 release notes 为准。
 
 ## 设计目标
 
@@ -35,6 +35,7 @@ make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
 make e2e-acceptance # P10 一键端到端：安装/签发/续期/备份/恢复/校验 + 报告
 make prometheus-verify    # 指标/规则契约测试 + promtool 语法校验（有则执行）
 make clean-install-smoke  # 发布包在 env -i 干净环境中的安装冒烟
+make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> 恢复 -> 校验 + 报告
 
 # 版本化发布包（版本取自仓库根目录 VERSION；linux/amd64 + linux/arm64 + SHA256SUMS）
 make release
@@ -47,10 +48,11 @@ make release
 发布包解压后直接安装：
 
 ```bash
-tar -xzf certwarden-v1.0.0-rc.1-linux-amd64.tar.gz
-cd certwarden-v1.0.0-rc.1-linux-amd64
+tar -xzf certwarden-v1.0.0-linux-amd64.tar.gz
+cd certwarden-v1.0.0-linux-amd64
 sudo deploy/install.sh install --domain warden.example.com --binary bin/warden-server
 sudo deploy/install.sh doctor
+sudo deploy/post-install-acceptance.sh --install-root / --expected-version v1.0.0
 ```
 
 - 一键安装/升级/回滚/自检：
