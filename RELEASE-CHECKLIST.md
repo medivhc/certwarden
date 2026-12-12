@@ -4,9 +4,13 @@
 并把命令输出、CI URL 或制品哈希记录到发布记录中。任一项未通过时不得发布；确需例外时，必须由发布负责人
 和复核人共同记录风险、影响范围与回滚方案。
 
-> 详细背景：版本与产物见 [`docs/RELEASE.md`](docs/RELEASE.md)，上线验收见
+> 详细背景：版本与产物见 [`docs/RELEASE.md`](docs/RELEASE.md)，一键验收见
+> [`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md)，上线验收见
 > [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单)，命令与退出码见
 > [`docs/CLI.md`](docs/CLI.md)，on-call 处置见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+>
+> 当前版本为 **1.0 候选 `v1.0.0-rc.1`**：本清单全部通过只表示 rc 可发布；正式 `v1.0.0`
+> 还需完成真实 ACME/DNS staging 验收并单独更新 `VERSION` 与 `CHANGELOG.md`。
 
 ## 发布元数据
 
@@ -26,6 +30,7 @@
 ## 0. 发布决策与冻结
 
 - [ ] 发布范围已确认：本版本包含的功能、修复与不包含项已写入 `CHANGELOG.md`。
+- [ ] 1.0 候选范围已冻结：`VERSION` 为 `v1.0.0-rc.N` 或 `v1.0.0`，且本清单新门禁全部通过。
 - [ ] `VERSION` 使用 `vMAJOR.MINOR.PATCH`（预发布可带 `-rc.N`），且与 `CHANGELOG.md` 的
       `## [<version>]` 段一致。
 - [ ] 已确认本次是否包含 schema 迁移、配置变更、systemd/Caddy 资产变更或 CLI 行为变更。
@@ -100,15 +105,21 @@ make install-test
 make product-drill
 make recovery-drill
 make p8-acceptance
-make prometheus-check
+make e2e-acceptance
+make prometheus-verify
+make clean-install-smoke
 ```
 
 - [ ] `make install-test` 通过：安装器在 staging 目录完成安装、自检与清理。
 - [ ] `make product-drill` 通过：安装 → 本地 CA 签发 → 续期 → 备份 → 恢复 → 校验全链路。
 - [ ] `make recovery-drill` 通过：真实备份 → 第二目录恢复 → 独立 `verify`。
 - [ ] `make p8-acceptance` 通过：版本一致性、全链路 drill、告警投递、发布包校验和、staging 安装。
-- [ ] `make prometheus-check` 通过；无 `promtool` 时已记录跳过原因，并至少执行
-      `go test ./deploy/prometheus`。
+- [ ] `make e2e-acceptance` 通过：一条命令完成安装 → 签发 → 续期 → 备份 → 恢复 → 独立校验，
+      并生成 `e2e-report.json` / `e2e-report.md`（`ok: true`）。
+- [ ] `make prometheus-verify` 通过：指标/规则契约测试必跑；有 `promtool` 时规则语法也通过。
+      `make prometheus-check` 是等价别名，可沿用旧流程。
+- [ ] `make clean-install-smoke` 通过：发布包在 `env -i` 干净环境、隔离 `CERTWARDEN_ROOT` 下完成安装、
+      `doctor` 与版本校验，不依赖仓库源码。
 - [ ] `warden-server doctor` 在 staging 通过（仅允许已记录的 `[WARN]`）。
 - [ ] `warden-server verify` 在 staging 通过，master key、证书、私钥、SAN、链、有效期均正确。
 - [ ] 如本版本涉及真实 ACME/DNS：已在 staging 用真实域名完成一次申请、续期、分发与撤销/清理，
@@ -122,6 +133,9 @@ install-test: ______________________________
 product-drill: ______________________________
 recovery-drill: ______________________________
 p8-acceptance: ______________________________
+e2e-acceptance report: ______________________________
+prometheus-verify: ______________________________
+clean-install-smoke: ______________________________
 doctor/verify: ______________________________
 ```
 
@@ -170,6 +184,7 @@ sudo deploy/install.sh rollback
 ```
 
 - [ ] 发布包 `install.sh install` 成功；master key 与已有配置未被覆盖。
+- [ ] `make clean-install-smoke` 已在干净环境（`env -i`、隔离 `CERTWARDEN_ROOT`）验证同一发布包。
 - [ ] `install.sh doctor` 与 `warden-server doctor` 通过。
 - [ ] `install.sh upgrade` 在升级前生成备份，`verify` 门禁通过；失败时能自动回滚。
 - [ ] `install.sh rollback` 能切回上一版本，服务重启后 `version`、`doctor`、`verify` 正常。
@@ -192,6 +207,7 @@ restore: ______________________________
 - [ ] `CHANGELOG.md`：`Added` / `Changed` / `Fixed` / `Notes` 写清用户可见变更与已知限制。
 - [ ] `docs/CLI.md`：新增/变更命令、flag、退出码、输出约定、示例已更新。
 - [ ] `docs/RELEASE.md`：版本、产物、升级/回滚流程与本清单链接已更新。
+- [ ] `docs/E2E-ACCEPTANCE.md`：一键验收用法、报告字段与通过标准已更新。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
@@ -244,7 +260,8 @@ restore: ______________________________
 make fmt-check vet test cli-ux-smoke
 
 # 功能与发布验收
-make install-test product-drill recovery-drill p8-acceptance prometheus-check
+make install-test product-drill recovery-drill p8-acceptance e2e-acceptance
+make prometheus-verify clean-install-smoke
 
 # 构建并校验发布包
 make release

@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+### 计划中
+
+- `warden-server serve` 与 `warden-agent` 业务命令（run/once/enroll/doctor/status/sync）从骨架接入真实业务。
+- 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
+- rc 验收通过后冻结正式版 `v1.0.0`。
+
+## [v1.0.0-rc.1] - 2026-12-12
+
+P10 1.0 候选冻结：发布工程、一键端到端验收、Prometheus 指标/告警最终校验，以及发布包在干净环境中的安装冒烟。
+
 ### Added
 
 - 新增根目录 [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)：覆盖代码质量、CLI UX、功能验收、发布产物、
@@ -20,18 +30,41 @@
 - `warden-server drill` 支持实时步骤进度回调，长命令的进度写入 stderr。
 - 新增 CLI UX 与发布清单契约测试（`cmd/*/ux_test.go`、`internal/cliui/*_test.go`、
   `deploy/tests/release_checklist_test.go`）。
+- 新增 `deploy/e2e-acceptance.sh` 与 `make e2e-acceptance`：一条命令完成安装 → 签发 → 续期 → 备份 →
+  恢复演练 → 独立校验，并生成 JSON/Markdown 验收报告。
+- 新增 `deploy/tests/prometheus-verify.sh` 与 `make prometheus-verify`：先跑指标/规则契约测试，
+  有 `promtool` 时再做规则语法校验，避免“没有 promtool 就静默跳过”。
+- 新增 `deploy/tests/clean-install-smoke.sh` 与 `make clean-install-smoke`：从发布包解包，在 `env -i`
+  干净环境、隔离 `CERTWARDEN_ROOT` 下完成安装、`doctor` 和版本校验，不依赖仓库源码。
+- 新增 `docs/E2E-ACCEPTANCE.md`：说明一键验收用法、报告字段与通过标准。
+- 新增 `deploy/tests/p10_contract_test.go`：锁定 1.0 候选版本、P10 脚本、Makefile/CI 接线和文档链接。
 
 ### Changed
 
+- `VERSION` 冻结为 `v1.0.0-rc.1`；`CHANGELOG.md` 同步提升为 1.0 候选发布段。
+- `make prometheus-check` 现在始终运行 `go test ./deploy/prometheus ./internal/telemetry ./internal/alerts`，
+  仅在 `promtool` 存在时追加规则语法校验。
+- `RELEASE-CHECKLIST.md`、`docs/RELEASE.md`、`README.md`、`deploy/README.md` 增加 P10 门禁
+  （`e2e-acceptance`、`prometheus-verify`、`clean-install-smoke`）和 1.0 候选说明。
+- CI 增加 Prometheus 校验、P10 端到端验收和干净环境安装冒烟步骤，并上传 E2E 报告 artifact。
 - 命令输出明确区分 stdout（结果/JSON）与 stderr（进度/警告/错误/提示）；`--json` 的 stdout 保持单一 JSON。
 - 错误信息统一为 `error: ...` + `hint: ...`；拼写错误命令给出 `did you mean ...?`，退出码保持 `0/1/2`。
 - `doctor` 增加通过/警告/失败计数摘要；`verify`/`restore`/`restore-drill` 的警告和错误使用统一标签与颜色。
 - `docs/CLI.md`、`docs/RELEASE.md`、`README.md` 补充输出约定、帮助入口、CLI UX 门禁和发布清单链接。
 
-### 计划中
+### Fixed
 
-- `warden-server serve` 与 `warden-agent` 业务命令（run/once/enroll/doctor/status/sync）从骨架接入真实业务。
-- 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
+- 修正文档中残留的 `v0.8.0` 示例，统一为 1.0 候选版本。
+- 修复 Prometheus 规则校验在缺少 `promtool` 时只打印“跳过”、缺少确定性断言的问题。
+- 修复端到端验收需要手工拼接 `drill`、`backup`、`restore-drill`、`verify` 的问题，改为单命令可复现报告。
+
+### Notes
+
+- 本版本是 **1.0 候选（rc）**，不是最终 1.0。`serve`、agent 业务命令仍为骨架；真实公网 ACME/DNS
+  仍需在 staging 用真实域名和凭据完成一次验收，完成后才能冻结 `v1.0.0`。
+- 本地 CA `drill` 与真实公网 ACME 走同一套存储、续期、备份、恢复、校验代码；rc 验收报告会明确区分
+  本地 CA 证据与真实 ACME 待办，不会把本地结果冒充公网证书已签发。
+- 发布包、`SHA256SUMS`、`MANIFEST.json` 和 E2E 报告应一起归档，便于复核 1.0 候选。
 
 ## [v0.8.0] - 2026-12-12
 
@@ -82,5 +115,6 @@ P8 发布就绪：统一版本号、版本化发布包、CHANGELOG、新手上�
 - 监控/告警场景测试、`docs/MONITORING.md`、`docs/RUNBOOK.md`、`docs/CLI.md`。
 - P7 重构：抽取 `certutil` 共享校验并统一 store 错误分类。
 
-[Unreleased]: https://github.com/medivhc/certwarden/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/medivhc/certwarden/compare/v1.0.0-rc.1...HEAD
+[v1.0.0-rc.1]: https://github.com/medivhc/certwarden/releases/tag/v1.0.0-rc.1
 [v0.8.0]: https://github.com/medivhc/certwarden/releases/tag/v0.8.0

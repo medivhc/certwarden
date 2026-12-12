@@ -1016,10 +1016,10 @@ deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
 在仓库根目录或解包后的发布包内执行：
 
 ```bash
-cat VERSION                 # 唯一版本号，例如 v0.8.0
+cat VERSION                 # 唯一版本号，例如 v1.0.0-rc.1
 make build                  # 生成 bin/warden-server、bin/warden-agent
-./bin/warden-server version # 期望输出 warden-server v0.8.0
-./bin/warden-agent version  # 期望输出 warden-agent v0.8.0
+./bin/warden-server version # 期望输出 warden-server v1.0.0-rc.1
+./bin/warden-agent version  # 期望输出 warden-agent v1.0.0-rc.1
 make check                  # gofmt + vet + go test（发布包内用 go test ./...）
 ```
 
@@ -1037,12 +1037,21 @@ printf 'version=%s\ncommit=%s\ndate=%s\n' \
 ### 7.2 一键验收（推荐先跑）
 
 ```bash
-make p8-acceptance
+make e2e-acceptance    # P10：安装→签发→续期→备份→恢复→独立校验，产出 JSON/Markdown 报告
+make p8-acceptance     # P8：版本/演练/告警/发布包/ staging 安装
 ```
 
-它会依次执行：版本/CHANGELOG/文档契约检查 → 构建并校验两个二进制的 `version` → 本地 CA 全链路
-`drill`（申请、存储、轮换、备份、恢复）→ `alert-test` 告警投递 → 发布包与 `SHA256SUMS` 校验 →
-从发布包做 staging 安装和 `doctor`。最后一行应为：
+`make e2e-acceptance` 会把完整生命周期收敛成一条命令，并在 `dist/e2e-<UTC>/` 生成
+`e2e-report.json` 与 `e2e-report.md`；字段与通过标准见 [`E2E-ACCEPTANCE.md`](E2E-ACCEPTANCE.md)。
+最后一行应为：
+
+```text
+e2e-acceptance: OK — v1.0.0-rc.1
+```
+
+`make p8-acceptance` 会依次执行：版本/CHANGELOG/文档契约检查 → 构建并校验两个二进制的 `version` →
+本地 CA 全链路 `drill`（申请、存储、轮换、备份、恢复）→ `alert-test` 告警投递 → 发布包与
+`SHA256SUMS` 校验 → 从发布包做 staging 安装和 `doctor`。最后一行应为：
 
 ```text
 p8-acceptance: OK
