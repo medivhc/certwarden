@@ -165,6 +165,8 @@ func runUI(ui *cliui.UI, args []string) error {
 		return runAlertTestUI(ui, args[1:])
 	case "doctor":
 		return runDoctorUI(ui, args[1:])
+	case "check":
+		return runCheckUI(ui, args[1:])
 	case "drill":
 		return runDrillUI(ui, args[1:])
 	case "audit":

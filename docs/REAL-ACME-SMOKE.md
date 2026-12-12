@@ -317,7 +317,7 @@ find "$WORK/agent-certs" -maxdepth 3 | sort
 | agent `404 not_found: certificate not found` | 证书尚未入库、数据目录指错、订单失败 | `admin/status` 的 `certificates`、`orders` | 先让订单 `valid`；确认 agent 与服务端指向同一数据目录 |
 
 更完整的 on-call 处置、证据收集和危险操作边界见 [`RUNBOOK.md`](RUNBOOK.md) §6.1、
-[`FAQ.md`](FAQ.md) §2 和 [`CLI.md`](CLI.md) §11。
+[`FAQ.md`](FAQ.md) §2 和 [`CLI.md`](CLI.md) §12。
 
 ## 8. 通过标准与记录
 

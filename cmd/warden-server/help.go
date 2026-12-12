@@ -182,6 +182,38 @@ var serverCommandSpecs = map[string]commandSpec{
 		}},
 		notes: []string{"[FAIL] rows cause exit code 1; [WARN] rows are advisory."},
 	},
+	"check": {
+		summary: "summarize certificate, renewal, and agent health",
+		usage: []string{
+			"warden-server check [--data-dir DIR] [--db PATH] [--json]",
+			"                    [--warn-days N] [--critical-days N] [--renewal-window DURATION]",
+			"                    [--stale-agent DURATION] [--overdue-grace DURATION]",
+			"                    [--disk-min-free SIZE] [--disk-warn-free SIZE]",
+		},
+		description: []string{
+			"Read the SQLite data directory and print an on-call health report: database",
+			"integrity, certificate expiry buckets, recent renewal results, overdue",
+			"renewals, stale agents, and free disk space.",
+			"Unlike doctor, check needs no master key or backup directory and does not",
+			"write application data; it is the read-only companion for daily inspection",
+			"and incident triage.",
+		},
+		examples: []cliui.Example{
+			{Comment: "daily inspection with default thresholds", Command: "sudo warden-server check --data-dir /var/lib/certwarden"},
+			{
+				Comment: "machine-readable report for a monitoring sidecar",
+				Command: "sudo warden-server check --data-dir /var/lib/certwarden --json",
+			},
+			{
+				Comment: "tighter expiry window before a release freeze",
+				Command: "sudo warden-server check --warn-days 30 --critical-days 7",
+			},
+		},
+		notes: []string{
+			"[FAIL] rows cause exit code 1; [WARN] rows are advisory.",
+			"Thresholds default to the same 14d/3d ladder as the Prometheus expiry rules.",
+		},
+	},
 	"drill": {
 		summary: "run the offline issue -> renew -> backup -> restore drill",
 		usage: []string{
@@ -293,6 +325,7 @@ func serverRootHelp(v string) cliui.Root {
 				Commands: []cliui.Command{
 					{Name: "alert-test", Summary: "send one synthetic webhook alert"},
 					{Name: "audit", Summary: "inspect the append-only admin audit log"},
+					{Name: "check", Summary: "summarize certificate, renewal, and agent health"},
 				},
 			},
 			{
@@ -377,7 +410,7 @@ func isKnownCommand(name string) bool {
 	}
 	if name == "migrate" || name == "backup" || name == "verify" || name == "restore" ||
 		name == "restore-drill" || name == "alert-test" || name == "doctor" || name == "drill" ||
-		name == "audit" {
+		name == "audit" || name == "check" {
 		return true
 	}
 	return isReservedCommand(name)
@@ -385,7 +418,7 @@ func isKnownCommand(name string) bool {
 
 func serverCommandNames() []string {
 	return []string{
-		"alert-test", "audit", "backup", "cert", "dashboard", "dns", "doctor", "domain",
+		"alert-test", "audit", "backup", "cert", "check", "dashboard", "dns", "doctor", "domain",
 		"drill", "help", "issue", "keys", "migrate", "order", "restore", "restore-drill",
 		"serve", "verify", "version", "agent",
 	}

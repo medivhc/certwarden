@@ -16,6 +16,7 @@
 | `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB、证书、配置、备份、磁盘 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成 webhook 告警 |
 | `warden-server audit` | 已实现 | 读取 append-only 管理审计日志（可按时间/动作/actor/target 过滤） |
+| `warden-server check` | 已实现 | 巡检健康报告：数据库、到期分级、续期异常、agent 失联、磁盘 |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server version` | 已实现 | 打印构建版本 |
 | `warden-server help` | 已实现 | 打印命令列表 |
@@ -37,7 +38,7 @@
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 成功；`doctor`/`verify`/`restore`/`drill` 的所有硬性检查通过 |
+| `0` | 成功；`doctor`/`check`/`verify`/`restore`/`drill` 的所有硬性检查通过 |
 | `1` | 命令失败或检查未通过；stderr 给出原因 |
 | `2` | 用法错误（缺参数、缺必填 flag、未知 flag、未知命令、多余参数） |
 
@@ -52,7 +53,7 @@
 | 服务配置 | `/etc/certwarden/server.yaml` | `serve`/`doctor` 使用 |
 | 备份目录 | `/var/backups/certwarden` | 定时备份与升级前备份 |
 
-除 `doctor` 外，`--master-key` 没有默认值。不传时 `verify`/`restore-drill` 会失败（`restore-drill` 可用 `--skip-key-check` 显式降级为跳过私钥检查）；`restore` 会降级为跳过私钥检查并打印警告。生产恢复演练必须传 master key。
+`check` 不读取 master key，也不需要配置文件或备份目录。除 `doctor`/`check` 外，`--master-key` 没有默认值。不传时 `verify`/`restore-drill` 会失败（`restore-drill` 可用 `--skip-key-check` 显式降级为跳过私钥检查）；`restore` 会降级为跳过私钥检查并打印警告。生产恢复演练必须传 master key。
 
 ### 2.3 环境变量
 
@@ -456,7 +457,74 @@ warden-server audit \
 Admin socket 也提供同一份数据：`GET /v1/admin/audit?since=<RFC3339>&until=<RFC3339>&action=<A>&actor=<A>&target=<T>&limit=<N>`。
 请求头 `X-Admin-Actor` 会写入 actor（默认 `admin`），`X-Request-ID` 会随记录保存。
 
-## 11. 服务端分发与节点 agent
+## 11. 巡检健康报告（check）
+
+```text
+warden-server check [--data-dir DIR] [--db PATH] [--json]
+                    [--warn-days N] [--critical-days N] [--renewal-window DURATION]
+                    [--stale-agent DURATION] [--overdue-grace DURATION]
+                    [--disk-min-free SIZE] [--disk-warn-free SIZE]
+```
+
+`check` 是 `doctor` 的只读巡检补充：不需要 master key、备份目录或运行中的 `serve`，直接读取
+SQLite 并输出 on-call 需要的第一屏健康信息。它不会创建数据库或写入业务数据。
+
+| Flag | 默认 | 说明 |
+|---|---|---|
+| `--data-dir` | `/var/lib/certwarden` | 数据目录；数据库默认取自 `<data-dir>/certwarden.db` |
+| `--db` | 空 | 显式数据库路径，优先于 `--data-dir` |
+| `--warn-days` | `14` | active 证书在 N 天内到期时 WARN（与 Prometheus L2 一致） |
+| `--critical-days` | `3` | active 证书在 N 天内到期时 FAIL（与 Prometheus L3 一致） |
+| `--renewal-window` | `24h` | 统计续期结果的回溯窗口 |
+| `--stale-agent` | `15m` | active agent 超过该时长未上报时 WARN |
+| `--overdue-grace` | `1h` | 已到调度时间但未完成的续期超过该宽限期时 WARN |
+| `--disk-min-free` | `512MiB` | 可用空间低于该值时 FAIL |
+| `--disk-warn-free` | `2GiB` | 可用空间低于该值时 WARN |
+| `--json` | `false` | 输出结构化报告（checks + summary） |
+
+检查项与退出码：
+
+| 检查 | FAIL | WARN |
+|---|---|---|
+| `database` | 数据库缺失、无法打开、`integrity_check`/外键失败、schema 读取失败 | — |
+| `certificates` | 有 active 证书已过期，或有 active 证书在 `--critical-days` 内到期 | 有 active 证书在 `--warn-days` 内到期；无任何证书 |
+| `renewals` | 窗口内失败 ≥ 3 次 | 窗口内失败 1–2 次；有超过 `--overdue-grace` 的 scheduled/running 续期 |
+| `agents` | — | 有 active agent 超过 `--stale-agent` 未上报 |
+| `disk` | 可用空间 < `--disk-min-free` | 可用空间 < `--disk-warn-free` |
+
+```bash
+# 每日巡检
+sudo warden-server check --data-dir /var/lib/certwarden
+
+# 发布冻结前收紧到期窗口
+sudo warden-server check --warn-days 30 --critical-days 7
+
+# 交给监控 sidecar / 工单系统
+sudo warden-server check --data-dir /var/lib/certwarden --json
+```
+
+```json
+{
+  "ok": true,
+  "generated_at": "2026-12-13T08:00:00Z",
+  "database": "/var/lib/certwarden/certwarden.db",
+  "checks": [
+    {"name": "database", "status": "pass", "detail": "schema 8，integrity ok"},
+    {"name": "certificates", "status": "pass", "detail": "active=42 revoked=0 expired=0，无临期证书"}
+  ],
+  "summary": {
+    "certificates": {"total": 42, "active": 42, "revoked": 0, "expired": 0, "expiring_warn": 0, "expiring_critical": 0, "overdue": 0},
+    "renewals": {"window": "24h0m0s", "total": 1, "succeeded": 1, "failed": 0, "scheduled": 0, "running": 0, "overdue": 0},
+    "agents": {"total": 3, "active": 3, "stale": 0, "revoked": 0}
+  }
+}
+```
+
+`check` 只读本地数据库，远程指标与告警阈值仍以 Prometheus 规则为准；两者使用相同的
+14 天/3 天到期梯度和 15 分钟 agent 失联窗口，便于巡检结果与告警对齐。[WARN] 行不影响退出码，
+[FAIL] 行返回 1。
+
+## 12. 服务端分发与节点 agent
 
 `warden-server serve` 启动两个监听：
 
@@ -529,7 +597,7 @@ curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
 仍未接线：dashboard 发布，以及 `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`
 管理命令（当前返回 `not implemented`）。审计查询已同时提供 admin API 与 `warden-server audit`。
 
-## 12. 排障速查
+## 13. 排障速查
 
 ```bash
 # 当前版本与路径

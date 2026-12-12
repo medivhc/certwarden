@@ -109,6 +109,8 @@ warden-server drill --json | grep -E '"metrics"|"status"'
 | `CertwardenRenewalFailureRecent` | L1 | info | renewal-failure | 6h 内失败过，但 1h 内无新增 | 确认已恢复/观察下个窗口 |
 | `CertwardenRenewalFailure` | L2 | warning | renewal-failure | 1h 内至少 1 次失败，且 6h 内 < 3 次 | `docs/DEPLOY.md` §5.5 |
 | `CertwardenRenewalFailureRepeated` | L3 | critical | renewal-failure | 6h 内至少 3 次续期失败 | ACME/DNS/网络 |
+| `CertwardenRenewalStalled` | L3 | critical | renewal-failure | 有证书剩余 < 7 天，但 24h 内没有任何续期尝试 | [`RUNBOOK.md` §4](../../docs/RUNBOOK.md#4-证书续期与监控) |
+| `CertwardenRenewalStorm` | L2 | warning | renewal-failure | 10m 内尝试 > 20 次且超过活跃证书数的 10% | [`RUNBOOK.md` §6.4](../../docs/RUNBOOK.md#64-并发续期风暴) |
 | `CertwardenOrderFailures` | L2 | warning | acme-orders | 1h 内失败订单 | ACME 订单日志 |
 | `CertwardenACMFallback` | L2 | warning | acme-fallback | 15m 内发生 CA 切换 | 主 CA 状态/网络/rate limit |
 | `CertwardenACMECircuitOpen` | L2 | warning | acme-degraded | 15m 内有 CA 被熔断跳过 | 主 CA 恢复/`acme.failover` 配置 |
@@ -123,6 +125,10 @@ warden-server drill --json | grep -E '"metrics"|"status"'
 `scenario=capacity` 的三条容量告警独立于三级主线：它们只在规模或扫描耗时越线时提示，
 不参与证书到期/续期失败/服务不可用的抑制链，阈值来自 p20 容量基准，
 处置与复测命令见 [`../../docs/RUNBOOK.md` §7](../../docs/RUNBOOK.md#7-容量与规模)。
+
+`CertwardenRenewalStalled` 与 `CertwardenRenewalStorm` 是续期**异常**信号，补充只看失败次数的
+盲区：前者发现“有临期证书但调度器完全没尝试续期”，后者发现重试/重复调度导致的尝试量放大。
+两者仍归入 `scenario=renewal-failure`，与失败告警共享 L1/L2/L3 升级与抑制链。
 
 告警只负责发现问题；证书到期、续期失败和恢复演练的处置步骤见 [`../../docs/DEPLOY.md`](../../docs/DEPLOY.md)。
 

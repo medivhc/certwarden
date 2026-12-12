@@ -7,7 +7,7 @@
 
 > **第一次使用？** 从 [`docs/QUICKSTART.md`](docs/QUICKSTART.md) 开始（5 分钟、无需 root）；常见问题见 [`docs/FAQ.md`](docs/FAQ.md)。
 >
-> **实现状态**：正式版 **`v1.0.0`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket，配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker（真实 HTTP-01/DNS-01）；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。`warden-agent` 支持 Linux、Windows 原生服务与 Android/Termux（见 [`docs/PLATFORMS.md`](docs/PLATFORMS.md)）；`warden-server` 只交付 Linux。dashboard 发布仍待接线；真实公网 ACME/DNS 请按 [`docs/REAL-ACME-SMOKE.md`](docs/REAL-ACME-SMOKE.md) 在 staging 验收，并以 release notes 为准。
+> **实现状态**：正式版 **`v1.0.0`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket，配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker（真实 HTTP-01/DNS-01）；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`check`、`drill`、`alert-test`、`audit`、`version`、`help` 已实现。`warden-agent` 支持 Linux、Windows 原生服务与 Android/Termux（见 [`docs/PLATFORMS.md`](docs/PLATFORMS.md)）；`warden-server` 只交付 Linux。dashboard 发布仍待接线；真实公网 ACME/DNS 请按 [`docs/REAL-ACME-SMOKE.md`](docs/REAL-ACME-SMOKE.md) 在 staging 验收，并以 release notes 为准。
 
 ## 设计目标
 
@@ -111,6 +111,9 @@ warden-server verify --data-dir /var/lib/certwarden --master-key /etc/certwarden
 
 # 安装后自检
 warden-server doctor --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
+
+# 巡检健康报告（只读；数据库/到期/续期/agent/磁盘）
+warden-server check --data-dir /var/lib/certwarden
 
 # 全链路演练（不碰生产数据）
 warden-server drill
@@ -242,7 +245,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | `badNonce` / 证书 `not yet valid` | `date -u`、`timedatectl` | 恢复 NTP 后重试；演练见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md) |
 
 完整排障表、证据收集命令与危险操作边界见 [`docs/FAQ.md`](docs/FAQ.md)、
-[`docs/CLI.md`](docs/CLI.md) §11 和 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+[`docs/CLI.md`](docs/CLI.md) §12 和 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 
 ## 文档
 
