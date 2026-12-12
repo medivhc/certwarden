@@ -169,13 +169,14 @@ warden-agent run -h
 ## 4. 证书全链路演练（drill）
 
 ```text
-warden-server drill [--work-dir DIR] [--domain NAME] [--keep] [--json]
+warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N] [--keep] [--json]
 ```
 
 | Flag | 默认 | 说明 |
 |---|---|---|
 | `--work-dir` | 临时目录 | 存放 data、backup、restored；显式指定时永不自动删除 |
 | `--domain` | `drill.certwarden.internal` | 演练证书主域名，自动附加 `www.` |
+| `--renewals` | `1` | 模拟到期后的续期/轮换轮数；每轮版本 +1 |
 | `--keep` | `false` | 保留自动创建的临时目录 |
 | `--json` | `false` | 输出机器可读报告 |
 
@@ -184,7 +185,8 @@ warden-server drill [--work-dir DIR] [--domain NAME] [--keep] [--json]
 1. 生成/复用 master key；
 2. 初始化 SQLite schema；
 3. 用**本地临时 CA**签发一张 5 天期证书；
-4. 用真实续期调度器把证书续到 90 天；
+4. 把调度器时钟推进到续期窗口，执行 N 轮到到期续期；每轮先断言证书已到期/进入窗口，
+   再要求版本 +1，并以模拟时间延长新证书的 `NotAfter`；
 5. 渲染 `/metrics` 文本并确认续期/到期序列存在；
 6. 生成备份；
 7. 恢复到第二目录；
@@ -203,7 +205,13 @@ warden-server drill --work-dir /var/tmp/certwarden-drill --keep
 warden-server drill --json
 ```
 
-JSON 关键字段：`ok`、`steps[]`（`name`/`status`/`duration_ms`/`detail`）、`certificate_id`、`initial_version`、`renewed_version`、`backup_files`、`restored_certificates`、`kept`、`errors[]`。
+JSON 关键字段：`ok`、`steps[]`（`name`/`status`/`duration_ms`/`detail`）、`certificate_id`、
+`initial_version`、`renewed_version`、`renewals`、`initial_not_after`、`renewed_not_after`、
+`simulated_at`、`renewed_due_at`、`renew_before_hours`、`backup_files`、
+`restored_certificates`、`kept`、`errors[]`。到期模拟与报告说明见 [`drill.md`](drill.md)。
+
+并行轮换演练用 `deploy/rotation-drill.sh --workers 4 --renewals 3`（或 `make rotation-drill`），
+汇总结果写入 `dist/rotation-<UTC>/rotation-report.{json,md}`。
 
 一键“部署 + 演练”：
 

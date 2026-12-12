@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestRunMultipleRenewalRounds(t *testing.T) {
@@ -31,6 +32,21 @@ func TestRunMultipleRenewalRounds(t *testing.T) {
 	}
 	if !report.RenewedNotAfter.After(report.InitialNotAfter) {
 		t.Fatalf("renewed expiry %s is not after initial %s", report.RenewedNotAfter, report.InitialNotAfter)
+	}
+	if report.SimulatedAt.IsZero() {
+		t.Fatal("report did not record the simulated clock")
+	}
+	if !report.SimulatedAt.After(report.InitialNotAfter) {
+		t.Fatalf("simulated clock %s never passed the initial expiry %s", report.SimulatedAt, report.InitialNotAfter)
+	}
+	if !report.SimulatedAt.Before(report.RenewedNotAfter) {
+		t.Fatalf("simulated clock %s is after the renewed expiry %s", report.SimulatedAt, report.RenewedNotAfter)
+	}
+	if want := int(renewBefore / time.Hour); report.RenewBeforeHours != want {
+		t.Fatalf("renew_before_hours = %d, want %d", report.RenewBeforeHours, want)
+	}
+	if !report.RenewedDueAt.Equal(report.RenewedNotAfter.Add(-renewBefore)) {
+		t.Fatalf("renewed_due_at = %s, want %s", report.RenewedDueAt, report.RenewedNotAfter.Add(-renewBefore))
 	}
 	// Every round must leave an encrypted key and no plaintext private key.
 	if matches, err := filepath.Glob(filepath.Join(report.DataDir, "certs", "*", "*", "privkey.pem")); err != nil {

@@ -11,7 +11,7 @@ func TestRotationDrillScriptAndWiring(t *testing.T) {
 	script := requireExecutable(t, "deploy/rotation-drill.sh")
 	for _, want := range []string{
 		"drill --work-dir", "--renewals", "rotation-report.json", "rotation-report.md",
-		"privkey.pem.enc", "total_rotations",
+		"privkey.pem.enc", "total_rotations", "simulated_at", "expiry_simulated",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("rotation-drill.sh is missing %q", want)
@@ -22,6 +22,17 @@ func TestRotationDrillScriptAndWiring(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, "internal/drill/drill.go"), "Renewals int") {
 		t.Error("drill options do not expose Renewals")
+	}
+	for _, want := range []string{"SimulatedAt", "RenewedDueAt", "RenewBeforeHours"} {
+		if !strings.Contains(readFile(t, "internal/drill/drill.go"), want) {
+			t.Errorf("drill report is missing %s", want)
+		}
+	}
+	drillDoc := readFile(t, "docs/drill.md")
+	for _, want := range []string{"到期模拟", "rotation-drill.sh", "expiry_simulated", "simulated_at"} {
+		if !strings.Contains(drillDoc, want) {
+			t.Errorf("docs/drill.md is missing %q", want)
+		}
 	}
 	makefile := readFile(t, "Makefile")
 	if !strings.Contains(makefile, "rotation-drill:") {

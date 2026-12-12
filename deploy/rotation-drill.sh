@@ -116,6 +116,11 @@ json_escape() {
 	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g'
 }
 
+json_string() {
+	local key=$1 file=$2
+	sed -n "s/.*\"$key\": \"\\([^\"]*\\)\".*/\\1/p" "$file" | head -1
+}
+
 now_ms() {
 	local n
 	n=$(date +%s%N 2>/dev/null || true)
@@ -179,6 +184,7 @@ done
 worker_json=()
 ok=true
 total_rotations=0
+all_expiry_simulated=true
 for i in $(seq 1 "$workers"); do
 	dir="$work/worker-$i"
 	report="$dir/report.json"
@@ -188,6 +194,11 @@ for i in $(seq 1 "$workers"); do
 	initial=""
 	final=""
 	rounds=""
+	initial_not_after=""
+	renewed_not_after=""
+	simulated_at=""
+	renew_before_hours=""
+	expiry_simulated=false
 	if [ ! -s "$report" ]; then
 		status=failed
 		detail="missing JSON report"
@@ -199,15 +210,28 @@ for i in $(seq 1 "$workers"); do
 		initial=$(sed -n 's/.*"initial_version": \([0-9][0-9]*\).*/\1/p' "$report" | head -1)
 		final=$(sed -n 's/.*"renewed_version": \([0-9][0-9]*\).*/\1/p' "$report" | head -1)
 		rounds=$(sed -n 's/.*"renewals": \([0-9][0-9]*\).*/\1/p' "$report" | head -1)
+		initial_not_after=$(json_string initial_not_after "$report")
+		renewed_not_after=$(json_string renewed_not_after "$report")
+		simulated_at=$(json_string simulated_at "$report")
+		renew_before_hours=$(sed -n 's/.*"renew_before_hours": \([0-9][0-9]*\).*/\1/p' "$report" | head -1)
 		if [ -z "$initial" ] || [ -z "$final" ] || [ -z "$rounds" ]; then
 			status=failed
 			detail="report is missing version fields"
+		elif [ -z "$initial_not_after" ] || [ -z "$renewed_not_after" ] || [ -z "$simulated_at" ] || [ -z "$renew_before_hours" ]; then
+			status=failed
+			detail="report is missing expiry simulation fields"
 		elif [ "$rounds" -ne "$renewals" ]; then
 			status=failed
 			detail="renewals=$rounds, want $renewals"
 		elif [ "$final" -ne $((initial + renewals)) ]; then
 			status=failed
 			detail="version $initial -> $final, want $((initial + renewals))"
+		elif [[ ! "$renewed_not_after" > "$initial_not_after" ]]; then
+			status=failed
+			detail="NotAfter did not move forward: $initial_not_after -> $renewed_not_after"
+		elif [[ ! "$simulated_at" < "$renewed_not_after" ]]; then
+			status=failed
+			detail="simulated clock $simulated_at is not before renewed NotAfter $renewed_not_after"
 		elif [ -z "$(find "$dir" -name 'privkey.pem.enc' -print -quit)" ]; then
 			status=failed
 			detail="no encrypted private key written"
@@ -216,12 +240,14 @@ for i in $(seq 1 "$workers"); do
 			detail="plaintext privkey.pem written"
 		else
 			total_rotations=$((total_rotations + rounds))
-			detail="v$initial -> v$final ($rounds rounds), encrypted key"
+			expiry_simulated=true
+			detail="v$initial -> v$final ($rounds rounds), NotAfter extended, encrypted key"
 		fi
 	fi
 	[ "$status" = ok ] || ok=false
+	[ "$expiry_simulated" = true ] || all_expiry_simulated=false
 	worker_status+=("$status")
-	worker_json+=("{\"worker\": $i, \"domain\": \"$(json_escape "$domain")\", \"status\": \"$status\", \"initial_version\": ${initial:-0}, \"renewed_version\": ${final:-0}, \"renewals\": ${rounds:-0}, \"detail\": \"$(json_escape "$detail")\"}")
+	worker_json+=("{\"worker\": $i, \"domain\": \"$(json_escape "$domain")\", \"status\": \"$status\", \"initial_version\": ${initial:-0}, \"renewed_version\": ${final:-0}, \"renewals\": ${rounds:-0}, \"expiry_simulated\": $expiry_simulated, \"initial_not_after\": \"$(json_escape "$initial_not_after")\", \"renewed_not_after\": \"$(json_escape "$renewed_not_after")\", \"simulated_at\": \"$(json_escape "$simulated_at")\", \"renew_before_hours\": ${renew_before_hours:-0}, \"detail\": \"$(json_escape "$detail")\"}")
 done
 [ "$failures" -eq 0 ] || ok=false
 finished_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -238,6 +264,7 @@ duration_ms=$(( $(now_ms) - started_ms ))
 	printf '  "workers": %s,\n' "$workers"
 	printf '  "renewals_per_worker": %s,\n' "$renewals"
 	printf '  "total_rotations": %s,\n' "$total_rotations"
+	printf '  "expiry_simulated": %s,\n' "$all_expiry_simulated"
 	printf '  "ok": %s,\n' "$ok"
 	printf '  "work_dir": "%s",\n' "$(json_escape "$work")"
 	printf '  "report_dir": "%s",\n' "$(json_escape "$report_dir")"
@@ -257,25 +284,33 @@ mv "$json_report.tmp" "$json_report"
 	printf -- '- workers: %s\n' "$workers"
 	printf -- '- renewals per worker: %s\n' "$renewals"
 	printf -- '- total rotations: %s\n' "$total_rotations"
+	printf -- '- expiry simulation: **%s**\n' "$([ "$all_expiry_simulated" = true ] && echo PASS || echo FAIL)"
 	printf -- '- started: `%s`\n' "$started_at"
 	printf -- '- finished: `%s`\n' "$finished_at"
 	printf -- '- result: **%s**\n\n' "$([ "$ok" = true ] && echo PASS || echo FAIL)"
-	printf '| worker | domain | status | version | renewals | detail |\n'
-	printf '|---|---|---|---|---|---|\n'
+	printf '| worker | domain | status | version | renewals | simulated at | NotAfter (initial -> renewed) | detail |\n'
+	printf '|---|---|---|---|---|---|---|---|\n'
 	for i in $(seq 1 "$workers"); do
 		dir="$work/worker-$i"
 		domain=${worker_names[$((i - 1))]}
 		initial=""
 		final=""
 		rounds=""
+		initial_not_after=""
+		renewed_not_after=""
+		simulated_at=""
 		if [ -s "$dir/report.json" ]; then
 			initial=$(sed -n 's/.*"initial_version": \([0-9][0-9]*\).*/\1/p' "$dir/report.json" | head -1)
 			final=$(sed -n 's/.*"renewed_version": \([0-9][0-9]*\).*/\1/p' "$dir/report.json" | head -1)
 			rounds=$(sed -n 's/.*"renewals": \([0-9][0-9]*\).*/\1/p' "$dir/report.json" | head -1)
+			initial_not_after=$(json_string initial_not_after "$dir/report.json")
+			renewed_not_after=$(json_string renewed_not_after "$dir/report.json")
+			simulated_at=$(json_string simulated_at "$dir/report.json")
 		fi
-		printf '| %s | `%s` | %s | %s -> %s | %s | %s |\n' \
+		printf '| %s | `%s` | %s | %s -> %s | %s | %s | %s -> %s | %s |\n' \
 			"$i" "$domain" "${worker_status[$((i - 1))]:-unknown}" \
 			"${initial:-?}" "${final:-?}" "${rounds:-?}" \
+			"${simulated_at:-?}" "${initial_not_after:-?}" "${renewed_not_after:-?}" \
 			"$([ -s "$dir/report.err" ] && head -c 120 "$dir/report.err" | tr '\n' ' ' || echo '-')"
 	done
 	printf '\nArtifacts: `%s`\n' "$work"
