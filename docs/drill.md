@@ -28,6 +28,12 @@ deploy/rotation-drill.sh --dry-run
 首次运行会按 `VERSION` 构建 `warden-server`，之后复用同一构建方式。脚本退出码为 `0`
 表示全部 worker 和断言通过。
 
+演练脚本是幂等的：`deploy/drill.sh --stage DIR` 每次写入
+`DIR/var/lib/certwarden-drill/run-<UTC>`，`rotation-drill.sh --work-dir DIR` 每次写入
+`DIR/run-<UTC>`，`recovery-drill.sh --work-dir DIR` 每次写入 `seed-<UTC>`/`restored-<UTC>`。
+用同一目录重跑不会复用上一次的 data、worker 或半成品证书状态，适合 CI/cron 重试；旧目录保留
+便于对比失败现场。
+
 ## 2. 到期模拟机制
 
 `drill` 不等待真实时间，而是推进 renewal scheduler 的模拟时钟：
@@ -88,6 +94,7 @@ deploy/rotation-drill.sh [--workers N] [--renewals N] [--ca-pool N] \
   轮换与降级；单 CA 场景可显式传 `--ca-pool 1 --fail-ca-round 0`；
 - 默认报告目录为 `dist/rotation-<UTC>/`，包含 `rotation-report.json` 与
   `rotation-report.md`；
+- `--work-dir DIR` 下每次运行新建 `run-<UTC>/`，复跑不会把上一次的 worker 数据/证书版本带进来；
 - `--json` 把汇总 JSON 打到 stdout，适合 CI 或后续处理；
 - `--keep` 保留自动创建的临时工作目录，便于检查证书版本与私钥加密状态；
 - `--dry-run` 仍执行构建、全部 worker、断言和报告生成，但强制使用一次性工作/报告目录，

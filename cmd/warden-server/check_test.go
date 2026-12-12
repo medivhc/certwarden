@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/pkg/protocol"
@@ -249,3 +250,101 @@ func assertCheckStatus(t *testing.T, report *checkReport, name, want string) {
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
+
+func TestCheckThresholdsFromRules(t *testing.T) {
+	cases := []struct {
+		name           string
+		rules          []alerts.Rule
+		warn, critical int
+	}{
+		{
+			name:     "default server ladder",
+			rules:    alerts.DefaultRules(),
+			warn:     30,
+			critical: 7,
+		},
+		{
+			name: "prometheus ladder",
+			rules: []alerts.Rule{
+				{Name: "expiring-30d", DaysBefore: 30, Severity: alerts.SeverityInfo},
+				{Name: "expiring-14d", DaysBefore: 14, Severity: alerts.SeverityWarning},
+				{Name: "expiring-3d", DaysBefore: 3, Severity: alerts.SeverityCritical},
+			},
+			warn:     30,
+			critical: 3,
+		},
+		{
+			name:     "single critical rule",
+			rules:    []alerts.Rule{{Name: "expiring-3d", DaysBefore: 3, Severity: alerts.SeverityCritical}},
+			warn:     3,
+			critical: 3,
+		},
+		{
+			name: "critical wider than warning",
+			rules: []alerts.Rule{
+				{Name: "early-info", DaysBefore: 3, Severity: alerts.SeverityInfo},
+				{Name: "late-critical", DaysBefore: 7, Severity: alerts.SeverityCritical},
+			},
+			warn:     7,
+			critical: 7,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			warn, critical, err := checkThresholdsFromRules(tc.rules)
+			if err != nil {
+				t.Fatalf("checkThresholdsFromRules: %v", err)
+			}
+			if warn != tc.warn || critical != tc.critical {
+				t.Fatalf("thresholds = %d/%d, want %d/%d", warn, critical, tc.warn, tc.critical)
+			}
+		})
+	}
+
+	if _, _, err := checkThresholdsFromRules(nil); err == nil {
+		t.Fatal("empty rules were accepted")
+	}
+	if _, _, err := checkThresholdsFromRules([]alerts.Rule{{Name: "info-only", DaysBefore: 30, Severity: alerts.SeverityInfo}}); err == nil {
+		t.Fatal("ladder without a critical tier was accepted")
+	}
+}
+
+func TestResolveCheckThresholdsUsesRulesFileAndExplicitOverrides(t *testing.T) {
+	dir := t.TempDir()
+	rulesPath := filepath.Join(dir, "alert-rules.yaml")
+	rules := []alerts.Rule{
+		{Name: "expiring-45d", DaysBefore: 45, Severity: alerts.SeverityInfo},
+		{Name: "expiring-10d", DaysBefore: 10, Severity: alerts.SeverityCritical},
+	}
+	if err := alerts.SaveRulesFile(rulesPath, rules); err != nil {
+		t.Fatalf("SaveRulesFile: %v", err)
+	}
+
+	warn, critical, err := resolveCheckThresholds(rulesPath, 14, 3, false, false)
+	if err != nil {
+		t.Fatalf("resolveCheckThresholds: %v", err)
+	}
+	if warn != 45 || critical != 10 {
+		t.Fatalf("derived thresholds = %d/%d, want 45/10", warn, critical)
+	}
+
+	warn, critical, err = resolveCheckThresholds(rulesPath, 21, 3, true, false)
+	if err != nil {
+		t.Fatalf("resolveCheckThresholds with override: %v", err)
+	}
+	if warn != 21 || critical != 10 {
+		t.Fatalf("override thresholds = %d/%d, want 21/10", warn, critical)
+	}
+
+	warn, critical, err = resolveCheckThresholds("", 14, 3, false, false)
+	if err != nil {
+		t.Fatalf("resolveCheckThresholds without rules: %v", err)
+	}
+	if warn != 14 || critical != 3 {
+		t.Fatalf("default thresholds = %d/%d, want 14/3", warn, critical)
+	}
+
+	if _, _, err := resolveCheckThresholds(filepath.Join(dir, "missing.yaml"), 14, 3, false, false); err == nil {
+		t.Fatal("missing rules file was accepted")
+	}
+}

@@ -12,7 +12,13 @@
 
 - 新增 `warden-server check` 只读巡检命令：直接读取 SQLite，输出数据库完整性、证书到期
   分级、续期失败/超期、agent 失联与磁盘余量的健康报告，支持 `--json` 和可调阈值；
-  [FAIL] 退出非零、[WARN] 仅提示，不需要 master key 或运行中的 `serve`。
+  [FAIL] 退出非零、[WARN] 仅提示，不需要 master key 或运行中的 `serve`。新增
+  `--rules-file`，可复用 `alerts.rules_file` 的到期分级（最宽非 critical 档作为 WARN、
+  最宽 critical 档作为 FAIL），让巡检与 webhook 告警使用同一套可配置阈值。
+- 演练脚本幂等化：`deploy/drill.sh`、`deploy/rotation-drill.sh`、`deploy/recovery-drill.sh`
+  每次在 `--stage`/`--work-dir` 下创建新的 `run-<UTC>`（恢复演练为
+  `seed-<UTC>`/`restored-<UTC>`）子目录，同一目录重跑不会复用上一次的 data/worker 状态；
+  `RUNBOOK.md` 补充幂等约定。
 - Prometheus 规则补充续期异常覆盖：`CertwardenRenewalStalled`（临期证书但 24h 无续期
   尝试）和 `CertwardenRenewalStorm`（尝试量相对活跃证书数异常放大），与到期/失败规则
   共享三级升级链；[`docs/MONITORING.md`](docs/MONITORING.md)、

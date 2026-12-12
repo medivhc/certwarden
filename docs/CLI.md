@@ -171,7 +171,8 @@ warden-agent run -h
 ## 4. 证书全链路演练（drill）
 
 ```text
-warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N] [--keep] [--json]
+warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N]
+                    [--ca-pool N] [--fail-ca-round N] [--keep] [--json]
 ```
 
 | Flag | 默认 | 说明 |
@@ -179,6 +180,8 @@ warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N] [--keep] [--
 | `--work-dir` | 临时目录 | 存放 data、backup、restored；显式指定时永不自动删除 |
 | `--domain` | `drill.certwarden.internal` | 演练证书主域名，自动附加 `www.` |
 | `--renewals` | `1` | 模拟到期后的续期/轮换轮数；每轮版本 +1 |
+| `--ca-pool` | `1` | 轮换使用的临时 CA 池大小；`>=2` 时覆盖多 CA 轮换 |
+| `--fail-ca-round` | `0` | 指定 1-based 轮次让主 CA 失败一次以验证降级（要求 `--ca-pool >= 2`） |
 | `--keep` | `false` | 保留自动创建的临时目录 |
 | `--json` | `false` | 输出机器可读报告 |
 
@@ -414,7 +417,7 @@ warden-server alert-test --url http://127.0.0.1:18080/hook \
   --scenario renewal-storm --repeat 20 --concurrency 4
 ```
 
-`--header` 可重复。`--scenario` 取 `renewal`（默认）、`ca-disconnect`、`disk-full`、`clock-skew`、
+`--header` 可重复。`--scenario` 取 `renewal`（默认）、`expiry`、`ca-disconnect`、`disk-full`、`clock-skew`、
 `renewal-storm`；显式 `--type/--severity/--title/--message/--error/--days-left` 会覆盖场景字段。
 `--repeat`/`--concurrency` 只能配合 `--url` 使用；批量事件的证书/续期 ID 自动追加序号，便于验证接收端
 去重与队列。发送成功输出 `alert-test: webhook delivered`（批量时为 `delivered N alerts`）；
@@ -461,7 +464,8 @@ Admin socket 也提供同一份数据：`GET /v1/admin/audit?since=<RFC3339>&unt
 
 ```text
 warden-server check [--data-dir DIR] [--db PATH] [--json]
-                    [--warn-days N] [--critical-days N] [--renewal-window DURATION]
+                    [--rules-file PATH] [--warn-days N] [--critical-days N]
+                    [--renewal-window DURATION]
                     [--stale-agent DURATION] [--overdue-grace DURATION]
                     [--disk-min-free SIZE] [--disk-warn-free SIZE]
 ```
@@ -473,8 +477,9 @@ SQLite 并输出 on-call 需要的第一屏健康信息。它不会创建数据�
 |---|---|---|
 | `--data-dir` | `/var/lib/certwarden` | 数据目录；数据库默认取自 `<data-dir>/certwarden.db` |
 | `--db` | 空 | 显式数据库路径，优先于 `--data-dir` |
-| `--warn-days` | `14` | active 证书在 N 天内到期时 WARN（与 Prometheus L2 一致） |
-| `--critical-days` | `3` | active 证书在 N 天内到期时 FAIL（与 Prometheus L3 一致） |
+| `--rules-file` | 空 | 读取与 `alerts.rules_file` 相同的到期分级 YAML；最宽的非 critical 档作为 `--warn-days`，最宽的 critical 档作为 `--critical-days` |
+| `--warn-days` | `14` | active 证书在 N 天内到期时 WARN（与 Prometheus L2 一致）；显式设置时覆盖 `--rules-file` 推导值 |
+| `--critical-days` | `3` | active 证书在 N 天内到期时 FAIL（与 Prometheus L3 一致）；显式设置时覆盖 `--rules-file` 推导值 |
 | `--renewal-window` | `24h` | 统计续期结果的回溯窗口 |
 | `--stale-agent` | `15m` | active agent 超过该时长未上报时 WARN |
 | `--overdue-grace` | `1h` | 已到调度时间但未完成的续期超过该宽限期时 WARN |
@@ -496,7 +501,11 @@ SQLite 并输出 on-call 需要的第一屏健康信息。它不会创建数据�
 # 每日巡检
 sudo warden-server check --data-dir /var/lib/certwarden
 
-# 发布冻结前收紧到期窗口
+# 复用服务端告警分级文件，巡检和 webhook 使用同一套阈值
+sudo warden-server check --data-dir /var/lib/certwarden \
+  --rules-file /etc/certwarden/alert-rules.yaml
+
+# 发布冻结前提前预警、提前判定 FAIL
 sudo warden-server check --warn-days 30 --critical-days 7
 
 # 交给监控 sidecar / 工单系统
@@ -520,9 +529,10 @@ sudo warden-server check --data-dir /var/lib/certwarden --json
 }
 ```
 
-`check` 只读本地数据库，远程指标与告警阈值仍以 Prometheus 规则为准；两者使用相同的
-14 天/3 天到期梯度和 15 分钟 agent 失联窗口，便于巡检结果与告警对齐。[WARN] 行不影响退出码，
-[FAIL] 行返回 1。
+`check` 只读本地数据库，默认使用与 Prometheus 规则一致的 14 天/3 天到期梯度和 15 分钟
+agent 失联窗口；传入 `--rules-file` 时改用服务端 `alerts.rules_file` 的同一套分级，便于巡检
+结果与 webhook 告警对齐。显式 `--warn-days`/`--critical-days` 仍可覆盖文件推导值。[WARN] 行
+不影响退出码，[FAIL] 行返回 1。
 
 ## 12. 服务端分发与节点 agent
 

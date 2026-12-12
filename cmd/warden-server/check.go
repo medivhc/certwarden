@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/cliui"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
@@ -103,6 +105,7 @@ func runCheckUI(ui *cliui.UI, args []string) error {
 	dbPath := fs.String("db", "", "explicit database path (default: <data-dir>/certwarden.db)")
 	warnDays := fs.Int("warn-days", defaultCheckWarnDays, "warn when an active certificate expires within this many days")
 	criticalDays := fs.Int("critical-days", defaultCheckCriticalDays, "fail when an active certificate expires within this many days")
+	rulesFile := fs.String("rules-file", "", "load expiry thresholds from an alerts rule YAML (same format as alerts.rules_file)")
 	renewalWindow := fs.Duration("renewal-window", defaultCheckRenewalWindow, "lookback window for renewal outcomes")
 	staleAgent := fs.Duration("stale-agent", defaultCheckStaleAgent, "warn when an active agent has not reported for this long")
 	overdueGrace := fs.Duration("overdue-grace", defaultCheckOverdueGrace, "grace period before a due renewal is reported as overdue")
@@ -115,6 +118,13 @@ func runCheckUI(ui *cliui.UI, args []string) error {
 	if fs.NArg() > 0 {
 		return unexpectedArgs("check", fs.Args())
 	}
+	visited := make(map[string]bool)
+	fs.Visit(func(flag *flag.Flag) { visited[flag.Name] = true })
+	resolvedWarn, resolvedCritical, err := resolveCheckThresholds(*rulesFile, *warnDays, *criticalDays, visited["warn-days"], visited["critical-days"])
+	if err != nil {
+		return usageErrHint("point --rules-file at the same YAML used by alerts.rules_file", "%v", err)
+	}
+	*warnDays, *criticalDays = resolvedWarn, resolvedCritical
 	if *warnDays < 1 || *criticalDays < 1 {
 		return usageErrHint("use positive day counts, for example --warn-days 14 --critical-days 3",
 			"check: --warn-days and --critical-days must be at least 1")
@@ -162,6 +172,69 @@ func runCheckUI(ui *cliui.UI, args []string) error {
 			"fix the [FAIL] rows above; [WARN] rows are advisory")
 	}
 	return nil
+}
+
+// resolveCheckThresholds turns the shared alerts rule ladder into check's
+// two-level warn/critical thresholds. Explicit --warn-days/--critical-days
+// flags win per field, so operators can use the reviewed alert file as the
+// default and still tighten one tier for a release freeze.
+func resolveCheckThresholds(rulesFile string, warnDays, criticalDays int, warnSet, criticalSet bool) (int, int, error) {
+	if strings.TrimSpace(rulesFile) == "" {
+		return warnDays, criticalDays, nil
+	}
+	rules, err := alerts.LoadRulesFile(rulesFile)
+	if err != nil {
+		return 0, 0, fmt.Errorf("check: --rules-file: %w", err)
+	}
+	derivedWarn, derivedCritical, err := checkThresholdsFromRules(rules)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !warnSet {
+		warnDays = derivedWarn
+	}
+	if !criticalSet {
+		criticalDays = derivedCritical
+	}
+	return warnDays, criticalDays, nil
+}
+
+// checkThresholdsFromRules maps an expiry ladder onto check's two buckets:
+// the widest critical tier is the FAIL boundary, and the widest info/warning
+// tier above it is the WARN boundary. A ladder without a non-critical tier
+// falls back to the widest threshold for both, which keeps check usable for a
+// minimal one-rule configuration.
+func checkThresholdsFromRules(rules []alerts.Rule) (int, int, error) {
+	if len(rules) == 0 {
+		return 0, 0, errors.New("check: --rules-file contains no rules")
+	}
+	widest := 0
+	critical := 0
+	warn := 0
+	for _, rule := range rules {
+		if rule.DaysBefore > widest {
+			widest = rule.DaysBefore
+		}
+		if rule.Severity == alerts.SeverityCritical {
+			if rule.DaysBefore > critical {
+				critical = rule.DaysBefore
+			}
+			continue
+		}
+		if rule.DaysBefore > warn {
+			warn = rule.DaysBefore
+		}
+	}
+	if critical < 1 {
+		return 0, 0, errors.New("check: --rules-file needs at least one critical rule with days_before >= 1")
+	}
+	if warn < critical {
+		warn = widest
+	}
+	if warn < critical {
+		warn = critical
+	}
+	return warn, critical, nil
 }
 
 func collectCheck(opts checkOptions) *checkReport {
@@ -393,8 +466,8 @@ func (r *checkReport) checkCertificateHealth(opts checkOptions) {
 	case s.Overdue > 0:
 		r.fail("certificates", "%d 张 active 证书已过期；检查续期失败与分发状态", s.Overdue)
 	case s.ExpiringCritical > 0:
-		r.fail("certificates", "%d 张 active 证书将在 %d 天内到期（active=%d, 14 天内=%d）",
-			s.ExpiringCritical, opts.CriticalDays, s.Active, s.ExpiringWarn)
+		r.fail("certificates", "%d 张 active 证书将在 %d 天内到期（active=%d, %d 天内=%d）",
+			s.ExpiringCritical, opts.CriticalDays, s.Active, opts.WarnDays, s.ExpiringWarn)
 	case s.ExpiringWarn > 0:
 		r.warn("certificates", "%d 张 active 证书将在 %d 天内到期（active=%d）",
 			s.ExpiringWarn, opts.WarnDays, s.Active)

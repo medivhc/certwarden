@@ -8,7 +8,9 @@
 #   4. verify the restored database, private key, SAN, chain, and validity.
 #
 # The seed phase uses the local-CA `warden-server drill`; no public ACME, DNS
-# credentials, root, systemd, or production data are involved.
+# credentials, root, systemd, or production data are involved. Every invocation
+# creates seed-<UTC>/ and restored-<UTC>/ under --work-dir, so repeating the
+# drill with the same directory does not reuse a previous seed.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -30,7 +32,8 @@ usage() {
 usage: ${0##*/} [options]
 
 options:
-  --work-dir DIR    keep artifacts in DIR (default: temporary, removed on success)
+  --work-dir DIR    keep artifacts in DIR (a new seed-<UTC>/restored-<UTC>
+                    pair per invocation; default: temporary, removed on success)
   --keep            keep an automatically created work directory
   --json            write a machine-readable report to stdout
   --domain NAME     seed certificate name (default: drill.certwarden.internal)
@@ -97,8 +100,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-seed_dir="$work/seed"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
+seed_dir="$work/seed-$stamp"
 restore_dir="$work/restored-$stamp"
 
 say "seeding data with a local CA"

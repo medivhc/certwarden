@@ -12,6 +12,10 @@
 #
 #   build -> N workers (issue -> rotate x R) -> assertions -> JSON/Markdown report
 #
+# Each invocation writes to a fresh run-<UTC> directory under --work-dir (or a
+# temporary root), so rerunning with the same paths is safe: previous worker
+# data and certificates are never replayed.
+#
 # No root, systemd, DNS, public ACME, or network access is required.
 #
 # Usage:
@@ -62,7 +66,8 @@ options:
   --domain-prefix S  certificate name prefix; worker i uses S-<i>
                      (default: rotation.certwarden.internal)
   --binary PATH      prebuilt warden-server (default: build from source)
-  --work-dir DIR     keep drill artifacts in DIR
+  --work-dir DIR     keep drill artifacts under DIR; each run uses a new
+                     run-<UTC> subdirectory so reruns are idempotent
   --report-dir DIR   write rotation-report.json/.md to DIR
                      (default: $repo/dist/rotation-<UTC>)
   --keep             keep an automatically created work directory on success
@@ -137,7 +142,8 @@ if [ "$dry_run" = 1 ]; then
 	auto_work=1
 	[ -z "$work" ] || say "dry-run: ignoring --work-dir $work"
 	[ -z "$report_dir" ] || say "dry-run: ignoring --report-dir $report_dir"
-	work=$(mktemp -d)
+	work_root=$(mktemp -d)
+	work="$work_root"
 	report_dir="$work/report"
 fi
 
@@ -155,15 +161,20 @@ report_dir=$(cd "$report_dir" && pwd)
 
 if [ "$dry_run" = 1 ]; then
 	work=$(cd "$work" && pwd)
+	work_root="$work"
 else
 	auto_work=0
 	if [ -z "$work" ]; then
-		work=$(mktemp -d)
+		work_root=$(mktemp -d)
 		auto_work=1
 	else
 		mkdir -p "$work"
+		work_root=$(cd "$work" && pwd)
 	fi
-	work=$(cd "$work" && pwd)
+	# Every invocation gets its own run directory so reusing --work-dir cannot
+	# replay a previous worker's data/ or half-written certificate state.
+	work="$work_root/run-$stamp"
+	mkdir -p "$work"
 fi
 
 json_report="$report_dir/rotation-report.json"
@@ -193,12 +204,12 @@ started_ms=$(now_ms)
 cleanup() {
 	local status=$?
 	if [ "$dry_run" = 1 ]; then
-		rm -rf "$work"
+		rm -rf "$work_root"
 		printf 'rotation-drill: dry-run artifacts discarded\n' >&2
 	elif [ "$status" -ne 0 ] || [ "$keep" = 1 ] || [ "$auto_work" = 0 ]; then
 		printf 'rotation-drill: artifacts kept at %s\n' "$work" >&2
 	elif [ "$auto_work" = 1 ]; then
-		rm -rf "$work"
+		rm -rf "$work_root"
 	fi
 }
 trap cleanup EXIT
