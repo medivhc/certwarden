@@ -183,7 +183,11 @@ alerts:
 
 - `alert_type` 保留 webhook payload 的原始 `type`，便于告警和 trace 对账；
 - 到期事件只在**档位变化**时写入，与服务端通知的去重语义一致；webhook 投递失败会在下轮
-  重试，成功后才记录 `expirySent` 并写 trace，避免把未送达的档位误记为已处理；
+  重试同一档位。trace 记录的是**投递尝试**：投递失败也写 trace，只有成功后才记录
+  `expirySent`，避免把未送达的档位误记为已处理；
+- `alert.renewal.failed` 的 trace 与 webhook 共用 `alerts.min_interval` 的
+  `type + certificate_id` 冷却窗口，续期重试风暴不会按重试次数放大 trace 流量；
+  `min_interval: 0s` 同时关闭两边的去重；
 - `drill.result` 由 drill 的 `defer` 终态写入，`master-key` 等早期步骤失败也会留下事件；域名、
   步骤和错误详情仍以 drill 的 JSON/Markdown 报告为准；
 - tracekit 单事件 KV 上限为 256 字节：证书 ID、级别、规则名、`days_left`、`not_after` 优先写入，

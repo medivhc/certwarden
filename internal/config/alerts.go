@@ -10,6 +10,13 @@ import (
 	"github.com/medivhc/certwarden/internal/alerts"
 )
 
+// MinIntervalDuration returns the effective alert deduplication window shared
+// by the webhook and alert trace events. The documented default is one hour;
+// an explicit zero disables suppression.
+func (c AlertsConfig) MinIntervalDuration() (time.Duration, error) {
+	return parseOptionalDuration("alerts.min_interval", c.MinInterval, time.Hour)
+}
+
 // Webhook builds the configured webhook notifier. It returns (nil, nil) when no
 // webhook URL is set, which leaves the webhook channel disabled.
 //
@@ -19,7 +26,7 @@ func (c AlertsConfig) Webhook() (*alerts.Webhook, error) {
 	if strings.TrimSpace(c.WebhookURL) == "" {
 		return nil, nil
 	}
-	minInterval, err := parseOptionalDuration("alerts.min_interval", c.MinInterval, time.Hour)
+	minInterval, err := c.MinIntervalDuration()
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +172,7 @@ func (c AlertsConfig) Validate() error {
 			return fmt.Errorf("config: alerts.webhook_url %q is not an absolute http(s) URL", raw)
 		}
 	}
-	if _, err := parseOptionalDuration("alerts.min_interval", c.MinInterval, time.Hour); err != nil {
+	if _, err := c.MinIntervalDuration(); err != nil {
 		return err
 	}
 	if _, err := parseOptionalDuration("alerts.timeout", c.Timeout, 10*time.Second); err != nil {

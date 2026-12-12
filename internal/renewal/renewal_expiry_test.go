@@ -2,6 +2,7 @@ package renewal
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -63,6 +64,59 @@ func TestExpiryTickSendsEachTierOnce(t *testing.T) {
 	}
 	if events[2].Rule != "expiring-7d" || events[2].Severity != alerts.SeverityCritical {
 		t.Fatalf("critical alert = %+v", events[2])
+	}
+}
+
+func TestExpiryTickTracesFailedDeliveryAndRetriesSameTier(t *testing.T) {
+	rt, dir := initTrace(t)
+	f := newFixture(t, time.Now().UTC().Add(20*24*time.Hour))
+	notifier := &fakeAlerts{err: errors.New("webhook queue full")}
+	s := newTestScheduler(t, f, &fakeIssuer{}, Options{
+		Alerts:     notifier,
+		AlertRules: alerts.DefaultRules(),
+	})
+	ctx := context.Background()
+
+	// A failed delivery must still leave a trace event, but must not mark the
+	// tier as accepted.
+	if err := s.ExpiryTick(ctx, f.now); err != nil {
+		t.Fatalf("first ExpiryTick: %v", err)
+	}
+	if got := len(notifier.snapshot()); got != 1 {
+		t.Fatalf("delivery attempts = %d, want 1", got)
+	}
+	if sent, ok := s.expirySent[f.cert.ID]; ok {
+		t.Fatalf("expirySent after failed delivery = %q, want unset", sent)
+	}
+	if events := queryEvents(t, rt, dir, alerts.TraceEventExpiry); len(events) != 1 {
+		t.Fatalf("expiry trace events after failed delivery = %d, want 1", len(events))
+	}
+
+	// The next tick retries delivery. Only success records the tier; the trace
+	// stream records that second attempt as well.
+	notifier.setErr(nil)
+	if err := s.ExpiryTick(ctx, f.now); err != nil {
+		t.Fatalf("retry ExpiryTick: %v", err)
+	}
+	if got := len(notifier.snapshot()); got != 2 {
+		t.Fatalf("delivery attempts after retry = %d, want 2", got)
+	}
+	if sent := s.expirySent[f.cert.ID]; sent != "expiring-30d" {
+		t.Fatalf("expirySent after retry = %q, want expiring-30d", sent)
+	}
+	if events := queryEvents(t, rt, dir, alerts.TraceEventExpiry); len(events) != 2 {
+		t.Fatalf("expiry trace events after retry = %d, want 2", len(events))
+	}
+
+	// The successful tier is now remembered and stays quiet.
+	if err := s.ExpiryTick(ctx, f.now); err != nil {
+		t.Fatalf("steady-state ExpiryTick: %v", err)
+	}
+	if got := len(notifier.snapshot()); got != 2 {
+		t.Fatalf("delivery attempts after steady state = %d, want 2", got)
+	}
+	if events := queryEvents(t, rt, dir, alerts.TraceEventExpiry); len(events) != 2 {
+		t.Fatalf("expiry trace events after steady state = %d, want 2", len(events))
 	}
 }
 
