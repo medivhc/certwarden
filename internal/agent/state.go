@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/platform"
 	"golang.org/x/crypto/curve25519"
 )
 
@@ -240,13 +241,8 @@ func writeKeyFile(path string, data []byte) error {
 }
 
 func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return fmt.Errorf("agent: open directory: %w", err)
-	}
-	defer f.Close()
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("agent: sync directory: %w", err)
+	if err := platform.SyncDir(dir); err != nil {
+		return fmt.Errorf("agent: %w", err)
 	}
 	return nil
 }

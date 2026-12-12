@@ -56,7 +56,14 @@ func (r *Runner) SetClock(now func() time.Time) {
 	}
 }
 
+const (
+	failureRetryBase = 30 * time.Second
+	failureRetryMax  = time.Hour
+)
+
 // Run syncs until the context is canceled, sleeping with jitter between passes.
+// Successful passes wait check_interval; failures retry with capped exponential
+// backoff so a flaky mobile network recovers without hammering the server.
 func (r *Runner) Run(ctx context.Context) error {
 	interval, err := time.ParseDuration(r.cfg.CheckInterval)
 	if err != nil || interval <= 0 {
@@ -66,13 +73,19 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err != nil || jitter < 0 {
 		return fmt.Errorf("agent: invalid jitter %q", r.cfg.Jitter)
 	}
+	failures := 0
 	for {
 		if err := r.Sync(ctx); err != nil {
-			r.logger.Error("agent sync failed", "error", err)
+			failures++
+			r.logger.Error("agent sync failed", "error", err, "consecutive_failures", failures)
 		} else {
+			failures = 0
 			r.logger.Info("agent sync complete")
 		}
 		wait := interval
+		if failures > 0 {
+			wait = failureDelay(failures, interval)
+		}
 		if jitter > 0 {
 			wait += time.Duration(rand.Int63n(int64(jitter)))
 		}
@@ -84,6 +97,22 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-timer.C:
 		}
 	}
+}
+
+// failureDelay returns 30s, 60s, 2m, 5m, 15m, then 1h, capped at the normal
+// check interval so short-interval agents still retry promptly.
+func failureDelay(failures int, interval time.Duration) time.Duration {
+	delay := failureRetryBase
+	for i := 1; i < failures && delay < failureRetryMax; i++ {
+		delay *= 2
+	}
+	if delay > failureRetryMax {
+		delay = failureRetryMax
+	}
+	if interval > 0 && delay > interval {
+		delay = interval
+	}
+	return delay
 }
 
 // Once performs exactly one sync pass.

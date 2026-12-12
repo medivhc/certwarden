@@ -438,12 +438,19 @@ warden-agent run    --config /etc/certwarden/agent.yaml   # 常驻循环
 warden-agent once   --config /etc/certwarden/agent.yaml   # 单次同步
 warden-agent status --config /etc/certwarden/agent.yaml   # 本地状态 JSON
 warden-agent doctor --config /etc/certwarden/agent.yaml   # 预检
+warden-agent once   --config /etc/certwarden/agent.yaml --no-hooks  # 不执行重载钩子
 ```
+
+Windows 服务管理使用 `warden-agent service install|uninstall|start|stop|status`（仅 Windows，
+需要管理员权限）。`--no-hooks` 与 `CERTWARDEN_NO_HOOKS=1` 等价；Android/Termux 建议在配置中
+设置 `hooks_disabled: true`。Windows/Android 的路径、ACL、Termux 与弱网退避见
+[`PLATFORMS.md`](PLATFORMS.md)。
 
 首次同步用 refresh token 换取短期 access token；后续请求携带 Ed25519 CW1 签名。bundle 用 agent
 的 X25519 公钥封装私钥，agent 校验 digest/证书链/私钥匹配后写入
-`output_dir/<cert_id>/<version>/`，再原子切换 `current` 符号链接；`run` 按
-`check_interval`（加 `jitter`）循环。
+`output_dir/<cert_id>/<version>/`，再原子切换 `current` 符号链接（Windows 上退化为复制目录，
+见 [`PLATFORMS.md`](PLATFORMS.md) §3.4）；`run` 按 `check_interval`（加 `jitter`）循环，
+连续失败按指数退避重试。
 
 配置 `acme.cas` 后，可用 admin socket 发起真实签发。worker 异步处理订单；DNS-01 使用
 `dns.default_provider`，HTTP-01 使用 `acme.http01_port`：
@@ -522,4 +529,4 @@ journalctl -u certwarden-server -n 200 --no-pager
 - [`DESIGN.md`](DESIGN.md)：目标架构与数据模型；
 - [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)：`/metrics` 抓取与告警规则；
 - [`../deploy/README.md`](../deploy/README.md)：部署工件与安装器。
-`warden-agent` 的 `run`/`once`/`enroll`/`doctor`/`status`/`sync` 已接通分发链路；`version` 和 `help` 继续可用。用法见 §10。
+`warden-agent` 的 `run`/`once`/`enroll`/`doctor`/`status`/`sync` 已接通分发链路；Windows 额外提供 `service`，`version` 和 `help` 继续可用。跨平台安装与限制见 [`PLATFORMS.md`](PLATFORMS.md)，用法见 §10。

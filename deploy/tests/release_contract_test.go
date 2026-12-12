@@ -142,13 +142,7 @@ func TestReleaseDocsAndReadmePointAtUnifiedVersion(t *testing.T) {
 }
 
 func TestP8AcceptanceScriptAndCIWiring(t *testing.T) {
-	info, err := os.Stat(filepath.Join(repoRoot, "deploy/tests/p8-acceptance.sh"))
-	if err != nil {
-		t.Fatalf("stat p8-acceptance.sh: %v", err)
-	}
-	if info.Mode()&0o111 == 0 {
-		t.Error("deploy/tests/p8-acceptance.sh is not executable")
-	}
+	assertExecutable(t, "deploy/tests/p8-acceptance.sh")
 
 	script := readFile(t, "deploy/tests/p8-acceptance.sh")
 	for _, want := range []string{

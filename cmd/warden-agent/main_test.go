@@ -29,6 +29,34 @@ func TestRunCommandHelpExitsCleanly(t *testing.T) {
 	}
 }
 
+func TestSplitServiceArgs(t *testing.T) {
+	cases := []struct {
+		args       []string
+		wantAction string
+		wantRest   []string
+	}{
+		{[]string{"install", "--config", "C:\\agent.yaml"}, "install", []string{"--config", "C:\\agent.yaml"}},
+		{[]string{"--config", "C:\\agent.yaml", "status"}, "status", []string{"--config", "C:\\agent.yaml"}},
+		{[]string{"--config=C:\\agent.yaml", "start"}, "start", []string{"--config=C:\\agent.yaml"}},
+		{[]string{"stop"}, "stop", nil},
+		{[]string{}, "", nil},
+	}
+	for _, tc := range cases {
+		action, rest := splitServiceArgs(tc.args)
+		if action != tc.wantAction {
+			t.Errorf("splitServiceArgs(%v) action = %q, want %q", tc.args, action, tc.wantAction)
+		}
+		if len(rest) != len(tc.wantRest) {
+			t.Fatalf("splitServiceArgs(%v) rest = %v, want %v", tc.args, rest, tc.wantRest)
+		}
+		for i := range rest {
+			if rest[i] != tc.wantRest[i] {
+				t.Errorf("splitServiceArgs(%v) rest = %v, want %v", tc.args, rest, tc.wantRest)
+			}
+		}
+	}
+}
+
 func TestRunUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{},

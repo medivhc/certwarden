@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
@@ -52,6 +53,10 @@ type Client struct {
 	accessExpires time.Time
 	signing       ed25519.PrivateKey
 	now           func() time.Time
+	retryAttempts int
+	retryBase     time.Duration
+	retryMax      time.Duration
+	sleep         func(context.Context, time.Duration) error
 }
 
 // NewClient constructs a distribution client.
@@ -86,10 +91,34 @@ func NewClient(cfg config.AgentConfig) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 	return &Client{
-		cfg:  cfg,
-		http: &http.Client{Timeout: timeout, Transport: transport},
-		now:  time.Now,
+		cfg:           cfg,
+		http:          &http.Client{Timeout: timeout, Transport: transport},
+		now:           time.Now,
+		retryAttempts: 2,
+		retryBase:     500 * time.Millisecond,
+		retryMax:      5 * time.Second,
 	}
+}
+
+// SetRetryPolicy controls idempotent GET retries used on weak or mobile
+// networks. attempts is the number of extra attempts after the first one.
+func (c *Client) SetRetryPolicy(attempts int, base, max time.Duration) {
+	if attempts < 0 {
+		attempts = 0
+	}
+	if base <= 0 {
+		base = 500 * time.Millisecond
+	}
+	if max < base {
+		max = base
+	}
+	c.retryAttempts = attempts
+	c.retryBase = base
+	c.retryMax = max
+}
+
+func (c *Client) setSleepForTest(sleep func(context.Context, time.Duration) error) {
+	c.sleep = sleep
 }
 
 // SetSession installs the access token and PoP signing key.
@@ -191,45 +220,93 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, body an
 	}
 	var lastErr error
 	for _, base := range endpoints {
-		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
-		if err != nil {
-			return nil, fmt.Errorf("agent: build request: %w", err)
+		attempts := 1
+		if method == http.MethodGet || method == http.MethodHead {
+			attempts += c.retryAttempts
 		}
-		req.Header.Set("Accept", "application/json")
-		if payload != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		for name, value := range headers {
-			req.Header.Set(name, value)
-		}
-		if authenticated {
-			if c.accessToken == "" || len(c.signing) != ed25519.PrivateKeySize {
-				return nil, fmt.Errorf("agent: no active session; enroll first")
+		for attempt := 0; attempt < attempts; attempt++ {
+			req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
+			if err != nil {
+				return nil, fmt.Errorf("agent: build request: %w", err)
 			}
-			req.Header.Set("Authorization", "Bearer "+c.accessToken)
-			if err := auth.SignRequest(req, c.agentID, c.signing, payload, c.now().UTC()); err != nil {
-				return nil, err
+			req.Header.Set("Accept", "application/json")
+			if payload != nil {
+				req.Header.Set("Content-Type", "application/json")
 			}
-		}
-		resp, err := c.http.Do(req)
-		if err != nil {
-			lastErr = fmt.Errorf("agent: %s %s: %w", method, path, err)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			for name, value := range headers {
+				req.Header.Set(name, value)
 			}
-			continue
+			if authenticated {
+				if c.accessToken == "" || len(c.signing) != ed25519.PrivateKeySize {
+					return nil, fmt.Errorf("agent: no active session; enroll first")
+				}
+				req.Header.Set("Authorization", "Bearer "+c.accessToken)
+				if err := auth.SignRequest(req, c.agentID, c.signing, payload, c.now().UTC()); err != nil {
+					return nil, err
+				}
+			}
+			resp, err := c.http.Do(req)
+			if err != nil {
+				lastErr = fmt.Errorf("agent: %s %s: %w", method, path, err)
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if attempt+1 < attempts {
+					if waitErr := c.retryWait(ctx, attempt); waitErr != nil {
+						return nil, waitErr
+					}
+					continue
+				}
+				break
+			}
+			if retryableStatus(resp.StatusCode) && attempt+1 < attempts {
+				_ = resp.Body.Close()
+				lastErr = &HTTPError{StatusCode: resp.StatusCode, Message: "transient server error"}
+				if waitErr := c.retryWait(ctx, attempt); waitErr != nil {
+					return nil, waitErr
+				}
+				continue
+			}
+			err = decodeResponse(resp, out)
+			_ = resp.Body.Close()
+			if err != nil {
+				return resp.Header, err
+			}
+			return resp.Header, nil
 		}
-		err = decodeResponse(resp, out)
-		_ = resp.Body.Close()
-		if err != nil {
-			return resp.Header, err
-		}
-		return resp.Header, nil
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("agent: no server endpoint configured")
 	}
 	return nil, lastErr
+}
+
+func retryableStatus(status int) bool {
+	return status == http.StatusTooManyRequests || (status >= 500 && status <= 599)
+}
+
+func (c *Client) retryWait(ctx context.Context, attempt int) error {
+	delay := c.retryBase
+	for i := 0; i < attempt && delay < c.retryMax; i++ {
+		delay *= 2
+	}
+	if delay > c.retryMax {
+		delay = c.retryMax
+	}
+	if jitter := delay / 4; jitter > 0 {
+		delay += time.Duration(rand.Int63n(int64(jitter) + 1))
+	}
+	if c.sleep != nil {
+		return c.sleep(ctx, delay)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func decodeResponse(resp *http.Response, out any) error {

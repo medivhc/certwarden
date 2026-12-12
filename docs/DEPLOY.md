@@ -8,6 +8,7 @@
 >
 > 第一次接触 certwarden？先按 [`QUICKSTART.md`](QUICKSTART.md) 在 `/tmp` 跑通 5 分钟本地
 > 全链路，再回到本文做生产部署；常见问题见 [`FAQ.md`](FAQ.md)。
+> Windows 服务、Android/Termux 与弱网退避见 [`PLATFORMS.md`](PLATFORMS.md)。
 
 ## 0. 实现状态与文档边界
 

@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -379,6 +380,9 @@ func TestRestoreForcePreservesDatabaseOnCorruptArchive(t *testing.T) {
 }
 
 func TestExtractRejectsSymlinkTraversal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires symlink creation, which unprivileged Windows users cannot rely on")
+	}
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "dest")
 	if err := os.MkdirAll(dest, 0o700); err != nil {

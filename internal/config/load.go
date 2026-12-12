@@ -133,10 +133,10 @@ func (c *AgentConfig) applyDefaults() {
 		}
 	}
 	if c.StateDir == "" {
-		c.StateDir = "/var/lib/certwarden-agent"
+		c.StateDir = DefaultAgentStateDir()
 	}
 	if c.OutputDir == "" {
-		c.OutputDir = "/etc/certwarden/certs"
+		c.OutputDir = DefaultAgentOutputDir()
 	}
 	if c.CheckInterval == "" {
 		c.CheckInterval = "6h"

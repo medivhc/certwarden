@@ -1,8 +1,6 @@
 package tests
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -94,13 +92,7 @@ func TestCLIUXSmokeTargetAndCIWiring(t *testing.T) {
 		t.Error("CI does not run `make cli-ux-smoke`")
 	}
 
-	info, err := os.Stat(filepath.Join(repoRoot, "deploy/tests/cli-ux-smoke.sh"))
-	if err != nil {
-		t.Fatalf("stat cli-ux-smoke.sh: %v", err)
-	}
-	if info.Mode()&0o111 == 0 {
-		t.Error("deploy/tests/cli-ux-smoke.sh is not executable")
-	}
+	assertExecutable(t, "deploy/tests/cli-ux-smoke.sh")
 
 	script := readFile(t, "deploy/tests/cli-ux-smoke.sh")
 	for _, want := range []string{

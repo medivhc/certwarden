@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/medivhc/certwarden/internal/cliui"
 	"github.com/medivhc/certwarden/internal/config"
@@ -78,7 +79,23 @@ func hintOf(err error) string {
 
 func defaultUI() *cliui.UI { return cliui.New(stdout, stderr) }
 
+func envFlag(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 func main() {
+	if handled, err := maybeRunAsService(); handled {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: service: %v\n", prog, err)
+			os.Exit(1)
+		}
+		return
+	}
 	ui := defaultUI()
 	if err := runWithTracingUI(ui, os.Args[1:]); err != nil {
 		os.Exit(reportError(ui, err))
@@ -145,7 +162,7 @@ func runUI(ui *cliui.UI, args []string) error {
 		return runHelp(ui, args[1:])
 	case "version", "--version", "-V":
 		return runVersion(ui, args[1:])
-	case "run", "once", "enroll", "doctor", "status", "sync":
+	case "run", "once", "enroll", "doctor", "status", "sync", "service":
 		return runWithConfigUI(ui, args[0], args[1:])
 	default:
 		return unknownCommand(args[0])
@@ -197,17 +214,34 @@ func runWithConfig(name string, args []string) error {
 
 func runWithConfigUI(ui *cliui.UI, name string, args []string) error {
 	fs := newFlagSet(ui, name)
-	configPath := fs.String("config", "/etc/certwarden/agent.yaml", "path to agent.yaml")
+	configPath := fs.String("config", config.DefaultAgentConfigPath(), "path to agent.yaml")
 	token := fs.String("token", "", "one-time enrollment token (enroll only)")
+	var noHooks *bool
+	switch name {
+	case "run", "once", "sync":
+		noHooks = fs.Bool("no-hooks", false, "skip validate/reload hooks (also honors CERTWARDEN_NO_HOOKS=1)")
+	}
+	serviceAction := ""
+	if name == "service" {
+		// The flag package stops at the first positional argument, but
+		// "service install --config X" puts the action before the flag.
+		serviceAction, args = splitServiceArgs(args)
+	}
 	if err := cliui.Parse(fs, args); err != nil {
 		return commandParseError(name, err)
 	}
-	if fs.NArg() > 0 {
-		return unexpectedArgs(name, fs.Args())
+	if name == "service" {
+		return runServiceCommand(ui, *configPath, []string{serviceAction})
 	}
 	cfg, err := config.LoadAgent(*configPath)
 	if err != nil {
 		return withHint(err, "check --config and its YAML fields; see deploy/examples/agent.yaml and docs/CLI.md")
+	}
+	if fs.NArg() > 0 {
+		return unexpectedArgs(name, fs.Args())
+	}
+	if noHooks != nil && (*noHooks || envFlag("CERTWARDEN_NO_HOOKS")) {
+		cfg.HooksDisabled = true
 	}
 	switch name {
 	case "enroll":
@@ -222,6 +256,35 @@ func runWithConfigUI(ui *cliui.UI, name string, args []string) error {
 		return runStatus(cfg)
 	}
 	return usageErr("unknown command %q", name)
+}
+
+// splitServiceArgs separates the service action from flags so both
+// "service install --config X" and "service --config X install" parse.
+func splitServiceArgs(args []string) (string, []string) {
+	action := ""
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		isConfig := arg == "--config" || arg == "-config"
+		if isConfig {
+			rest = append(rest, arg)
+			if i+1 < len(args) {
+				rest = append(rest, args[i+1])
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "--config=") || strings.HasPrefix(arg, "-config=") {
+			rest = append(rest, arg)
+			continue
+		}
+		if action == "" && !strings.HasPrefix(arg, "-") {
+			action = arg
+			continue
+		}
+		rest = append(rest, arg)
+	}
+	return action, rest
 }
 
 func newFlagSet(ui *cliui.UI, name string) *flag.FlagSet {

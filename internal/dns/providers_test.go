@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,9 @@ import (
 )
 
 func TestFactoryResolveExecProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exec DNS provider fixture uses a POSIX shell script")
+	}
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "calls.log")
 	script := filepath.Join(dir, "dns.sh")

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/agent"
@@ -83,7 +82,7 @@ func runLoop(cfg *config.AgentConfig) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 	return runner.Run(ctx)
 }
@@ -96,8 +95,11 @@ func newRunner(cfg *config.AgentConfig) (*agent.Runner, error) {
 	logger := telemetry.NewLogger("info", "json")
 	client := agent.NewClient(*cfg)
 	installer := agent.NewInstallerWithKey(*cfg, keys.Encryption)
-	hookRunner := hooks.NewRunner(cfg.Hooks, logger)
-	installer.SetHooks(hookRunner)
+	var hookRunner agent.HookRunner
+	if !cfg.HooksDisabled {
+		hookRunner = hooks.NewRunner(cfg.Hooks, logger)
+		installer.SetHooks(hookRunner)
+	}
 	state := agent.NewStateStore(statePath(cfg))
 	runner := agent.NewRunner(*cfg, client, installer, hookRunner, state)
 	runner.SetKeys(keys)

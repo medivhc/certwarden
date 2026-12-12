@@ -26,6 +26,7 @@ import (
 	"github.com/medivhc/certwarden/internal/certutil"
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/model"
+	"github.com/medivhc/certwarden/internal/platform"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
@@ -486,13 +487,8 @@ func writeFileSync(path string, data []byte, mode os.FileMode) error {
 }
 
 func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("certrepo: open directory %s: %w", path, err)
-	}
-	defer dir.Close()
-	if err := dir.Sync(); err != nil {
-		return fmt.Errorf("certrepo: sync directory %s: %w", path, err)
+	if err := platform.SyncDir(path); err != nil {
+		return fmt.Errorf("certrepo: %w", err)
 	}
 	return nil
 }

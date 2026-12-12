@@ -1,6 +1,6 @@
 # certwarden 部署工件
 
-本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
+本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)；Windows 服务与 Android/Termux 见 [`../docs/PLATFORMS.md`](../docs/PLATFORMS.md)。
 
 > **实现状态**：`serve` 已实现 agent 注册/分发 API 与本地 admin socket；配置 `acme.cas` 后同时注册 ACME 账户并运行订单 worker 与续期调度（真实 HTTP-01/DNS-01）。`warden-agent` 的 `run/once/enroll/doctor/status/sync` 已接通分发链路。`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个二进制的 `version`/`help` 已实现。`make pebble-integration` 可用本地 Pebble 验证真实 ACME 链路；请以 release notes 为准，先在 staging 跑通。
 
@@ -17,9 +17,16 @@ deploy/
 │   └── entrypoint.sh         # 按 CERTWARDEN_ROLE 选择二进制
 ├── examples/
 │   ├── server.yaml           # 服务端目标配置（含 alerts）
-│   ├── agent.yaml            # agent 目标配置
+│   ├── agent.yaml            # agent 目标配置（Linux）
 │   ├── backup.env.example
 │   └── restore-drill.env.example
+├── windows/
+│   ├── install-agent.ps1     # 原生 Windows 服务安装（管理员）
+│   ├── uninstall-agent.ps1
+│   └── agent.example.yaml
+├── termux/
+│   ├── install-agent.sh      # Android/Termux 安装（arm64）
+│   └── agent.example.yaml
 ├── prometheus/
 │   ├── certwarden.rules.yaml # Prometheus 告警规则
 │   └── README.md             # 抓取示例、指标清单、Alertmanager 路由

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,11 +34,19 @@ func TestLoadServerMissingFileErrorIsReadable(t *testing.T) {
 	}
 }
 
+// agentYAML builds a platform-independent agent config. Absolute Unix paths
+// such as /var/lib are not absolute on Windows, so tests must use temp dirs.
+func agentYAML(t *testing.T, serverURL, extra string) string {
+	t.Helper()
+	return fmt.Sprintf("server_url: %q\nstate_dir: %q\noutput_dir: %q\n%s",
+		serverURL,
+		filepath.Join(t.TempDir(), "state"),
+		filepath.Join(t.TempDir(), "certs"),
+		extra)
+}
+
 func TestLoadAgentAppliesDefaults(t *testing.T) {
-	path := writeConfig(t, "agent.yaml", `server_url: "https://warden.example.com"
-state_dir: "/var/lib/certwarden-agent"
-output_dir: "/etc/certwarden/certs"
-`)
+	path := writeConfig(t, "agent.yaml", agentYAML(t, "https://warden.example.com", ""))
 	cfg, err := LoadAgent(path)
 	if err != nil {
 		t.Fatalf("LoadAgent: %v", err)
@@ -53,35 +62,36 @@ output_dir: "/etc/certwarden/certs"
 	}
 }
 
+func TestLoadAgentHooksDisabled(t *testing.T) {
+	path := writeConfig(t, "agent.yaml", agentYAML(t, "https://warden.example.com", "hooks_disabled: true\n"))
+	cfg, err := LoadAgent(path)
+	if err != nil {
+		t.Fatalf("LoadAgent: %v", err)
+	}
+	if !cfg.HooksDisabled {
+		t.Fatal("hooks_disabled was not applied")
+	}
+}
+
 func TestLoadAgentRejectsUnknownFields(t *testing.T) {
-	path := writeConfig(t, "agent.yaml", `server_url: "https://warden.example.com"
-state_dir: "/var/lib/certwarden-agent"
-output_dir: "/etc/certwarden/certs"
-mystery: true
-`)
+	path := writeConfig(t, "agent.yaml", agentYAML(t, "https://warden.example.com", "mystery: true\n"))
 	if _, err := LoadAgent(path); err == nil {
 		t.Fatal("unknown field was accepted")
 	}
 }
 
 func TestLoadAgentRejectsInsecureURLAndShellHooks(t *testing.T) {
-	insecure := writeConfig(t, "insecure.yaml", `server_url: "http://warden.example.com"
-state_dir: "/var/lib/certwarden-agent"
-output_dir: "/etc/certwarden/certs"
-`)
+	insecure := writeConfig(t, "insecure.yaml", agentYAML(t, "http://warden.example.com", ""))
 	if _, err := LoadAgent(insecure); err == nil || !strings.Contains(err.Error(), "must use https") {
 		t.Fatalf("insecure URL error = %v", err)
 	}
 
-	shell := writeConfig(t, "shell.yaml", `server_url: "https://warden.example.com"
-state_dir: "/var/lib/certwarden-agent"
-output_dir: "/etc/certwarden/certs"
-hooks:
+	shell := writeConfig(t, "shell.yaml", agentYAML(t, "https://warden.example.com", `hooks:
   - name: "reload"
     command: ["systemctl", "reload", "nginx"]
     shell: true
     on: ["renewed"]
-`)
+`))
 	if _, err := LoadAgent(shell); err == nil || !strings.Contains(err.Error(), "shell execution") {
 		t.Fatalf("shell hook error = %v", err)
 	}

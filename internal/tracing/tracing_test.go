@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -176,10 +177,11 @@ func TestMiddlewareRecordsPanic(t *testing.T) {
 }
 
 func TestDefaultDirUsesEnv(t *testing.T) {
-	t.Setenv("CERTWARDEN_TRACE_PATH", "/tmp/certwarden-path/trace.ndjson")
+	tracePath := filepath.Join(t.TempDir(), "trace.ndjson")
+	t.Setenv("CERTWARDEN_TRACE_PATH", tracePath)
 	t.Setenv("CERTWARDEN_TRACE_DIR", "")
-	if got := tracing.DefaultDir(); got != "/tmp/certwarden-path" {
-		t.Fatalf("DefaultDir(PATH) = %q", got)
+	if got := tracing.DefaultDir(); got != filepath.Dir(tracePath) {
+		t.Fatalf("DefaultDir(PATH) = %q, want %q", got, filepath.Dir(tracePath))
 	}
 	t.Setenv("CERTWARDEN_TRACE_PATH", "")
 	t.Setenv("CERTWARDEN_TRACE_DIR", "/tmp/certwarden-traces")
