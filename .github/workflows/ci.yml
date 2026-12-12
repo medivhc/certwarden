@@ -10,6 +10,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      PROMETHEUS_VERSION: "3.17.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -25,8 +27,11 @@ jobs:
       - name: CLI UX smoke test
         run: make cli-ux-smoke
       - name: Installer smoke test
-        run: make install-test
+        run: bash deploy/tests/install-smoke.sh
       - name: Product drill
+        run: bash deploy/drill.sh
+      - name: Prometheus rules
+        run: make prometheus-check
         run: make product-drill
       - name: Recovery drill
         run: make recovery-drill

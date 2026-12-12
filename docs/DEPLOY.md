@@ -61,6 +61,7 @@ make check          # gofmt + vet + go test
 make build          # 输出 bin/warden-server、bin/warden-agent
 make install-test   # 安装器 staging 端到端（无需 root）
 make product-drill  # 一键部署 + 签发/续期/备份/恢复全链路演练
+make deploy-check   # 安装器 + drill + Prometheus 规则完整门禁
 make recovery-drill # 一条命令重演恢复演练
 make release         # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
 make p8-acceptance   # P8 验收：版本/演练/告警/发布包/staging 安装
@@ -991,7 +992,45 @@ sudo warden-server drill --work-dir /var/tmp/cw-drill --keep
 - 不要把 drill 证书导入生产信任链；它只用于验证产品链路；
 - 真实 ACME/DNS 链路仍需在 staging 用真实域名和凭据验证。
 
-### 6.7 版本化发布包与恢复演练脚本
+### 6.7 发布门禁与实测记录
+
+本地或 CI 用一条命令跑完“安装器冒烟 → 部署 + 全链路 drill → Prometheus 规则校验”：
+
+```bash
+make deploy-check
+# 等价于依次执行：
+#   bash deploy/tests/install-smoke.sh
+#   bash deploy/drill.sh
+#   bash deploy/tests/prometheus-check.sh
+```
+
+`.github/workflows/ci.yml` 的 `test` job 按同样顺序执行这三步；任何一步失败都会阻断合并。`prometheus-check` 优先使用 `PATH` 或 `$PROMTOOL` 中的 `promtool`，否则按 `$PROMETHEUS_VERSION`（CI 固定 `3.17.0`）下载对应平台的官方发布包，校验后删除临时文件。
+
+**实测记录**（2026-12-12，Linux x86_64，Go 1.25.5，Prometheus 3.17.0，非 root 用户）：
+
+| 检查 | 结果 |
+|---|---|
+| `deploy/tests/install-smoke.sh` | `install.sh smoke test: OK`；install/upgrade/回滚/dry-run 全部通过 |
+| `deploy/drill.sh --json` | `ok=true`，8/8 步骤 OK；证书 `v1 -> v2`；备份 11 个文件；恢复 12 个文件 / 1 张证书；约 322ms |
+| `make prometheus-check` | `SUCCESS: 13 rules found` |
+| `go test -count=1 ./...` | 18 个包全部 `ok`，无 `FAIL` |
+| `go test -race -count=1 ./...` | 全部 `ok`，无数据竞争 |
+
+drill 的逐步骤结果：
+
+```text
+master-key  ok   0ms
+migrate     ok  33ms
+issue       ok  47ms   cert_... v1
+renew       ok  48ms   1 -> 2
+metrics     ok   0ms   renewal and expiry series present
+backup      ok  30ms   11 files
+restore     ok 117ms   12 files
+verify      ok  24ms   1 certificate(s)
+```
+
+这些结果来自隔离的本地 CA 和临时 staging 目录，可重复执行；它们证明安装、签发、续期、指标、备份、恢复、校验链路在当前提交上可工作。真实 ACME/DNS 和生产目录仍需在 staging 用真实凭据单独验收。
+### 6.8 版本化发布包与恢复演练脚本
 
 发布包：
 

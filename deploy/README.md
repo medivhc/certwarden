@@ -250,8 +250,10 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 
 ```bash
 make check                 # gofmt + vet + go test
+make deploy-check          # 完整门禁：安装器 + drill + Prometheus 规则
 make install-test          # 安装器 staging 端到端（无需 root）
 make product-drill         # 部署 + 签发/续期/备份/恢复全链路
+make prometheus-check      # promtool 规则校验（自动下载固定版本）
 make recovery-drill        # 一条命令重演恢复演练
 make alert-scenarios       # alert-test 全部场景 preset + 并发风暴投递
 make p8-acceptance         # P8 验收：版本/演练/告警/发布包/staging 安装
