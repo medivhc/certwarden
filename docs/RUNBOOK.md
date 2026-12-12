@@ -65,8 +65,17 @@ ls -lh /var/backups/certwarden | tail
 ```
 
 `check` 是只读的 on-call 巡检：不要求 master key 或运行中的 `serve`，[FAIL] 退出非零，
-[WARN] 仅提示。它使用与 Prometheus 规则一致的 14 天/3 天到期窗口和 15 分钟 agent 失联窗口；
-需要机器可读输出时加 `--json`，发布冻结前可用 `--warn-days 30 --critical-days 7` 收紧阈值。
+[WARN] 仅提示。默认使用与 Prometheus 规则一致的 14 天/3 天到期窗口和 15 分钟 agent 失联窗口；
+需要机器可读输出时加 `--json`。如果服务端已经用 `alerts.rules_file` 配置了告警分级，可让巡检
+复用同一套阈值（默认阶梯会推导为 30 天 WARN / 7 天 FAIL）：
+
+```bash
+sudo warden-server check --data-dir /var/lib/certwarden \
+  --rules-file /etc/certwarden/alert-rules.yaml
+# 仍可按单次演练覆盖某个档位
+sudo warden-server check --warn-days 30 --critical-days 7
+```
+
 完整 flag 与 JSON 结构见 [`CLI.md`](CLI.md) §11。
 
 建议频率：
@@ -152,7 +161,8 @@ make alert-selftest
 
 ## 6. 故障演练手册（可复现）
 
-本节覆盖四类真实故障：**CA 断连、磁盘满、时钟偏移、并发续期风暴**。每个演练都给出：
+本节覆盖四类真实故障（**CA 断连、磁盘满、时钟偏移、并发续期风暴**）和告警/轮换链路失效。
+每个演练都给出：
 
 1. **触发/信号**：生产上如何识别；
 2. **可复现步骤**：优先使用离线、隔离目录、本地临时文件系统或 fake CA；
@@ -164,17 +174,24 @@ make alert-selftest
 - 所有命令在仓库根目录执行；生产路径用 `/var/lib/certwarden`、`/etc/certwarden`。
 - 不要把演练数据写进生产目录；`drill`/`alert-test` 默认不碰生产。
 - 每个演练把 stdout/stderr 存到 `drills/fault-<UTC>/`，保留命令、退出码和关键日志。
+- 演练脚本可重复执行：`deploy/drill.sh`、`deploy/rotation-drill.sh`、`deploy/recovery-drill.sh`
+  每次在 `--stage`/`--work-dir` 下新建 `run-<UTC>`/`seed-<UTC>` 子目录，不复用上一次的
+  data/worker 状态；同一目录重跑不会污染上一次证据，适合 CI/cron 重试。
 - 真实公网故障（CA 断连、DNS provider 故障）建议先在隔离 VM/容器中排练；离线步骤和本地 Pebble 可随时执行。
 - 告警场景与本文一一对应，可先跑 `warden-server alert-test --list-scenarios`。
 
 ```text
 SCENARIO         TYPE             SEVERITY  DAYS  DESCRIPTION
 renewal          renewal.failed   error     5     generic renewal failure for connectivity checks
+expiry           certificate.expiring warning   14    tiered expiry warning produced by the alert rule ladder
 ca-disconnect    renewal.failed   critical  5     ACME directory/account unreachable; renewal blocked
 disk-full        renewal.failed   critical  2     data directory full; issued version cannot be persisted
 clock-skew       renewal.failed   error     12    system clock outside the ACME nonce/validity window
 renewal-storm    renewal.failed   error     20    many due renewals at once; sequential worker + CA rate limit
 ```
+
+该表与 `warden-server alert-test --list-scenarios` 的实际输出一致；`make alert-scenarios`
+会逐条校验 preset、dry-run payload、12 条并发风暴和不可达 webhook 的失败路径。
 
 所有场景共用 `certwarden.alert/v1` 契约，且 payload 只含证书元数据与截断错误，不含私钥、token 或 DNS 凭据。完整矩阵可用 `make alert-scenarios` 一次验证。
 
@@ -320,15 +337,19 @@ unshare -rm bash -c '
 ' _ "$work"
 ```
 
-预期：`drill` 在写入 master key 时失败，命令整体返回非零：
+预期：`drill` 在写入 master key 时失败，命令整体返回非零（进度行走 stderr，报告行走 stdout）：
 
 ```text
+==> drill: starting offline certificate lifecycle
+==> drill: using work directory .../tinyfs/work
+  [fail] master-key         0ms
 certwarden drill: FAILED
   work dir:   .../tinyfs/work
-  steps:
-    master-key   failed     0ms
+  data dir:   .../tinyfs/work/data
+  ...
   error: master-key: write master key: write .../master.key: no space left on device
-warden-server: drill: master-key: write master key: write .../master.key: no space left on device
+error: drill: master-key: write master key: write .../master.key: no space left on device
+hint: rerun with --work-dir DIR --keep to inspect the failed step's artifacts
 drill exit=1
 ```
 
@@ -693,6 +714,9 @@ jq -c 'select(.event == "alert.renewal.failed") | {ts, level, kv}' \
 ```bash
 # 本地巡检快照（到期分级、续期失败、agent 失联、磁盘）
 sudo warden-server check --data-dir /var/lib/certwarden
+# 与服务端告警分级共用阈值
+sudo warden-server check --data-dir /var/lib/certwarden \
+  --rules-file /etc/certwarden/alert-rules.yaml
 
 # 当前活跃证书规模（>=50k 触发 L1，>=100k 触发 L2）
 curl -fsS http://127.0.0.1:8443/metrics | grep 'certwarden_certificates_total'

@@ -87,6 +87,23 @@ alerts:
 
 事件类型固定为 `certificate.expiring`，payload 中的 `rule` 字段给出命中的规则名。
 
+### 2.4 与 check 巡检共用阈值
+
+`warden-server check` 默认使用 Prometheus 的 14 天/3 天两档；传入 `--rules-file` 时会读取与
+`alerts.rules_file` 相同的 YAML：最宽的非 `critical` 档作为 WARN 边界，最宽的 `critical`
+档作为 FAIL 边界。默认阶梯（30/14/7/1）因此推导为 WARN 30 天、FAIL 7 天。显式
+`--warn-days`/`--critical-days` 仍可覆盖推导值。
+
+```bash
+# webhook 到期告警与 on-call 巡检使用同一份规则
+sudo warden-server check --data-dir /var/lib/certwarden \
+  --rules-file /etc/certwarden/alert-rules.yaml
+```
+
+Prometheus 规则是独立通道，阈值直接写在
+[`deploy/prometheus/certwarden.rules.yaml`](../deploy/prometheus/certwarden.rules.yaml)；修改
+规则文件时同步检查 `check` 的默认值与文档，避免两条通道的到期窗口漂移。
+
 ## 3. 配置参考
 
 ```yaml

@@ -6,10 +6,14 @@
 #   deploy/drill.sh                 # temporary stage, cleaned up on success
 #   deploy/drill.sh --stage /tmp/x  # keep the staged install for inspection
 #   deploy/drill.sh --json          # machine-readable drill report
+#
+# Each run writes drill artifacts to <stage>/var/lib/certwarden-drill/run-<UTC>,
+# so reusing --stage is safe and never replays a previous run's data.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 go=${GO:-go}
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
 
 stage=""
 binary=""
@@ -22,7 +26,8 @@ usage() {
 usage: ${0##*/} [options]
 
 options:
-  --stage DIR      staging root (default: a temporary directory)
+  --stage DIR      staging root (default: a temporary directory); each run
+                   adds a fresh var/lib/certwarden-drill/run-<UTC> directory
   --binary PATH    warden-server binary (default: build bin/warden-server)
   --domain DOMAIN  install domain used for the staged configuration
   --json           write the drill report as JSON
@@ -96,7 +101,8 @@ run_step env CERTWARDEN_ROOT=$stage "$repo/deploy/install.sh" install \
 log "post-install doctor"
 run_step env CERTWARDEN_ROOT=$stage "$repo/deploy/install.sh" doctor
 
-drill_args=(drill --work-dir "$stage/var/lib/certwarden-drill")
+drill_dir="$stage/var/lib/certwarden-drill/run-$stamp"
+drill_args=(drill --work-dir "$drill_dir")
 if [ "$json" = 1 ]; then
 	drill_args+=(--json)
 fi
@@ -105,7 +111,7 @@ log "issue -> renew -> backup -> restore -> verify"
 
 log "passed"
 echo "  stage:            $stage" >&2
-echo "  drill artifacts:  $stage/var/lib/certwarden-drill" >&2
+echo "  drill artifacts:  $drill_dir" >&2
 if [ "$auto_stage" = 1 ] && [ "$keep" = 0 ]; then
 	echo "  note: temporary stage removed; use --keep or --stage DIR to inspect it" >&2
 fi

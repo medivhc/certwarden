@@ -112,7 +112,8 @@ alerts:
   webhook_url: ""
   # Optional reviewed rule ladder. When omitted, the built-in 30/14/7/1 day
   # defaults apply. Inline rules are supported for tests; production should
-  # use a file so changes are versioned.
+  # use a file so changes are versioned. `warden-server check --rules-file`
+  # can reuse this file so inspection and webhook alerts share thresholds.
   rules_file: ""
   rules: []
   min_interval: "1h"

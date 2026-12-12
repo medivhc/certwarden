@@ -19,7 +19,8 @@ func TestRotationDrillSupportsMultiCAAndDryRun(t *testing.T) {
 		"ca_rotations",
 		"ca_fallbacks",
 		`report_dir="$work/report"`,
-		`rm -rf "$work"`,
+		`work="$work_root/run-$stamp"`,
+		`rm -rf "$work_root"`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("deploy/rotation-drill.sh is missing %q", want)
@@ -37,7 +38,7 @@ func TestRotationDrillSupportsMultiCAAndDryRun(t *testing.T) {
 
 func TestDrillDocsDescribeMultiCAAndDryRun(t *testing.T) {
 	docs := readFile(t, "docs/drill.md")
-	for _, want := range []string{"--ca-pool", "--fail-ca-round", "--dry-run", "ca_rotations", "ca_fallbacks"} {
+	for _, want := range []string{"--ca-pool", "--fail-ca-round", "--dry-run", "ca_rotations", "ca_fallbacks", "run-<UTC>", "幂等"} {
 		if !strings.Contains(docs, want) {
 			t.Errorf("docs/drill.md is missing %q", want)
 		}

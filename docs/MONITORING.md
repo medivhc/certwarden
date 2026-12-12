@@ -57,6 +57,10 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 | `renewal-failure` | `CertwardenRenewalFailureRecent`（6h 内失败、1h 内无新增） | `CertwardenRenewalFailure`（1h 内失败且 6h 内 < 3 次）/`CertwardenRenewalStorm`（10m 内尝试量异常放大） | `CertwardenRenewalFailureRepeated`（6h 内 ≥ 3 次）/`CertwardenRenewalStalled`（临期证书但 24h 无尝试） |
 | `service-unavailable` | `CertwardenServiceDegraded`（5xx 1%–5%） | `CertwardenHTTP5xxRatio`（5xx > 5%）/`CertwardenMetricsAbsent` | `CertwardenServerDown`/`CertwardenReadinessFailing` |
 
+`warden-server check` 默认沿用上表的 14 天/3 天到期窗口；如果服务端用 `alerts.rules_file`
+自定义了 webhook 到期分级，可用 `check --rules-file` 复用同一份规则（默认阶梯推导为
+30 天 WARN / 7 天 FAIL），避免巡检与通知阈值漂移。
+
 `CertwardenRenewalStalled` 与 `CertwardenRenewalStorm` 覆盖“续期没有失败、但行为异常”的情况：
 前者看调度器是否完全不尝试续期，后者看重试/重复调度是否放大尝试量。它们仍归属
 `scenario=renewal-failure`，与失败计数共享升级和抑制链，因此一次续期事故不会同时产生

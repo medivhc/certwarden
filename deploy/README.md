@@ -205,6 +205,10 @@ deploy/drill.sh --stage /var/tmp/cw-drill --json
 
 drill 使用本地临时 CA，验证真实的 `certrepo`、`renewal`、`backup`、`recovery` 路径；不访问公网 ACME。完整说明见 `docs/DEPLOY.md` §6.6 与 [`docs/drill.md`](../docs/drill.md)。
 
+三个演练脚本都可重复执行：`deploy/drill.sh`、`rotation-drill.sh`、`recovery-drill.sh` 会在
+`--stage`/`--work-dir` 下创建新的 `run-<UTC>`（恢复演练为 `seed-<UTC>`/`restored-<UTC>`）
+子目录，复跑不会复用上一次的 data 或 worker 状态。
+
 并行轮换演练会推进模拟时钟，让证书进入续期窗口后由真实 scheduler 自动轮换，并校验版本递增、
 `NotAfter` 延长、私钥加密和报告：
 

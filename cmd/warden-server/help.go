@@ -186,7 +186,8 @@ var serverCommandSpecs = map[string]commandSpec{
 		summary: "summarize certificate, renewal, and agent health",
 		usage: []string{
 			"warden-server check [--data-dir DIR] [--db PATH] [--json]",
-			"                    [--warn-days N] [--critical-days N] [--renewal-window DURATION]",
+			"                    [--rules-file PATH] [--warn-days N] [--critical-days N]",
+			"                    [--renewal-window DURATION]",
 			"                    [--stale-agent DURATION] [--overdue-grace DURATION]",
 			"                    [--disk-min-free SIZE] [--disk-warn-free SIZE]",
 		},
@@ -205,19 +206,25 @@ var serverCommandSpecs = map[string]commandSpec{
 				Command: "sudo warden-server check --data-dir /var/lib/certwarden --json",
 			},
 			{
+				Comment: "reuse the reviewed server alert ladder",
+				Command: "sudo warden-server check --data-dir /var/lib/certwarden --rules-file /etc/certwarden/alert-rules.yaml",
+			},
+			{
 				Comment: "tighter expiry window before a release freeze",
 				Command: "sudo warden-server check --warn-days 30 --critical-days 7",
 			},
 		},
 		notes: []string{
 			"[FAIL] rows cause exit code 1; [WARN] rows are advisory.",
-			"Thresholds default to the same 14d/3d ladder as the Prometheus expiry rules.",
+			"Thresholds default to the 14d/3d Prometheus ladder.",
+			"--rules-file reads the same YAML as alerts.rules_file: the widest non-critical tier becomes --warn-days and the widest critical tier becomes --critical-days; explicit flags win.",
 		},
 	},
 	"drill": {
 		summary: "run the offline issue -> renew -> backup -> restore drill",
 		usage: []string{
-			"warden-server drill [--work-dir DIR] [--domain NAME] [--keep] [--json]",
+			"warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N]",
+			"                    [--ca-pool N] [--fail-ca-round N] [--keep] [--json]",
 		},
 		description: []string{
 			"Exercise the real storage, renewal, backup, restore, and verification code",
@@ -241,6 +248,8 @@ var serverCommandSpecs = map[string]commandSpec{
 		summary: "send one synthetic webhook alert",
 		usage: []string{
 			"warden-server alert-test (--url URL | --dry-run) [--header 'Name: value']...",
+			"                           [--scenario NAME] [--list-scenarios]",
+			"                           [--repeat N] [--concurrency M]",
 			"                           [--type T] [--severity S] [--title T] [--message M]",
 			"                           [--cert-id ID] [--domain D] [--renewal-id ID]",
 			"                           [--trigger T] [--error E] [--days-left N]",
