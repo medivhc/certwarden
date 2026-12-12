@@ -26,7 +26,7 @@
 | `warden-agent version/help` | 已实现 | 打印 agent 版本/命令列表 |
 | `warden-agent run/once/enroll/doctor/status/sync` | 骨架 | 目标形态见 `DESIGN.md` §7 |
 
-因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练、全链路 drill、版本化发布和续期失败告警是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
+因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练、全链路 drill、版本化发布、续期失败告警和 P8 端到端验收检查单是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
 
 版本化产物与升级/回滚的完整说明见 [`RELEASE.md`](RELEASE.md)，一页式 on-call 速查见 [`RUNBOOK.md`](RUNBOOK.md)。
 
@@ -59,7 +59,9 @@ make build          # 输出 bin/warden-server、bin/warden-agent
 make install-test   # 安装器 staging 端到端（无需 root）
 make product-drill  # 一键部署 + 签发/续期/备份/恢复全链路演练
 make recovery-drill # 一条命令重演恢复演练
-make release VERSION=v1.2.3  # 版本化产物 + SHA256SUMS + MANIFEST
+make release         # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
+make p8-acceptance   # P8 验收：版本/演练/告警/发布包/staging 安装
+# 需要临时覆盖版本时：make release VERSION=v1.2.3
 # 或直接：
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-server ./cmd/warden-server
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-agent  ./cmd/warden-agent
@@ -971,14 +973,15 @@ sudo warden-server drill --work-dir /var/tmp/cw-drill --keep
 发布包：
 
 ```bash
-make release VERSION=v1.2.3
+make release          # 版本号来自仓库根目录 VERSION
+version=$(cat VERSION)
 cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
-tar -xzf certwarden-v1.2.3-linux-amd64.tar.gz
-cd certwarden-v1.2.3-linux-amd64
+tar -xzf "certwarden-$version-linux-amd64.tar.gz"
+cd "certwarden-$version-linux-amd64"
 sudo deploy/install.sh install --domain warden.example.com --binary bin/warden-server
 ```
 
-产物包含两个二进制、`deploy/`、`docs/`、`dashboard/`、`VERSION`、`MANIFEST.json` 和根 `SHA256SUMS`；干净工作树额外生成源码归档。完整步骤、升级/回滚边界和发布检查清单见 [`RELEASE.md`](RELEASE.md)。
+产物包含两个二进制、`deploy/`、`docs/`、`dashboard/`、`VERSION`、`CHANGELOG.md`、`MANIFEST.json` 和根 `SHA256SUMS`；干净工作树额外生成源码归档。完整步骤、升级/回滚边界和发布检查清单见 [`RELEASE.md`](RELEASE.md)。
 
 恢复演练：
 
@@ -994,7 +997,316 @@ deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
 
 ---
 
-## 7. 安全清单
+## 7. 端到端上线验收演练（P8 检查单）
+
+本章是给**第一次部署 certwarden 的人**用的验收脚本：按顺序执行，就能证明“ACME 申请 → 加密存储 →
+续期轮换 → 失败告警”整条链路可用。每一步都给出命令、预期结果和记录位置；全部通过后再进入
+[`§8 安全清单`](#8-安全清单)。
+
+> **两条轨道，不要混淆：**
+>
+> - **轨道 A（必做，离线、可重复）**：本地 CA + 隔离目录，覆盖真实 `certrepo`、`renewal`、
+>   `backup`、`recovery`、`alerts` 代码路径。CI 同款命令，不需要域名、DNS 凭据或公网。
+> - **轨道 B（上线前必做一次）**：真实公网 ACME + DNS-01，使用 staging 域名和真实凭据。
+>   当前 `serve` 仍为骨架，真实签发的 CLI 入口尚未接线；请以 release notes 为准，并在验收记录里
+>   单独标注“真实 ACME 待接线/已通过”，不要把轨道 A 的本地 CA 结果当成公网证书已签发。
+
+### 7.1 准备
+
+在仓库根目录或解包后的发布包内执行：
+
+```bash
+cat VERSION                 # 唯一版本号，例如 v0.8.0
+make build                  # 生成 bin/warden-server、bin/warden-agent
+./bin/warden-server version # 期望输出 warden-server v0.8.0
+./bin/warden-agent version  # 期望输出 warden-agent v0.8.0
+make check                  # gofmt + vet + go test（发布包内用 go test ./...）
+```
+
+需要：`bash`、`go`（仅源码轨道）、`tar`、`sha256sum`、可写临时目录。`alert-test` 的本地接收端
+示例需要 `python3`，没有也可以只用 `--dry-run` 验证 payload。
+
+先记录本次验收的版本、提交和日期：
+
+```bash
+printf 'version=%s\ncommit=%s\ndate=%s\n' \
+  "$(cat VERSION)" "$(git rev-parse --short HEAD 2>/dev/null || echo packaged)" \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee p8-acceptance-record.txt
+```
+
+### 7.2 一键验收（推荐先跑）
+
+```bash
+make p8-acceptance
+```
+
+它会依次执行：版本/CHANGELOG/文档契约检查 → 构建并校验两个二进制的 `version` → 本地 CA 全链路
+`drill`（申请、存储、轮换、备份、恢复）→ `alert-test` 告警投递 → 发布包与 `SHA256SUMS` 校验 →
+从发布包做 staging 安装和 `doctor`。最后一行应为：
+
+```text
+p8-acceptance: OK
+```
+
+失败时脚本会保留临时目录并在 stderr 指出失败步骤；先按输出排障，再重跑。
+
+### 7.3 步骤 1：安装与自检
+
+轨道 A（不需要 root/systemd）：
+
+```bash
+tmp=$(mktemp -d)
+CERTWARDEN_ROOT=$tmp deploy/install.sh install \
+  --binary bin/warden-server --domain p8.example.com --no-start
+CERTWARDEN_ROOT=$tmp deploy/install.sh doctor
+```
+
+预期：
+
+- `install.sh` 打印安装的版本、生成的 master key 路径、systemd/Caddy/备份资产；
+- `doctor` 退出码为 0；没有证书时应只有“尚无证书/无 token 签名密钥”之类的 warning；
+- `$tmp/etc/certwarden/master.key` 存在且权限为 `0600`，内容非空。
+
+生产安装把 `CERTWARDEN_ROOT` 去掉，见 [`§2.0`](#20-一键安装推荐)。
+
+- [ ] `install.sh doctor` 退出码 0
+- [ ] master key 存在、`0600`、已离线备份两份
+- [ ] `server.yaml` 中 `listen` 只绑定 `127.0.0.1:8443`
+
+### 7.4 步骤 2：ACME 申请（轨道 A：本地 CA）
+
+用一条命令跑完整生命周期，并保留现场：
+
+```bash
+work=$(mktemp -d)
+bin/warden-server drill --work-dir "$work" --domain p8.example.com --keep --json \
+  >"$work/drill.json"
+```
+
+预期 `drill.json` 中 `ok: true`，且步骤包含 `issue`、`renew`、`backup`、`restore`、`verify`、
+`metrics`。关键检查：
+
+```bash
+python3 - "$work/drill.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["ok"] is True, r
+steps={s["name"]:s["status"] for s in r["steps"]}
+for name in ("issue","renew","backup","restore","verify","metrics"):
+    assert steps.get(name)=="ok", (name, steps)
+print("drill OK:", r["certificate_id"], r["initial_version"], "->", r["renewed_version"])
+PY
+```
+
+说明：
+
+- `drill` 使用**临时本地 CA**，不访问公网 ACME，不读写 `/var/lib/certwarden`；
+- 它走的是真实的 `certrepo` 签发、私钥加密、版本化、续期调度、备份、恢复和 `verify` 代码；
+- drill 证书**不要**导入生产信任链。
+
+轨道 B（真实 ACME/DNS，staging）：
+
+1. 在 staging 配置 `acme.email`、`acme.challenge: dns-01`、真实 DNS provider 凭据文件；
+2. 用 staging 域名（不要直接用生产主域）发起一次申请；当前入口若仍为骨架，记录“待接线”；
+3. 确认签发结果写入 `certrepo`，且 `privkey.pem.enc` 不是明文；
+4. 记录 CA、域名、签发时间、证书序列号和 `not_after`。
+
+- [ ] 轨道 A `drill` 的 `ok` 为 true，`issue`→`renew` 版本号递增
+- [ ] 轨道 B 真实 ACME 结果已记录（通过或明确标注“待接线”）
+- [ ] DNS 凭据只放在 `deploy/secrets/` 或 systemd credential，未写进 YAML
+
+### 7.5 步骤 3：加密存储验证
+
+用轨 A 的现场检查“私钥不出库、落盘必加密”：
+
+```bash
+find "$work" -name 'privkey.pem.enc' -print
+test -z "$(find "$work" -name 'privkey.pem' -print)" && echo "no plaintext keys"
+warden_server_bin=bin/warden-server
+"$warden_server_bin" verify \
+  --data-dir "$work/data" --master-key "$work/master.key" --json | tee "$work/verify.json"
+```
+
+预期：
+
+- 每个证书版本目录下是 `cert.pem`、`chain.pem`、`fullchain.pem`、`privkey.pem.enc`；
+- 没有任何 `privkey.pem` 明文；
+- `verify.json` 的 `ok` 为 true，私钥与叶子证书匹配、SAN/链/有效期均通过；
+- 删除或替换 master key 后 `verify` 必须失败（证明密钥真的参与解密，而不是只看文件存在）。
+
+再做一次恢复演练，证明存储可搬移：
+
+```bash
+bin/warden-server restore-drill \
+  --backup "$work/certwarden-backup.tar.gz" \
+  --master-key "$work/master.key" --json | tee "$work/restore-drill.json"
+```
+
+- [ ] 只有 `privkey.pem.enc`，无明文私钥
+- [ ] `verify --json` 的 `ok` 为 true
+- [ ] 错误 master key 会让 `verify` 非零退出
+- [ ] `restore-drill --json` 的 `ok` 为 true
+
+### 7.6 步骤 4：续期轮换
+
+轨 A 的 `drill` 已经用真实续期调度器把证书从 v1 续到 v2。检查轮换证据：
+
+```bash
+python3 - "$work/drill.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["renewed_version"] == r["initial_version"] + 1, r
+print("rotation OK:", r["initial_version"], "->", r["renewed_version"])
+PY
+
+grep -Fq '"name": "metrics"' "$work/drill.json" \
+  && echo "metrics step present: renewal/expiry series asserted by drill"
+```
+
+生产配置核对（`/etc/certwarden/server.yaml`）：
+
+```yaml
+renewal:
+  before: "720h"          # 剩余 30 天开始续期
+  check_interval: "5m"
+  retry_backoff: ["15m", "1h", "6h", "24h"]
+  ari: true
+```
+
+staging 可把 `before` 临时调大（例如 `3000h`）制造一次“即将到期”，确认：
+
+- 调度器在 `check_interval` 内触发续期；
+- 成功后 `CurrentVersion` 递增，`renewals` 历史为 `succeeded`；
+- agent 按 ETag 重新拉取，节点钩子重载后仍能提供新证书；
+- `/metrics` 出现 `certwarden_renewals_total{result="succeeded"}` 和
+  `certwarden_certificate_expiry_seconds`。
+
+- [ ] drill 中 `renewed_version = initial_version + 1`
+- [ ] staging 真实续期（若已接线）产生 `succeeded` 历史
+- [ ] `/metrics` 有续期成功与到期序列
+- [ ] 节点重载后证书链可用（agent 轨道接线后补测）
+
+### 7.7 步骤 5：失败告警
+
+先只验证 payload，不访问网络：
+
+```bash
+bin/warden-server alert-test --dry-run --severity critical --days-left 5 \
+  --domain p8.example.com
+```
+
+预期输出一个 JSON，包含 `"schema": "certwarden.alert/v1"`、`"type": "renewal.failed"`、
+`"severity": "critical"`、`days_left` 和证书元数据，且**不含**私钥/token/DNS 凭据。
+
+再验证真实投递。没有现成 webhook 时，用 Python 起一个本地接收端：
+
+```bash
+python3 - <<'PY' &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n=int(self.headers.get('Content-Length',0))
+        print("Authorization:", self.headers.get('Authorization'), flush=True)
+        print(self.rfile.read(n).decode(), flush=True)
+        self.send_response(204); self.end_headers()
+    def log_message(self, *args):
+        pass
+HTTPServer(('127.0.0.1',18080),H).serve_forever()
+PY
+receiver=$!
+
+bin/warden-server alert-test \
+  --url http://127.0.0.1:18080/hook \
+  --header 'Authorization: Bearer p8-acceptance' \
+  --severity critical --days-left 5 --domain p8.example.com
+
+kill "$receiver"
+```
+
+预期：命令打印 `alert-test: webhook delivered`，接收端打印同样的 JSON，且 `Authorization` 头到达。
+
+最后验证失败路径会返回非零（证明告警失败不会被吞掉）：
+
+```bash
+if bin/warden-server alert-test --url http://127.0.0.1:9/hook --max-retries 1 --timeout 1s; then
+  echo "expected alert-test to fail" >&2; exit 1
+fi
+echo "alert failure path OK"
+```
+
+生产接收端、重试/去重/队列边界和 Prometheus 规则见 [`§5`](#5-续期失败告警) 与
+[`MONITORING.md`](MONITORING.md)；规则可加载性用：
+
+```bash
+promtool check rules deploy/prometheus/certwarden.rules.yaml  # 无 promtool 时跑 go test ./deploy/prometheus
+```
+
+- [ ] `alert-test --dry-run` payload 字段正确、无敏感材料
+- [ ] 本地/真实 webhook 收到请求，命令打印 `webhook delivered`
+- [ ] 不可达 webhook 返回非零，未被静默忽略
+- [ ] 生产 `alerts.webhook_url` 已配置并在 staging 验证
+- [ ] Prometheus 规则可加载（或 `go test ./deploy/prometheus` 通过）
+
+### 7.8 步骤 6：升级与回滚
+
+用同一个二进制验证安装器不会把系统卡死在坏版本：
+
+```bash
+# 记录当前版本
+CERTWARDEN_ROOT=$tmp deploy/install.sh doctor
+cat "$tmp/usr/local/lib/certwarden/warden-server.current" 2>/dev/null || true
+
+# 升级到同一个版本（幂等）或下一个构建
+CERTWARDEN_ROOT=$tmp deploy/install.sh upgrade --binary bin/warden-server
+
+# 回滚
+CERTWARDEN_ROOT=$tmp deploy/install.sh rollback
+CERTWARDEN_ROOT=$tmp/usr/local/bin/warden-server version
+```
+
+预期：升级后 `version` 与新二进制一致；回滚后回到旧版本；日志中出现升级前备份路径
+`/var/backups/certwarden/pre-upgrade-<UTC>.tar.gz`。完整边界见 [`§6.5`](#65-一键升级与回滚) 和
+[`RELEASE.md`](RELEASE.md)。
+
+- [ ] `install.sh upgrade` 成功，`version` 已切换
+- [ ] `install.sh rollback` 成功，`version` 已回退
+- [ ] 升级前备份存在且可用于 `restore-drill`
+
+### 7.9 验收记录表
+
+把结果填进 `p8-acceptance-record.txt` 或发布 issue，至少包含：
+
+| 项目 | 命令 | 预期 | 实际 | 日期/验收人 |
+|---|---|---|---|---|
+| 版本统一 | `cat VERSION` + `warden-server version` | 两者一致 | | |
+| 安装自检 | `install.sh doctor` | 退出码 0 | | |
+| 本地 CA 申请 | `warden-server drill` | `ok: true`，`issue=ok` | | |
+| 真实 ACME（轨道 B） | staging 真实域名 + DNS-01 | 签发成功或标注待接线 | | |
+| 加密存储 | `find ... privkey.pem.enc` + `verify` | 无明文，`ok: true` | | |
+| 轮换 | `drill` 版本递增 + staging 续期 | `vN → vN+1` | | |
+| 告警 payload | `alert-test --dry-run` | 字段完整、无敏感材料 | | |
+| 告警投递 | `alert-test --url ...` | `webhook delivered` | | |
+| 告警失败路径 | 不可达 URL | 非零退出 | | |
+| 恢复演练 | `restore-drill --json` | `ok: true` | | |
+| 升级/回滚 | `install.sh upgrade/rollback` | 版本往返正确 | | |
+| 发布包 | `make release` + `sha256sum -c` | 校验通过 | | |
+
+### 7.10 通过标准
+
+同时满足以下条件才算 P8 上线验收通过：
+
+- [ ] `make check` 与 `make p8-acceptance` 通过；
+- [ ] 轨道 A 的 `drill`、`verify`、`restore-drill`、`alert-test` 全部通过；
+- [ ] 轨道 B 的真实 ACME/DNS 已通过，或在发布说明中明确标注“待接线”且有跟踪项；
+- [ ] 加密存储无明文私钥，master key 双份离线备份；
+- [ ] 续期轮换有版本递增和指标证据；
+- [ ] 告警真实投递成功，失败路径非零退出；
+- [ ] 升级/回滚往返成功，升级前备份可用；
+- [ ] 验收记录表已归档到发布 issue 或 `p8-acceptance-record.txt`。
+
+---
+
+## 8. 安全清单
 
 上线前逐项确认：
 
@@ -1016,7 +1328,7 @@ deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
 
 ---
 
-## 8. CLI 速查
+## 9. CLI 速查
 
 ```bash
 # 数据库
@@ -1063,8 +1375,12 @@ deploy/drill.sh --stage /var/tmp/cw-drill
 # 恢复演练（种子 -> 备份 -> 恢复 -> 校验）
 deploy/recovery-drill.sh --json
 
-# 版本化发布包
-make release VERSION=v1.2.3
+# 版本化发布包（默认读取 VERSION）
+make release
+make release VERSION=v1.2.3   # 临时覆盖
+
+# P8 端到端验收
+make p8-acceptance
 
 # 查看 Prometheus 规则
 less deploy/prometheus/certwarden.rules.yaml
@@ -1083,9 +1399,9 @@ warden-agent version
 
 ---
 
-## 9. 附录
+## 10. 附录
 
-### 9.1 端口
+### 10.1 端口
 
 | 端口 | 用途 | 暴露范围 |
 |---|---|---|
@@ -1094,7 +1410,7 @@ warden-agent version
 | 8443/tcp | warden-server 本地监听 | 仅 127.0.0.1 |
 | admin.sock | 管理 Unix socket | 本机/受控管理容器 |
 
-### 9.2 权限速查
+### 10.2 权限速查
 
 | 路径 | 权限 | 属主 |
 |---|---|---|
@@ -1109,7 +1425,7 @@ warden-agent version
 | `/usr/local/sbin/certwarden-*.sh` | 0750 | root:root |
 | `/etc/caddy/certwarden.caddy` | 0644 | root:root |
 
-### 9.3 参考
+### 10.3 参考
 
 - `docs/DESIGN.md` §5.7 备份与恢复
 - `docs/DESIGN.md` §4.2 配置
@@ -1119,6 +1435,8 @@ warden-agent version
 - `deploy/drill.sh`：一键部署 + 全链路演练
 - `deploy/recovery-drill.sh`：一条命令重演恢复演练
 - `deploy/release.sh`：版本化发布包构建
+- `VERSION`：唯一版本号来源
+- `CHANGELOG.md`：用户可见变更记录
 - `deploy/prometheus/certwarden.rules.yaml`：Prometheus 告警规则
 - `docs/RELEASE.md`：版本化产物、升级/回滚、发布清单
 - `docs/RUNBOOK.md`：on-call 运维速查

@@ -243,10 +243,11 @@ make check                 # gofmt + vet + go test
 make install-test          # 安装器 staging 端到端（无需 root）
 make product-drill         # 部署 + 签发/续期/备份/恢复全链路
 make recovery-drill        # 一条命令重演恢复演练
-make release VERSION=v1.2.3 # 版本化产物 + SHA256SUMS + MANIFEST
+make p8-acceptance         # P8 验收：版本/演练/告警/发布包/staging 安装
+make release               # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
 make prometheus-check      # promtool 规则校验（可选）
 make build                 # bin/warden-server、bin/warden-agent
-docker build --build-arg VERSION=$(git describe --tags --always) -t certwarden:$(git describe --tags --always) .
+docker build --build-arg VERSION=$(cat VERSION) -t certwarden:$(cat VERSION) .
 
 # 生产升级（自动预备份、verify 门禁、失败自动回滚）
 sudo deploy/install.sh upgrade --binary bin/warden-server
@@ -255,4 +256,6 @@ sudo deploy/install.sh upgrade --binary bin/warden-server
 sudo deploy/install.sh rollback
 ```
 
+版本号唯一来源是根目录 `VERSION`，变更记录见 [`../CHANGELOG.md`](../CHANGELOG.md)；新手上线按
+[`../docs/DEPLOY.md` §7](../docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的 P8 检查单执行。
 发布包内容、校验、从发布包升级/回滚以及发布检查清单见 [`../docs/RELEASE.md`](../docs/RELEASE.md)；日常 on-call 命令见 [`../docs/RUNBOOK.md`](../docs/RUNBOOK.md)。

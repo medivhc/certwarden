@@ -6,12 +6,14 @@
 
 ## 1. 版本与产物
 
+- **版本号唯一来源是仓库根目录的 `VERSION` 文件**（例如 `v0.8.0`）；`Makefile`、`deploy/release.sh`、CI 和文档都读取它。
 - 版本号使用 `vMAJOR.MINOR.PATCH`，预发布可用 `v1.2.3-rc.1`；不要包含 `/`、空格或 shell 元字符。
-- 每个二进制包包含：`bin/warden-server`、`bin/warden-agent`、`deploy/`、`docs/`、`dashboard/`、`README.md`、`VERSION`、`MANIFEST.json`、`go.mod`/`go.sum`。
+- 发布前必须同时更新 `VERSION` 与 [`CHANGELOG.md`](../CHANGELOG.md) 的版本段，二者必须一致（`go test ./...` 会检查）。
+- 每个二进制包包含：`bin/warden-server`、`bin/warden-agent`、`deploy/`、`docs/`、`dashboard/`、`README.md`、`VERSION`、`CHANGELOG.md`、`MANIFEST.json`、`go.mod`/`go.sum`。
 - 发布目录还包含 `SHA256SUMS` 和总 `MANIFEST.json`；干净工作树额外生成 `certwarden-<version>-source.tar.gz`。
 - 二进制包保持仓库布局，`deploy/install.sh` 可以直接从包内找到安装资产。
 
-示例产物：
+示例产物（假设 `VERSION=v1.2.3`）：
 
 ```text
 dist/
@@ -26,6 +28,10 @@ dist/
 
 ```bash
 # 完整发布：先跑 go test，再交叉编译 linux/amd64 + linux/arm64
+# 版本默认为仓库根目录 VERSION 的内容
+make release
+
+# 显式覆盖版本（仅用于临时验证）
 make release VERSION=v1.2.3
 
 # 只构建当前架构，跳过测试（仅用于本地验证）
@@ -34,11 +40,13 @@ make release VERSION=v1.2.3 \
   RELEASE_OUT=dist \
   RELEASE_FLAGS="--skip-tests --allow-dirty"
 
-# 直接调用脚本
-deploy/release.sh --version v1.2.3 --out dist --targets "linux/amd64 linux/arm64"
+# 直接调用脚本；不传 --version 时同样读取 VERSION
+deploy/release.sh --out dist --targets "linux/amd64 linux/arm64"
 ```
 
 脚本默认拒绝脏工作树，避免产物与提交不一致；`--allow-dirty` 只用于本地验证，产物的 `MANIFEST.json` 会记录 `"dirty": true`。`--no-source` 可跳过源码归档，`--skip-tests` 可跳过 `go test ./...`。
+
+当打包的版本等于 `VERSION` 文件内容时，脚本还会要求 `CHANGELOG.md` 中存在对应的 `## [<version>]` 段，否则直接失败；显式覆盖的临时版本（例如 CI 的 `ci-<sha>`）不受此限制。
 
 发布前建议按第 7 节跑完整门禁。
 
@@ -54,7 +62,8 @@ cat MANIFEST.json
 # 解包
 tar -xzf certwarden-v1.2.3-linux-amd64.tar.gz
 cd certwarden-v1.2.3-linux-amd64
-cat VERSION
+cat VERSION                 # 与发布版本一致
+head -40 CHANGELOG.md       # 发布说明
 ./bin/warden-server version
 ./bin/warden-agent version
 ```
@@ -158,12 +167,17 @@ sudo systemctl start certwarden-server
 ## 7. 发布门禁与恢复演练
 
 ```bash
-make check              # gofmt + vet + go test
+make check              # gofmt + vet + go test（含发布契约测试）
 make install-test       # 安装器 staging 端到端
 make product-drill      # 安装 + 签发/续期/备份/恢复全链路
 make recovery-drill     # 一条命令重演 p3-recovery-drill
+make p8-acceptance      # P8 验收：版本/演练/告警/发布包/staging 安装
 make prometheus-check   # Prometheus 规则校验（本机无 promtool 时跳过）
 ```
+
+`make p8-acceptance` 是新手上线验收的一键入口，逐步说明见
+[`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单)。它覆盖版本一致性、本地 CA 全链路
+`drill`、`alert-test` 告警投递、发布包校验和与 staging 安装自检；不访问公网 ACME，也不需要 root。
 
 `deploy/recovery-drill.sh` 是恢复演练的一键入口：
 
@@ -193,11 +207,14 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 
 ## 9. 发布检查清单
 
-- [ ] `make check` 通过；
-- [ ] `make install-test`、`make product-drill`、`make recovery-drill` 通过；
+- [ ] `VERSION` 与 `CHANGELOG.md` 的版本段一致，CHANGELOG 已写清本次变更；
+- [ ] `make check` 通过（含 `deploy/tests` 发布契约测试）；
+- [ ] `make install-test`、`make product-drill`、`make recovery-drill`、`make p8-acceptance` 通过；
 - [ ] `make prometheus-check` 通过（无 `promtool` 时至少跑 `go test ./deploy/prometheus`）；
-- [ ] 工作树干净，`make release VERSION=vX.Y.Z` 成功；
+- [ ] 工作树干净，`make release`（或显式 `VERSION=vX.Y.Z`）成功；
 - [ ] `sha256sum -c SHA256SUMS` 通过，`MANIFEST.json` 的 commit/version 正确；
+- [ ] 解包后 `VERSION`、`CHANGELOG.md`、两个二进制的 `version` 输出一致；
 - [ ] 在 staging 用发布包执行 `install.sh install` 与 `install.sh doctor`；
 - [ ] 用发布包执行一次 `install.sh upgrade` 和 `install.sh rollback`；
-- [ ] 归档发布说明，记录已知限制（`serve`/agent 业务命令仍为骨架）。
+- [ ] 按 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单) 完成上线验收记录表；
+- [ ] 归档发布说明，记录已知限制（`serve`/agent 业务命令仍为骨架、真实 ACME 待接线）。

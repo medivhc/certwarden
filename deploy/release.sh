@@ -2,8 +2,10 @@
 # Build versioned, checksummed certwarden release bundles.
 #
 # Usage:
-#   deploy/release.sh --version v1.2.3 [--out dist] [--targets "linux/amd64 linux/arm64"]
+#   deploy/release.sh [--version v1.2.3] [--out dist] [--targets "linux/amd64 linux/arm64"]
 #                     [--skip-tests] [--allow-dirty] [--no-source]
+#
+# The version defaults to the repository VERSION file, then to `git describe`.
 #
 # Produces, under the output directory:
 #   certwarden-<version>-<os>-<arch>.tar.gz   binary + deploy assets + docs
@@ -38,6 +40,7 @@ usage: ${0##*/} --version VERSION [options]
 
 options:
   --version VERSION   release version, e.g. v1.2.3 or v1.2.3-rc.1
+                      (default: repository VERSION file, then git describe)
   --out DIR           output directory (default: $repo/dist)
   --targets LIST      space-separated GOOS/GOARCH pairs
                       (default: "linux/amd64 linux/arm64")
@@ -61,10 +64,21 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+[ -n "$version" ] || [ ! -f "$repo/VERSION" ] || version=$(tr -d '[:space:]' <"$repo/VERSION")
 [ -n "$version" ] || version=$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)
 case "$version" in
 "" | *[!A-Za-z0-9._+-]*) die "invalid version '$version' (use letters, digits, '.', '_', '+', '-')" ;;
 esac
+
+# When packaging the repository's canonical version, require a matching
+# CHANGELOG entry so release notes and binaries cannot drift apart.
+if [ -f "$repo/VERSION" ] && [ -f "$repo/CHANGELOG.md" ]; then
+	canonical=$(tr -d '[:space:]' <"$repo/VERSION")
+	if [ -n "$canonical" ] && [ "$version" = "$canonical" ]; then
+		grep -Fq "## [$version]" "$repo/CHANGELOG.md" ||
+			die "CHANGELOG.md has no '## [$version]' section for the canonical VERSION"
+	fi
+fi
 
 [ -n "$targets" ] || die "at least one --targets entry is required"
 
@@ -119,7 +133,7 @@ copy_payload() {
 	local root=$1
 	mkdir -p "$root/bin" "$root/docs"
 	cp "$repo/README.md" "$root/"
-	for file in go.mod go.sum Dockerfile .dockerignore LICENSE LICENSE.md; do
+	for file in go.mod go.sum Dockerfile .dockerignore LICENSE LICENSE.md CHANGELOG.md; do
 		[ -f "$repo/$file" ] && cp "$repo/$file" "$root/"
 	done
 	cp -a "$repo/deploy" "$root/deploy"
