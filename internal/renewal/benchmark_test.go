@@ -257,6 +257,50 @@ func BenchmarkBatchRenewal100(b *testing.B) {
 	b.ReportMetric(float64(processed), "renewals")
 }
 
+// BenchmarkBatchRenewalScale runs the same 100-certificate due batch through
+// the production ProcessDue path at several renewal.concurrency values. This
+// complements BenchmarkConcurrentRenewal, which drives Schedule/Execute from
+// its own goroutines: here the worker pool, due-row query, error aggregation,
+// and shutdown handling inside the scheduler are all measured. Each iteration
+// is one full batch, matching the per-tick limit of 100.
+func BenchmarkBatchRenewalScale(b *testing.B) {
+	const batch = 100
+	for _, workers := range []int{1, 4, 8, 16, 32} {
+		b.Run(fmt.Sprintf("workers=%d", workers), func(b *testing.B) {
+			st, repo, ids := newRenewalRepo(b, batch)
+			s := NewSchedulerWithOptions(st, benchIssuer{}, Options{
+				Saver:       repo,
+				Concurrency: workers,
+				Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			ctx := context.Background()
+			now := time.Now().UTC()
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			processed := 0
+			for iter := 0; iter < b.N; iter++ {
+				for _, certID := range ids {
+					// Schedule slightly in the past so ProcessDue's due-time
+					// filter observes the rows created in this iteration.
+					if _, err := s.Schedule(ctx, certID, model.RenewalTriggerScheduler, now.Add(-time.Minute)); err != nil {
+						b.Fatalf("Schedule %s: %v", certID, err)
+					}
+				}
+				if err := s.ProcessDue(ctx, now); err != nil {
+					b.Fatalf("ProcessDue: %v", err)
+				}
+				processed += batch
+			}
+			b.StopTimer()
+			elapsed := b.Elapsed()
+			b.ReportMetric(float64(elapsed.Nanoseconds())/float64(processed), "ns/renewal")
+			b.ReportMetric(float64(processed)/elapsed.Seconds(), "renewals/s")
+			b.ReportMetric(float64(processed), "renewals")
+		})
+	}
+}
+
 // BenchmarkSchedulerTick measures the scan phase over an already-large store.
 // Every certificate is inside the renewal window; the first Tick enqueues one
 // renewal per certificate and later ticks hit the idempotent active-renewal
