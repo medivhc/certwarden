@@ -153,6 +153,9 @@ func TestMissingRequiredFlagHasActionableHint(t *testing.T) {
 		{name: "restore-drill", args: []string{"restore-drill"}, want: "--backup is required"},
 		{name: "alert-test", args: []string{"alert-test"}, want: "--url is required"},
 		{name: "drill domain", args: []string{"drill", "--domain", ""}, want: "--domain must not be empty"},
+		{name: "drill ca pool", args: []string{"drill", "--ca-pool", "0"}, want: "--ca-pool must be >= 1"},
+		{name: "drill fail without pool", args: []string{"drill", "--fail-ca-round", "1"}, want: "--fail-ca-round requires --ca-pool >= 2"},
+		{name: "drill fail beyond renewals", args: []string{"drill", "--ca-pool", "2", "--fail-ca-round", "2", "--renewals", "1"}, want: "--fail-ca-round must not exceed --renewals"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

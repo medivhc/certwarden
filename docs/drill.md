@@ -20,6 +20,9 @@ make rotation-drill
 
 # 小规模快速验证
 deploy/rotation-drill.sh --workers 2 --renewals 2 --report-dir /tmp/cw-rotation
+
+# 全流程 dry-run：真实跑完整 pipeline，但产物写入一次性目录并删除
+deploy/rotation-drill.sh --dry-run
 ```
 
 首次运行会按 `VERSION` 构建 `warden-server`，之后复用同一构建方式。脚本退出码为 `0`
@@ -47,8 +50,13 @@ initial_not_after < simulated_at < renewed_not_after
 ## 3. 单证书 drill
 
 ```bash
-./bin/warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N] [--keep] [--json]
+./bin/warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N] \
+  [--ca-pool N] [--fail-ca-round N] [--keep] [--json]
 ```
+
+`--ca-pool N`（默认 1）让每轮续期轮换到下一个本地 CA，用于验证多 CA 轮换路径；
+`--fail-ca-round N`（1-based，需 `--ca-pool >= 2`）让该轮的主 CA 模拟一次故障，
+断言续期 scheduler 能降级到备用 CA 且仍写入新版本。
 
 步骤固定为：
 
@@ -69,16 +77,21 @@ initial_not_after < simulated_at < renewed_not_after
 ## 4. 并行轮换演练
 
 ```bash
-deploy/rotation-drill.sh [--workers N] [--renewals N] [--domain-prefix NAME] \
-  [--work-dir DIR] [--report-dir DIR] [--keep] [--json]
+deploy/rotation-drill.sh [--workers N] [--renewals N] [--ca-pool N] \
+  [--fail-ca-round N] [--domain-prefix NAME] \
+  [--work-dir DIR] [--report-dir DIR] [--keep] [--json] [--dry-run]
 ```
 
-- 每个 worker 独立执行一次 `warden-server drill --renewals N`，互不共享数据目录；
+- 每个 worker 独立执行一次 `warden-server drill --renewals N --ca-pool N`，互不共享数据目录；
 - worker 并行运行，任一失败则整体失败；
+- 默认 `--ca-pool 2`，并默认在 `min(2, --renewals)` 轮模拟主 CA 故障，覆盖多 CA
+  轮换与降级；单 CA 场景可显式传 `--ca-pool 1 --fail-ca-round 0`；
 - 默认报告目录为 `dist/rotation-<UTC>/`，包含 `rotation-report.json` 与
   `rotation-report.md`；
 - `--json` 把汇总 JSON 打到 stdout，适合 CI 或后续处理；
-- `--keep` 保留自动创建的临时工作目录，便于检查证书版本与私钥加密状态。
+- `--keep` 保留自动创建的临时工作目录，便于检查证书版本与私钥加密状态；
+- `--dry-run` 仍执行构建、全部 worker、断言和报告生成，但强制使用一次性工作/报告目录，
+  结束后删除全部产物；不会写入 `--work-dir`、`--report-dir` 或仓库 `dist/`。
 
 每个 worker 的断言：
 
@@ -89,7 +102,10 @@ deploy/rotation-drill.sh [--workers N] [--renewals N] [--domain-prefix NAME] \
 | 版本号从 `vN` 递增到 `vN+renewals` | `version 1 -> 2, want 4` |
 | `NotAfter` 向前移动 | `NotAfter did not move forward` |
 | 模拟时间点新证书仍有效 | `simulated clock is not before renewed NotAfter` |
-| 每轮都写入 `privkey.pem.enc` | `no encrypted private key written` |
+| CA pool 大小与配置一致 | `CA pool=1, want 2` |
+| 多 CA 时至少发生一次轮换或降级 | `no CA rotation or fallback recorded across 2 authorities` |
+| 指定故障轮的 fallback 次数正确 | `CA fallbacks=0, want 1` |
+| 每轮都写入 `privkey.pem.enc` | `encrypted private keys=1, want at least 2` |
 | 不出现明文 `privkey.pem` | `plaintext privkey.pem written` |
 
 ## 5. 报告字段
@@ -100,10 +116,13 @@ deploy/rotation-drill.sh [--workers N] [--renewals N] [--domain-prefix NAME] \
 |---|---|
 | `version` | 被测 `warden-server` 版本 |
 | `workers` / `renewals_per_worker` | 并发 worker 数与每 worker 轮换轮数 |
+| `ca_pool` / `fail_ca_round` | 每 worker 的 CA 池大小与模拟故障轮 |
+| `dry_run` | 是否为一次性全流程演练 |
 | `total_rotations` | 所有 worker 实际完成的轮换次数 |
 | `expiry_simulated` | 是否所有 worker 都通过到期模拟断言 |
 | `ok` | 整体结果 |
-| `results[]` | 每个 worker 的版本、时间、状态和失败详情 |
+| `results[]` | 每个 worker 的版本、CA、时间、状态和失败详情 |
+| `results[].ca_pool_size` / `ca_rotations` / `ca_fallbacks` | CA 池、实际轮换次数与降级次数 |
 | `results[].simulated_at` | 最后一轮的模拟调度时间 |
 | `results[].initial_not_after` / `renewed_not_after` | 初始/最终证书到期时间 |
 | `results[].renew_before_hours` | 续期窗口（默认 720h） |
@@ -133,6 +152,7 @@ sqlite3 "$WORK/data/certwarden.db" \
 - `certificates.current_version` 等于初始版本 + 轮换轮数；
 - 每个版本目录都有 `privkey.pem.enc`，没有 `privkey.pem`；
 - `renewals` 表存在对应数量的 `succeeded` 记录；
+- 多 CA 场景下 `ca_rotations >= 1`，指定故障轮时 `ca_fallbacks == 1`；
 - 汇总报告 `ok: true` 且 `expiry_simulated: true`。
 
 ## 7. CI 与发布门禁
