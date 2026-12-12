@@ -104,7 +104,7 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 
 	acmeRuntime, err := buildACMERuntime(ctx, cfg, st, repo, master, logger, metrics, notifier)
 	if err != nil {
-		return err
+		return withHint(err, "check acme.cas, acme.challenge, and dns.default_provider in server.yaml; see deploy/examples/server.yaml and docs/DEPLOY.md")
 	}
 	checker := health.NewChecker(
 		health.StorePing(st),

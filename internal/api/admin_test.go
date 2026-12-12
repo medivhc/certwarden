@@ -99,6 +99,32 @@ func TestAdminCreateOrderRejectsBadChallenge(t *testing.T) {
 	}
 }
 
+func TestAdminACMEUnavailableExplainsConfig(t *testing.T) {
+	a := NewAdminAPI(nil)
+	tests := []struct {
+		name string
+		path string
+	}{
+		{"create order", "/v1/admin/orders"},
+		{"continue order", "/v1/admin/orders/ord_1/continue"},
+		{"renew certificate", "/v1/admin/certificates/cert_1/renew"},
+		{"revoke certificate", "/v1/admin/certificates/cert_1/revoke"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`))
+			a.Routes().ServeHTTP(rec, req)
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+			}
+			if body := rec.Body.String(); !strings.Contains(body, "acme.cas") {
+				t.Fatalf("body does not explain how to enable ACME: %s", body)
+			}
+		})
+	}
+}
+
 func TestAdminContinueOrder(t *testing.T) {
 	manager := &fakeOrderManager{}
 	a := NewAdminAPI(nil)

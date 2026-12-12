@@ -138,6 +138,9 @@ alerts:
   webhook_url: ""          # 留空禁用告警；生产建议配置
 ```
 
+> 这是**纯分发模式**（不配置 `acme.cas`）。需要 `serve` 自动签发/续期时，追加
+> [`启用真实 ACME 签发`](#启用真实-acme-签发) 中的 `acme` 段。
+
 节点 `/etc/certwarden/agent.yaml`（完整示例见 [`deploy/examples/agent.yaml`](deploy/examples/agent.yaml)）：
 
 ```yaml
@@ -167,6 +170,42 @@ sudo warden-agent once   --config /etc/certwarden/agent.yaml
 sudo warden-agent status --config /etc/certwarden/agent.yaml
 ```
 
+## 启用真实 ACME 签发
+
+不配置 `acme.cas` 时，`serve` 只做注册/分发；追加下面的片段后，`serve` 会在启动时注册 ACME
+账户，并运行订单 worker 与续期调度：
+
+```yaml
+acme:
+  email: "ops@example.com"
+  challenge: "http-01"            # dns-01 需要可自动写 TXT 的 provider
+  key_type: "ecdsa-p256"
+  accept_tos: true
+  http01_interface: "0.0.0.0"     # CA 需能从 80 端口访问挑战路径
+  http01_port: "80"
+  cas:
+    - name: "letsencrypt-staging" # 先 staging，验收后再换正式 CA
+      directory_url: "https://acme-staging-v02.api.letsencrypt.org/directory"
+```
+
+- HTTP-01：放行/转发 80 端口；容器部署时 `http01_interface` 不能绑 loopback。
+- DNS-01：把 `challenge` 改为 `dns-01`，并配置 `dns.default_provider` 与可无人值守写 TXT 的
+  provider（cloudflare / acmedns / exec）。`manual` 只能人工完成，不能自动续期。
+- ACME 账户需要出站 HTTPS；配置文件只放路径，DNS/CA 凭据通过文件或 systemd credential 注入。
+
+通过 admin socket 发起一次签发（异步返回 `order_id`）：
+
+```bash
+curl --unix-socket /run/certwarden/admin.sock -sS \
+  -H 'Content-Type: application/json' \
+  -d '{"names":["example.com","www.example.com"],"challenge":"http-01"}' \
+  http://localhost/v1/admin/orders
+```
+
+无公网环境可用 `make pebble-integration` 在 Docker 中验证同一链路。完整字段、DNS provider
+配置和 staging 验收步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md) §2.4/§7 与
+[`docs/CLI.md`](docs/CLI.md) §10。
+
 ## 排障
 
 先确认版本、自检结果和本地状态；命令都会把可执行的下一步写在 `hint:` 行。
@@ -185,6 +224,11 @@ journalctl -u certwarden-server -n 100 --no-pager
 |---|---|---|
 | `config: ... no such file or directory` | `--config` 路径、文件是否已创建 | 使用 [`deploy/examples/`](deploy/examples) 示例或按上文最小配置创建；`hint:` 会指向对应示例 |
 | `config: parse ... field ... not found` | 报错行号与字段拼写 | 只使用文档支持的字段；字段表见 [`docs/CLI.md`](docs/CLI.md) |
+| `serve: acme.email is required ...` / `acme.accept_tos must be true` | 配了 `acme.cas` 但账户信息不完整 | 按 [`deploy/examples/server.yaml`](deploy/examples/server.yaml) 补 `acme.email` 与 `accept_tos: true` |
+| `serve: dns.default_provider is required for dns-01` | `challenge` 为 `dns-01` 但没有默认 provider | 配置 `dns.default_provider` 与对应 provider，或改用 `http-01` |
+| admin API 返回 `ACME order worker is not configured` | `serve` 未配置 `acme.cas` | 纯分发模式无需该接口；要签发请按上文追加 `acme` 段并重启 |
+| `acme: fetch directory ...` / `order ... failed` | 出站 443、CA 状态、TXT 传播或 DNS 凭据问题 | 先 `curl -I <directory_url>`；检查 provider 凭据与 TXT 记录；见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md) §6.1 |
+| HTTP-01 `connection refused/timeout` | 80 端口不可达或 `http01_interface` 绑错 | 放行/转发 80；容器内绑定 `0.0.0.0` 并映射端口 |
 | `listen tcp ...: bind: address already in use` | `ss -ltnp \| grep 8443` | 停掉旧进程，或同时修改 `listen` 与 `public_url`/agent `server_url` |
 | `agent: no active session; enroll first` | `warden-agent status --config ...`、`state_dir` | 用新的 `enroll_token` 重新 `enroll`，确认 agent 使用同一 `state_dir` |
 | `agent: server 401 unauthenticated` | token 是否过期、`date -u` | 重新创建 agent 并 `enroll`；校正 NTP |

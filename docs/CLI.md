@@ -18,7 +18,7 @@
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server version` | 已实现 | 打印构建版本 |
 | `warden-server help` | 已实现 | 打印命令列表 |
-| `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；ACME 调度未接线 |
+| `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；配置 `acme.cas` 后运行 ACME 订单/续期 worker |
 | `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` | 未实现 | 预留管理命令，当前返回 `not implemented` |
 | `warden-agent version` | 已实现 | 打印 agent 构建版本 |
 | `warden-agent help` | 已实现 | 打印 agent 命令列表 |
@@ -503,6 +503,10 @@ journalctl -u certwarden-server -n 200 --no-pager
 | `config: ... no such file or directory` | `--config` 路径错误或文件不存在 | 按 `hint:` 使用 `deploy/examples/server.yaml` / `agent.yaml` 或修正路径 |
 | `config: parse ... field ... not found` | YAML 未知字段、缩进或类型错误 | 按报错行号修正；字段以本文和示例配置为准 |
 | `config: ... server_url "http://..." must use https outside localhost` | 非本机地址使用明文 HTTP | 改用 `https://`；本地教程可用 `127.0.0.1` |
+| `serve: acme.email is required ...` / `acme.accept_tos must be true` | 配置了 `acme.cas` 但账户信息不完整 | 补 `acme.email` 与 `accept_tos: true`；见 `deploy/examples/server.yaml` |
+| `serve: dns.default_provider is required for dns-01` | `challenge: dns-01` 但没有默认 provider | 配置 `dns.default_provider` 与可用 provider，或改用 `http-01` |
+| admin API `ACME order worker is not configured` | `serve` 未配置 `acme.cas` | 纯分发模式无需订单接口；要签发请追加 `acme` 段并重启 |
+| `acme: fetch directory ...` / `order ... failed` | 出站 443、CA、TXT 传播或 DNS 凭据问题 | 先 `curl -I <directory_url>`，再查 provider 凭据/TXT；见 `RUNBOOK.md` §6.1 |
 | `cryptox: load master key ... invalid master key` | 文件不是 32 字节，也不是合法 base64 | 从离线备份恢复正确 key；不要重新生成 |
 | `verify: recovery checks failed` | 证书文件/私钥/DB 不一致或过期 | 用 `--json` 定位证书，按备份恢复 |
 | `restore: ... already exists (use --force)` | 目标目录已有 DB | 换空目录，或确认后 `--force` |
