@@ -147,6 +147,65 @@ func TestAlertRuleMetadataAndRunbooks(t *testing.T) {
 	}
 }
 
+// tierSeverity is the escalation contract for the three-tier alert ladder.
+// Alertmanager routes and the self-test script rely on these values.
+var tierSeverity = map[string]string{
+	"L1": "info",
+	"L2": "warning",
+	"L3": "critical",
+}
+
+// TestAlertTierMatrix locks the three-tier escalation for the operator-critical
+// scenarios: certificate expiry, renewal failure, and service unavailability.
+// Every rule must carry a known tier that matches its severity, and each core
+// scenario must expose all three tiers so an incident can escalate smoothly
+// instead of jumping straight to a page.
+func TestAlertTierMatrix(t *testing.T) {
+	file := loadRuleFile(t)
+	byScenario := make(map[string]map[string]string)
+
+	for _, group := range file.Groups {
+		for _, rule := range group.Rules {
+			tier := rule.Labels["tier"]
+			wantSeverity, ok := tierSeverity[tier]
+			if !ok {
+				t.Errorf("%s has invalid tier %q (want L1/L2/L3)", rule.Alert, tier)
+				continue
+			}
+			if got := rule.Labels["severity"]; got != wantSeverity {
+				t.Errorf("%s severity = %q, want %q for tier %s", rule.Alert, got, wantSeverity, tier)
+			}
+			scenario := rule.Labels["scenario"]
+			if scenario == "" {
+				t.Errorf("%s is missing a scenario label", rule.Alert)
+				continue
+			}
+			if byScenario[scenario] == nil {
+				byScenario[scenario] = make(map[string]string)
+			}
+			// A scenario may have more than one alert at the same tier (for
+			// example ServerDown and ReadinessFailing are both L3). Presence is
+			// what the escalation ladder needs, so keep the first name.
+			if byScenario[scenario][tier] == "" {
+				byScenario[scenario][tier] = rule.Alert
+			}
+		}
+	}
+
+	for _, scenario := range []string{"certificate-expiry", "renewal-failure", "service-unavailable"} {
+		tiers := byScenario[scenario]
+		if tiers == nil {
+			t.Errorf("core scenario %q has no rules", scenario)
+			continue
+		}
+		for _, tier := range []string{"L1", "L2", "L3"} {
+			if tiers[tier] == "" {
+				t.Errorf("core scenario %q is missing tier %s", scenario, tier)
+			}
+		}
+	}
+}
+
 // TestREADMEScenarioDocCoversEveryRule keeps the operator-facing docs from
 // drifting away from the loadable rules.
 func TestREADMEScenarioDocCoversEveryRule(t *testing.T) {

@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill release p8-acceptance prometheus-check docker clean
+.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill release p8-acceptance prometheus-check alert-selftest docker clean
 
 all: check build
 
@@ -65,6 +65,11 @@ prometheus-check:
 	else \
 		echo "promtool not found; skipping promtool check"; \
 	fi
+
+# Self-test the three-tier alert rules plus the webhook payload/delivery paths.
+# Set ALERT_SELFTEST_STRICT=1 to require promtool.
+alert-selftest:
+	@GO="$(GO)" bash deploy/tests/alert-selftest.sh $(ALERT_SELFTEST_FLAGS)
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t certwarden:$(VERSION) .

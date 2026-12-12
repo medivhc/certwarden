@@ -19,9 +19,12 @@ certwarden 有两条**互相独立**的告警通道，生产建议同时启用�
 | 进程挂掉/端口不通 | `up{job="certwarden"}` | `CertwardenServerDown` | systemd unit、进程日志、`:8443` 监听 |
 | 抓取目标消失 | `absent(up{job="certwarden"})` | `CertwardenMetricsAbsent` | Prometheus 服务发现、scrape 配置 |
 | `/readyz` 失败 | `probe_success{job="certwarden-readyz"}`、`certwarden_health_checks_total{status="not_ready"}` | `CertwardenReadinessFailing` | SQLite、master key、上游依赖（`DEPLOY.md` §6.1） |
+| API 轻微 5xx | `certwarden_http_requests_total{code=~"5.."}` | `CertwardenServiceDegraded` | API 日志、依赖延迟 |
 | API 大量 5xx | `certwarden_http_requests_total{code=~"5.."}` | `CertwardenHTTP5xxRatio` | API 日志、数据库、磁盘 |
+| 证书 30 天内到期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiringInfo` | 续期计划、下个窗口 |
 | 证书 14 天内到期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiringSoon` | 续期队列、ACME/DNS 凭据 |
 | 证书 3 天内到期/已过期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiryCritical` | 立即排障，准备手工重签（`DEPLOY.md` §6.2） |
+| 近期失败但当前无新增 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailureRecent` | 确认恢复状态、观察下个窗口 |
 | 单次续期失败 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailure` | 服务日志 `renewal_id`、webhook payload |
 | 6 小时内多次失败 | 同上 | `CertwardenRenewalFailureRepeated` | ACME 账户、DNS provider、出站网络、rate limit |
 | ACME 订单失败 | `certwarden_orders_total{status=~"invalid\|failed\|error"}` | `CertwardenOrderFailures` | 订单状态、CA 响应、challenge 类型 |
@@ -29,6 +32,22 @@ certwarden 有两条**互相独立**的告警通道，生产建议同时启用�
 | agent 分发 5xx | `certwarden_distribution_requests_total{code=~"5.."}` | `CertwardenDistributionErrors` | 数据库、master key、磁盘 |
 | agent 失联 | `certwarden_agent_last_seen_seconds` | `CertwardenAgentStale` | 节点网络、token 轮换、agent 日志 |
 | 看板发布失败 | `certwarden_dashboard_publish_total{result=~"error\|failed"}` | `CertwardenDashboardPublishFailed` | 目标路径、权限、模板 |
+
+### 1.1 三级告警升级
+
+证书到期、续期失败、服务不可用三条主线各自由 L1/L2/L3 组成，`tier` 与 `severity`
+一一对应，`scenario` 标签用于按主线聚合。同一信号的低等级会被高等级抑制，避免一次
+事件重复发送多条告警：
+
+| 主线 (`scenario`) | L1 / info | L2 / warning | L3 / critical |
+|---|---|---|---|
+| `certificate-expiry` | `CertwardenCertificateExpiringInfo`（14–30 天） | `CertwardenCertificateExpiringSoon`（3–14 天） | `CertwardenCertificateExpiryCritical`（< 3 天/已过期） |
+| `renewal-failure` | `CertwardenRenewalFailureRecent`（6h 内失败、1h 内无新增） | `CertwardenRenewalFailure`（1h 内失败且 6h 内 < 3 次） | `CertwardenRenewalFailureRepeated`（6h 内 ≥ 3 次） |
+| `service-unavailable` | `CertwardenServiceDegraded`（5xx 1%–5%） | `CertwardenHTTP5xxRatio`（5xx > 5%）/`CertwardenMetricsAbsent` | `CertwardenServerDown`/`CertwardenReadinessFailing` |
+
+`TestAlertTierMatrix` 会强制每条规则都有合法的 `tier`、`tier` 与 `severity` 匹配，
+并强制三条主线都具备 L1/L2/L3。修改阈值或标签时同步更新本文档和
+`deploy/prometheus/README.md`。
 
 指标与告警的字段契约由测试锁定：
 
@@ -147,8 +166,12 @@ notifier 是否构造成功，最后用 `alert-test` 绕过业务路径验证。
 ```bash
 export PATH=/home/appen/go1.25.5/go/bin:$PATH
 
-# 告警规则 + 指标契约测试
+# 告警规则 + 指标契约测试（含三级矩阵）
 go test ./deploy/prometheus -v
+
+# 一键告警自测：契约测试 + promtool（如已安装）+ alert-test 三种严重度 payload
+make alert-selftest
+ALERT_SELFTEST_STRICT=1 make alert-selftest   # promtool 缺失也视为失败
 
 # webhook 场景测试（建议加 -race）
 go test -race ./internal/alerts -v
@@ -162,7 +185,9 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 
 `deploy/prometheus/rules_test.go` 中的契约测试会直接渲染
 `internal/telemetry.Metrics`，因此新增/重命名指标时如果忘记同步规则或本文档，
-测试会失败，避免出现“规则永远不触发”的静默故障。
+测试会失败，避免出现“规则永远不触发”的静默故障。`TestAlertTierMatrix` 另外锁定
+L1/L2/L3 矩阵与 `tier`/`severity` 映射；`deploy/tests/alert-selftest.sh` 是可重复执行的
+运维自测入口。
 
 ## 6. 已知限制
 

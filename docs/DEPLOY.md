@@ -881,9 +881,12 @@ docs/MONITORING.md
 
 # 如果本机有 promtool
 promtool check rules deploy/prometheus/certwarden.rules.yaml
+
+# 三级告警矩阵、payload 和本地投递自测
+make alert-selftest
 ```
 
-规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。
+规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败。证书到期、续期失败、服务不可用三条主线均按 L1/L2/L3 三级升级；`make alert-selftest` 会校验三级矩阵、指标/标签契约和三种严重度的投递路径。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。
 
 当前 `serve` 仍为骨架，部分业务指标（订单、DNS、分发、看板）尚未接到调度器；规则可安全加载，待对应子系统接线后自动生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
 
