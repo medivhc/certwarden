@@ -163,10 +163,13 @@ var serverCommandSpecs = map[string]commandSpec{
 		usage: []string{
 			"warden-server doctor [--data-dir DIR] [--master-key FILE] [--config FILE]",
 			"                     [--backup-dir DIR] [--allow-expired] [--json]",
+			"                     [--disk-min-free SIZE] [--disk-warn-free SIZE]",
 		},
 		description: []string{
 			"Check permissions, master-key loading, database and certificate usability,",
 			"configuration sanity, backup recency, and free disk space.",
+			"Disk thresholds default to 512MiB (FAIL) and 2GiB (WARN); override them",
+			"with --disk-min-free/--disk-warn-free on small or CI hosts.",
 			"Use it after install, after an upgrade, and during on-call triage.",
 		},
 		examples: []cliui.Example{{

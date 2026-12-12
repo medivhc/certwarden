@@ -273,6 +273,7 @@ drill 的本地 CA 证书导入生产信任链。
 **触发/信号**
 
 - `warden-server doctor` 磁盘检查 FAIL（可用空间 `< 512 MiB`）或 WARN（`< 2 GiB`）；
+  阈值可用 `--disk-min-free`/`--disk-warn-free` 调整，演练时不要改生产默认值；
 - 日志含 `no space left on device`、`database or disk is full`、备份/恢复写入失败；
 - 续期在 `save version`、备份归档、restore staging 或 SQLite 写入阶段失败；
 - `df -h`、`df -i`（inode 耗尽也会表现为“满”）。

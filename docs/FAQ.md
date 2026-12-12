@@ -64,6 +64,7 @@ curl --unix-socket /tmp/cw-quick/admin.sock -sS http://localhost/v1/admin/agents
 - `certificates: 尚无证书`：还没跑 `drill` 或数据目录不对；
 - `token-signing directory contains no keys` / `missing`：还没启动过 `serve`；
 - `disk: 可用空间 ... 建议至少 2 GiB`：CI/小磁盘主机的提示，低于 512 MiB 才会变成 `FAIL`；
+  可用 `--disk-min-free`/`--disk-warn-free` 显式调整阈值（例如 `128MiB`/`256MiB`）；
 - `backups: 没有备份归档`：还没有执行 `backup`。
 
 ### Q8：端口 18443 或 admin socket 被占用怎么办？
