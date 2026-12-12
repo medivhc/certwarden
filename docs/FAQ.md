@@ -25,8 +25,9 @@
   签发和续期。
 
 `drill` 始终使用进程内临时 CA，不访问公网。真实公网 ACME/DNS 需要出站 HTTPS、挑战可达和 DNS
-provider 凭据，上线前仍必须在 staging 验收（见 [`DEPLOY.md`](DEPLOY.md) §2.4/§7 与
-[`E2E-ACCEPTANCE.md`](E2E-ACCEPTANCE.md)）。启用示例见 [`../README.md`](../README.md#启用真实-acme-签发)。
+provider 凭据，上线前仍必须在 staging 验收（见 [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)、
+[`DEPLOY.md`](DEPLOY.md) §2.4/§7 与 [`E2E-ACCEPTANCE.md`](E2E-ACCEPTANCE.md)）。启用示例见
+[`../README.md`](../README.md#启用真实-acme-签发)。
 
 ### Q4：证书、私钥和 master key 分别在哪？
 
@@ -73,9 +74,11 @@ curl --unix-socket /tmp/cw-quick/admin.sock -sS http://localhost/v1/admin/agents
   可用 `--disk-min-free`/`--disk-warn-free` 显式调整阈值（例如 `128MiB`/`256MiB`）；
 - `backups: 没有备份归档`：还没有执行 `backup`。
 
-`doctor --config` 只做静态检查（可读性、权限、私钥材料、`public_url`/`listen`
-等关键字段），不会完整解析 YAML；配置文件能否被 `serve` 接受，以
-`warden-server serve --config ...` 的启动结果为准。
+`doctor --config` 使用与 `serve` 相同的严格加载/校验器：未知字段、类型错误、非法
+duration、未满足的 ACME/DNS 约束和内嵌私钥材料都会让该行变成 `[FAIL]`，不会再出现
+“doctor 通过但 serve 启动失败”。`[WARN]` 只保留 `public_url`/`listen` 未显式设置、未配置
+`webhook_url` 等建议项。完整字段以 [`CLI.md`](CLI.md) §8 和
+[`deploy/examples/server.yaml`](../deploy/examples/server.yaml) 为准。
 
 ### Q8：端口 18443 或 admin socket 被占用怎么办？
 
@@ -94,10 +97,18 @@ curl --unix-socket /tmp/cw-quick/admin.sock -sS http://localhost/v1/admin/agents
 独立 service 用户、`/var/lib/certwarden`、TLS（Caddy 或反向代理）、systemd、真实 ACME/DNS、
 备份定时器与监控告警——从 [`DEPLOY.md`](DEPLOY.md) 开始。
 
-### Q11：支持 Windows 吗？
+### Q11：支持 Windows / Android 吗？
 
-官方构建目标是 Linux（`linux/amd64`、`linux/arm64`）。Windows 建议使用 WSL2；macOS 可用于本地
-开发和 `drill`，生产部署以 Linux 为准。
+`warden-server` 官方只交付 Linux（生产 VPS）。`warden-agent` 与 Linux 同级支持：
+
+- **Windows**：原生 Windows 服务（`warden-agent service install|start|status|stop|uninstall`），
+  默认路径在 `C:\ProgramData\certwarden`，私钥目录用 ACL 收敛；
+- **Android/Termux**：arm64 交叉编译，默认路径落在 `$PREFIX`，常驻需 termux-services/cron 与
+  唤醒锁；
+- **Linux**：systemd 或前台运行。
+
+安装脚本、路径/权限差异、`current` 目录语义、钩子和弱网退避见
+[`PLATFORMS.md`](PLATFORMS.md)。macOS 仅建议用于本地开发和 `drill`，生产部署以 Linux 为准。
 
 ## 2. 常见故障排查表
 
@@ -117,7 +128,7 @@ curl --unix-socket /tmp/cw-quick/admin.sock -sS http://localhost/v1/admin/agents
 | `agent: server 404 not_found: certificate not found` | 服务端没有该证书或 ID 过期 | `admin/status` 的 `certificates` 数 | 先跑 `drill` 生成证书，或确认 `data_dir` |
 | `enroll: --token or CERTWARDEN_ENROLL_TOKEN is required` | 没传令牌 | 查看命令 | 从创建 agent 的响应里取 `enroll_token`，或设置环境变量 |
 | `config: ... no such file or directory` | `--config` 路径错误或文件未创建 | `ls -l <config>`、启动命令 | 按 `hint:` 指向的 `deploy/examples/server.yaml` / `agent.yaml` 创建配置 |
-| `config: parse ... field ... not found` | YAML 出现未知字段、缩进或类型错误 | 报错行号与配置内容 | 只使用 [`CLI.md`](CLI.md) 支持的字段；`serve`/agent 启动时会完整解析 |
+| `config: parse ... field ... not found` | YAML 出现未知字段、缩进或类型错误 | 报错行号与配置内容 | 只使用 [`CLI.md`](CLI.md) 支持的字段；`serve`/agent 与 `doctor --config` 使用同一严格解析器 |
 | `config: ... server_url "http://..." must use https outside localhost` | 非本机地址使用明文 HTTP | agent 配置与 `date -u` | 生产必须用 `https://`；本地教程改用 `127.0.0.1` |
 | `verify: recovery checks failed` | 证书/私钥/DB 不一致或过期 | `verify --json` 与 `[FAIL]` 行 | 从已知可用备份恢复；不要手工改 DB |
 | `cryptox: load master key ... invalid master key` | 不是 32 字节原始内容或合法 base64 | `wc -c <master.key>`、权限 | 恢复正确的离线 master key；**不要重新生成** |
@@ -161,6 +172,7 @@ journalctl -u certwarden-agent -n 200 --no-pager
 ## 4. 相关文档
 
 - [`QUICKSTART.md`](QUICKSTART.md)：5 分钟本地全链路。
+- [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)：真实 staging ACME 冒烟与失败排查表。
 - [`DEPLOY.md`](DEPLOY.md)：生产部署、TLS、systemd、备份、升级/回滚、上线检查单。
 - [`CLI.md`](CLI.md)：命令、flag、退出码、JSON 输出。
 - [`RUNBOOK.md`](RUNBOOK.md)：on-call 速查、巡检、故障演练（CA 断连/磁盘满/时钟偏移/续期风暴）。

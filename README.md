@@ -7,7 +7,7 @@
 
 > **第一次使用？** 从 [`docs/QUICKSTART.md`](docs/QUICKSTART.md) 开始（5 分钟、无需 root）；常见问题见 [`docs/FAQ.md`](docs/FAQ.md)。
 >
-> **实现状态**：正式版 **`v1.0.0`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket，配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker（真实 HTTP-01/DNS-01）；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。dashboard 发布仍待接线；真实公网 ACME/DNS 请在 staging 验收，并以 release notes 为准。
+> **实现状态**：正式版 **`v1.0.0`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket，配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker（真实 HTTP-01/DNS-01）；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。`warden-agent` 支持 Linux、Windows 原生服务与 Android/Termux（见 [`docs/PLATFORMS.md`](docs/PLATFORMS.md)）；`warden-server` 只交付 Linux。dashboard 发布仍待接线；真实公网 ACME/DNS 请按 [`docs/REAL-ACME-SMOKE.md`](docs/REAL-ACME-SMOKE.md) 在 staging 验收，并以 release notes 为准。
 
 ## 设计目标
 
@@ -32,6 +32,7 @@
 make check          # gofmt + vet + go test
 make cli-ux-smoke   # CLI 帮助、错误提示、退出码、颜色与 JSON 输出
 make build          # bin/warden-server、bin/warden-agent
+make cross-check    # windows/amd64、android/arm64 构建/vet/测试编译
 make docker         # 多角色容器镜像
 make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
 make e2e-acceptance # P10 一键端到端：安装/签发/续期/备份/恢复/校验 + 报告
@@ -44,6 +45,8 @@ make verify-deployment    # 部署一键验证：安装 -> serve -> 指标 -> ag
 
 # 版本化发布包（版本取自仓库根目录 VERSION；linux/amd64 + linux/arm64 + SHA256SUMS）
 make release
+# 追加 Windows/amd64 与 Android/arm64 的 agent 包（server 仍只交付 Linux）
+make release-platforms
 ```
 
 版本号唯一来源是 [`VERSION`](VERSION)，用户可见变更见 [`CHANGELOG.md`](CHANGELOG.md)；发布前
@@ -202,8 +205,9 @@ curl --unix-socket /run/certwarden/admin.sock -sS \
   http://localhost/v1/admin/orders
 ```
 
-无公网环境可用 `make pebble-integration` 在 Docker 中验证同一链路。完整字段、DNS provider
-配置和 staging 验收步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md) §2.4/§7 与
+无公网环境可用 `make pebble-integration` 在 Docker 中验证同一链路。真实 staging 冒烟步骤、
+证据采集和失败排查表见 [`docs/REAL-ACME-SMOKE.md`](docs/REAL-ACME-SMOKE.md)；完整字段、DNS
+provider 配置和上线验收见 [`docs/DEPLOY.md`](docs/DEPLOY.md) §2.4/§7 与
 [`docs/CLI.md`](docs/CLI.md) §10。
 
 ## 排障
@@ -245,6 +249,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | 文档 | 内容 |
 |---|---|
 | [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | **5 分钟上手：构建、drill、serve、agent 注册与证书分发（真实命令+输出）** |
+| [`docs/REAL-ACME-SMOKE.md`](docs/REAL-ACME-SMOKE.md) | **真实 staging ACME 冒烟：配置、订单、证据、失败排查表** |
 | [`docs/FAQ.md`](docs/FAQ.md) | 第一次使用常见问题与故障排查表 |
 | [`docs/DEPLOY.md`](docs/DEPLOY.md) | 部署、systemd/Caddy、备份恢复、监控告警、升级回滚、P8 上线验收检查单 |
 | [`docs/PLATFORMS.md`](docs/PLATFORMS.md) | Linux/Windows/Android（Termux）支持矩阵、服务安装、路径/权限差异、弱网退避 |

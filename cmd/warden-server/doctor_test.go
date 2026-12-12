@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,6 +165,28 @@ func TestDoctorFlagsPrivateKeyMaterialInConfig(t *testing.T) {
 	}
 	if got := findCheck(t, report, "config"); got.Status != doctorFail {
 		t.Fatalf("config = %+v", got)
+	}
+}
+
+func TestDoctorRejectsConfigThatServeWouldReject(t *testing.T) {
+	dataDir, keyPath, backupDir := prepareDoctorFixture(t)
+	configPath := filepath.Join(t.TempDir(), "server.yaml")
+	config := "listen: \"127.0.0.1:8443\"\npublic_url: \"https://warden.example\"\nunknown_field: true\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	opts := testDoctorOptions(dataDir, keyPath, backupDir)
+	opts.Config = configPath
+	report := collectDoctor(opts)
+	if report.OK {
+		t.Fatal("doctor accepted a config that serve would reject")
+	}
+	got := findCheck(t, report, "config")
+	if got.Status != doctorFail {
+		t.Fatalf("config = %+v", got)
+	}
+	if !strings.Contains(got.Detail, "unknown_field") {
+		t.Fatalf("config detail should name the unknown field: %q", got.Detail)
 	}
 }
 

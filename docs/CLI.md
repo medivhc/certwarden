@@ -82,7 +82,7 @@ CLI 把人可读诊断和机器可读结果严格分开：
   [ok] master-key         0ms
   [ok] migrate           46ms
   [ok] issue             51ms  cert_... v1
-  [ok] renew             52ms  1 -> 2
+  [ok] renew             52ms  1 -> 2 (1 round(s), simulated ...)
 ...
 ```
 
@@ -185,7 +185,7 @@ warden-server drill [--work-dir DIR] [--domain NAME] [--renewals N] [--keep] [--
 1. 生成/复用 master key；
 2. 初始化 SQLite schema；
 3. 用**本地临时 CA**签发一张 5 天期证书；
-4. 把调度器时钟推进到续期窗口，执行 N 轮到到期续期；每轮先断言证书已到期/进入窗口，
+4. 把调度器时钟推进到续期窗口，执行 N 轮续期；每轮先断言模拟时间已进入续期窗口，
    再要求版本 +1，并以模拟时间延长新证书的 `NotAfter`；
 5. 渲染 `/metrics` 文本并确认续期/到期序列存在；
 6. 生成备份；
@@ -345,7 +345,7 @@ warden-server doctor [--data-dir DIR] [--master-key FILE] [--config FILE]
 |---|---|---|
 | `--data-dir` | `/var/lib/certwarden` | 数据目录 |
 | `--master-key` | `/etc/certwarden/master.key` | master key |
-| `--config` | 空 | 可选 `server.yaml` 静态检查 |
+| `--config` | 空 | 可选 `server.yaml` 检查；使用与 `serve` 相同的严格加载/校验器 |
 | `--backup-dir` | `/var/backups/certwarden` | 备份时效；传空字符串禁用 |
 | `--allow-expired` | `false` | 过期证书降级为 WARN |
 | `--disk-min-free` | `512MiB` | 可用空间低于该值时 FAIL；支持 `KiB/MiB/GiB/TiB`、`KB/MB/GB/TB` 或裸字节数 |
@@ -368,11 +368,16 @@ sudo warden-server doctor \
 | 检查 | FAIL | WARN |
 |---|---|---|
 | master key | 缺失、无法解析 | 权限非 `0600` |
-| 数据/备份目录 | 数据目录缺失、非目录、world-writable；备份目录非目录、world-writable | 备份目录缺失、组可写 |
+| 数据/备份目录 | 数据目录缺失、非目录、world-writable；备份目录非目录、world-writable | 数据/备份目录组可写；备份目录缺失 |
 | 数据库/证书 | DB 缺失、integrity 失败、schema 不支持、证书/私钥不匹配、过期 | 无证书、无 token 签名密钥 |
-| 配置 | `--config` 不可读、内嵌私钥材料 | 未设置 `public_url`/`listen`、无 `webhook_url` |
+| 配置 | `--config` 不可读、YAML/字段/校验错误（与 `serve` 同一加载器）、内嵌私钥材料 | 未设置 `public_url`/`listen`、无 `webhook_url` |
 | 备份 | — | 目录无归档或最新归档超过 48h |
 | 磁盘 | 可用空间 < `--disk-min-free`（默认 512 MiB） | 可用空间 < `--disk-warn-free`（默认 2 GiB） |
+
+`doctor --config` 直接调用与 `serve` 相同的配置加载/校验器，因此未知字段、错误类型、非法
+duration、未满足的 ACME/DNS 约束和内嵌私钥材料都会是 `[FAIL]`；`[WARN]` 仅保留
+`public_url`/`listen` 未显式设置、未配置 `webhook_url` 等建议项。这样不会出现
+“doctor 通过但 serve 启动失败”。
 
 `deploy/install.sh doctor` 还会检查二进制版本指针、systemd unit、安装脚本、Caddy 导入和磁盘，并调用本命令。两者均以非零退出码表示失败。
 
@@ -461,7 +466,8 @@ Windows 服务管理使用 `warden-agent service install|uninstall|start|stop|st
 连续失败按指数退避重试。
 
 配置 `acme.cas` 后，可用 admin socket 发起真实签发。worker 异步处理订单；DNS-01 使用
-`dns.default_provider`，HTTP-01 使用 `acme.http01_port`：
+`dns.default_provider`，HTTP-01 使用 `acme.http01_port`。完整的 staging 真实 ACME 冒烟、
+证据采集和失败排查见 [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)：
 
 ```bash
 # 队列化一个订单（返回 order_id）

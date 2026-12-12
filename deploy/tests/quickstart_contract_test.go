@@ -238,6 +238,7 @@ func TestQuickstartOutputClaimsMatchImplementation(t *testing.T) {
 		sourceIn string
 	}{
 		{"certwarden drill: OK", "cmd/warden-server/drill.go", "certwarden drill: %s"},
+		{"1 round(s), simulated", "internal/drill/drill.go", "%d round(s), simulated %s"},
 		{"recovery check: OK", "cmd/warden-server/recovery.go", "recovery check: %s"},
 		{"enrolled agent ", "cmd/warden-agent/run.go", "enrolled agent %s"},
 		{"agent doctor: ok", "cmd/warden-agent/run.go", "agent doctor: ok (server %s, output %s)"},

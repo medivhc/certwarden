@@ -77,7 +77,8 @@ deploy/verify-deployment.sh --renewals 3 --keep
 
 ## 4. 不在本工作包内
 
-- 真实公网 ACME + DNS-01 的 staging 验收（仍需真实域名/凭据）；
-- `serve` 的 ACME 订单 worker 与 dashboard 发布接线；
+- 真实公网 ACME + DNS-01 的 staging 验收（仍需真实域名/凭据；步骤见
+  [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)）；
+- dashboard 发布接线（`serve` 的 ACME 订单/续期 worker 已在后续迭代接线）；
 - systemd 服务的真实启停（验证脚本使用 `--no-start` + 前台进程）；
 - 生产 Alertmanager 的高可用、静默策略和通知模板定制。

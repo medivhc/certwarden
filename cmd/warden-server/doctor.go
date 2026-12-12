@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/medivhc/certwarden/internal/cliui"
+	"github.com/medivhc/certwarden/internal/config"
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/recovery"
 )
@@ -271,13 +272,20 @@ func checkServerConfig(report *doctorReport, path string) {
 		report.fail("config", "配置文件中出现私钥材料；凭据必须通过文件或 systemd credential 注入")
 		return
 	}
+	// Parse with the same loader and validation serve uses, so doctor cannot
+	// report OK for a file that serve would reject (unknown fields, bad
+	// durations, unsafe URLs, malformed ACME/DNS settings, ...).
+	if _, err := config.LoadServer(path); err != nil {
+		report.fail("config", "%v", err)
+		return
+	}
 	if v, ok := scalarValue(text, "public_url"); !ok || v == "" {
 		report.warn("config", "未设置 public_url")
 	}
 	if _, ok := scalarValue(text, "listen"); !ok {
 		report.warn("config", "未设置 listen")
 	}
-	report.pass("config", "%s 可读（解析器尚为骨架，仅做静态检查）", path)
+	report.pass("config", "%s 可由 serve 加载（与 serve 使用同一严格校验器）", path)
 
 	if v, ok := scalarValue(text, "webhook_url"); !ok || v == "" {
 		report.warn("alerts", "未配置 webhook_url；续期失败不会通知")

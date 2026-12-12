@@ -39,6 +39,8 @@
 - 新增 `deploy/verify-deployment.sh` 与 `make verify-deployment`：隔离安装后启动 `serve`，
   验证健康/就绪/指标/admin API、agent 注册与拉取、告警投递与优雅退出，并生成报告。
 - 新增 `make ga-acceptance` 与 `docs/GA-ITERATION.md`，串联轮换、监控与部署三项 GA 门禁。
+- 新增 [`docs/REAL-ACME-SMOKE.md`](docs/REAL-ACME-SMOKE.md)：真实 staging ACME 冒烟的配置、
+  订单/证据采集、通过标准，以及按错误信息索引的失败排查表。
 
 ### Changed
 
@@ -53,6 +55,9 @@
   `migrate`/`backup` 示例，以及配置加载、端口占用、agent 注册/授权的排障章节。
 - README 新增“启用真实 ACME 签发”示例（staging CA、HTTP-01、订单请求），FAQ/CLI/RUNBOOK
   更新“ACME 未接线”的旧说法并补充订单、DNS-01、HTTP-01 排障入口。
+- README/QUICKSTART/CLI/DEPLOY/RELEASE-CHECKLIST 链接真实 ACME 冒烟页；QUICKSTART 的 `drill`
+  续期输出、模拟时钟说明和 `verify` 剩余天数示例同步当前 CLI；FAQ 平台支持改为
+  Linux server + Linux/Windows/Android agent，并链接 `PLATFORMS.md`。
 
 ### Fixed
 
@@ -73,6 +78,9 @@
   首轮离群值与 P5 基线对比；README 文档表与 DEPLOY 容量建议新增入口。
 - 新增 `make bench`：一条命令复现四组控制面基准，支持 `BENCH_COUNT` 与各组
   `benchtime` 覆盖；基准不进入 CI，避免共享磁盘抖动造成假失败。
+- `warden-server doctor --config` 改为使用与 `serve` 相同的严格配置加载/校验器：未知字段、
+  错误类型/时长、非法 ACME/DNS 组合会直接 `[FAIL]`，不再出现“doctor 通过但 serve 启动失败”；
+  `[WARN]` 仅保留 `public_url`/`listen` 未显式设置和未配置 `webhook_url` 等建议项。
 - `serve` 与 `warden-agent` 的配置加载错误补充可执行的 `hint:`（指向
   `deploy/examples/server.yaml` / `agent.yaml`），缺失配置文件不再显示重复的
   `open: open` 前缀。

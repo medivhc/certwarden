@@ -13,7 +13,7 @@
 |---|---|---|---|
 | 1 | 构建 `warden-server` / `warden-agent` | 约 60 秒（首次） | 两个 `v1.0.0` 版本号 |
 | 2 | `warden-server drill` 跑完整证书生命周期 | 约 1–10 秒 | `certwarden drill: OK`，8/8 步成功 |
-| 3 | `verify` 校验演练产物 | 约 1 秒 | `recovery check: OK`，证书 89 days left |
+| 3 | `verify` 校验演练产物 | 约 1 秒 | `recovery check: OK`，证书 150 days left（模拟时钟） |
 | 4 | 启动 `serve`，创建并注册一个节点 agent | 约 60 秒 | `enrolled agent ...` 与本地证书文件 |
 | 5 | 清理临时目录 | 约 1 秒 | 无残留进程/目录 |
 
@@ -21,7 +21,8 @@
 
 ## 1. 前置条件
 
-- Linux 或 macOS；本文以 Linux 为例。
+- Linux；本文以 Linux 为例。`warden-server` 官方只交付 Linux；`warden-agent` 另支持
+  Windows 与 Android/Termux，见 [`PLATFORMS.md`](PLATFORMS.md)。
 - Go 1.25.x（`go.mod` 要求 `go 1.25.0`，`toolchain go1.25.5`）。
 - `make`、`git`、`curl`。
 - 约 1 GiB 可用磁盘；`doctor` 默认建议至少 2 GiB，小磁盘主机可加
@@ -71,7 +72,8 @@ warden-agent v1.0.0
 ## 3. 一条命令跑通证书全链路（约 1–10 秒）
 
 `drill` 使用本地临时 CA，不访问公网、不需要 DNS 凭据，也不会写生产目录。它依次完成：
-生成 master key → 建库 → 签发 5 天证书 → 续期到 90 天 → 渲染指标 → 备份 → 恢复 → 校验。
+生成 master key → 建库 → 签发 5 天证书 → 把调度时钟推进到续期窗口后续期（新证书有效期
+90 天，按模拟时间计算；默认 1 轮，`--renewals N` 可做多轮轮换）→ 渲染指标 → 备份 → 恢复 → 校验。
 
 ```bash
 export CERTWARDEN_TRACE=off
@@ -84,7 +86,7 @@ export CERTWARDEN_TRACE=off
   [ok] master-key         0ms
   [ok] migrate          479ms
   [ok] issue           1500ms  cert_a7c274585f3a445ca5ec v1
-  [ok] renew            456ms  1 -> 2
+  [ok] renew            456ms  1 -> 2 (1 round(s), simulated 2027-02-11T04:19:25Z)
   [ok] metrics            0ms  renewal and expiry series present
   [ok] backup          1149ms  11 files
   [ok] restore         4505ms  12 files
@@ -122,7 +124,7 @@ recovery check: OK
   data dir: /tmp/cw-quick/drill/data
   database: /tmp/cw-quick/drill/data/certwarden.db (schema 1)
   certificates: 1, signing keys: 0
-  cert_a7c274585f3a445ca5ec quickstart.example v2: ok (expires 2027-03-12T04:19:25Z, 89 days left)
+  cert_a7c274585f3a445ca5ec quickstart.example v2: ok (expires 2027-05-12T04:19:25Z, 150 days left)
   warning: token-signing directory contains no keys
 ```
 
@@ -315,8 +317,9 @@ rm -rf /tmp/cw-quick
 | 想做 | 去哪里 |
 |---|---|
 | 用本地 Pebble 验证真实 ACME 签发/续期（需要 Docker） | `make pebble-integration` |
-| 接入真实 Let's Encrypt（HTTP-01 或 DNS-01） | [`DEPLOY.md`](DEPLOY.md) §7 + `deploy/examples/server.yaml` |
+| 接入真实 Let's Encrypt（HTTP-01 或 DNS-01） | [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md) + [`DEPLOY.md`](DEPLOY.md) §7 + `deploy/examples/server.yaml` |
 | 生产安装、systemd、Caddy、升级/回滚 | [`DEPLOY.md`](DEPLOY.md) |
+| Windows 服务、Android/Termux、平台差异 | [`PLATFORMS.md`](PLATFORMS.md) |
 | 一条命令验证已安装的 serve + agent + 指标 + 告警 | `make verify-deployment`，见 [`GA-ITERATION.md`](GA-ITERATION.md) |
 | 命令、flag、退出码、JSON 字段 | [`CLI.md`](CLI.md) |
 | 安装/运行/证书分发常见问题 | [`FAQ.md`](FAQ.md) |
@@ -339,12 +342,12 @@ rm -rf /tmp/cw-quick
 | `agent: server 403 domain_not_granted` | `grants` 没覆盖证书 SAN（含 `www.`） | 重新创建 agent 时补全域名，或通过 admin API 追加授权 |
 | `curl: (7) Couldn't connect to server` | `serve` 未启动或 socket 路径不一致 | 看 `tail -n 50 /tmp/cw-quick/serve.log`；确认 `admin_socket` 路径 |
 | `doctor` 报 `master-key`/`data-dir` `[FAIL]` | 路径写错或演练没成功 | 确认使用 `/tmp/cw-quick/drill/data` 与 `/tmp/cw-quick/drill/master.key` |
-| `disk: 可用空间仅 ...，低于 512 MiB` | 本机磁盘余量不足 | 清理空间，或显式调低阈值：`--disk-min-free 128MiB --disk-warn-free 256MiB` |
+| `disk: 可用空间仅 ...，低于 512.0 MiB` | 本机磁盘余量不足（默认 `--disk-min-free 512MiB`） | 清理空间，或显式调低阈值：`--disk-min-free 128MiB --disk-warn-free 256MiB` |
 
 本教程不配置 `acme.cas`，因此不会出现 ACME 订单错误。启用真实签发后，如果看到
 `acme.email is required`、`dns.default_provider is required` 或 `order ... failed`，
-按 [`../README.md`](../README.md#启用真实-acme-签发) 与 [`DEPLOY.md`](DEPLOY.md) §2.4 检查配置，
-或先用 `make pebble-integration` 在本地验证链路。
+按 [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)、[`../README.md`](../README.md#启用真实-acme-签发)
+与 [`DEPLOY.md`](DEPLOY.md) §2.4 检查配置，或先用 `make pebble-integration` 在本地验证链路。
 
 ### 8.2 收集诊断信息
 

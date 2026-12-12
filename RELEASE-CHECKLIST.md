@@ -126,7 +126,8 @@ make clean-install-smoke
       `doctor` 与版本校验，不依赖仓库源码。
 - [ ] `warden-server doctor` 在 staging 通过（仅允许已记录的 `[WARN]`）。
 - [ ] `warden-server verify` 在 staging 通过，master key、证书、私钥、SAN、链、有效期均正确。
-- [ ] 如本版本涉及真实 ACME/DNS：已在 staging 用真实域名完成一次申请、续期、分发与撤销/清理，
+- [ ] 如本版本涉及真实 ACME/DNS：已按 [`docs/REAL-ACME-SMOKE.md`](docs/REAL-ACME-SMOKE.md)
+      在 staging 用真实域名完成一次申请、续期、分发与撤销/清理，
       并在 [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的验收记录表中签字。
 - [ ] 告警链路已验证：`warden-server alert-test --url ...` 成功，接收端收到预期 JSON。
 

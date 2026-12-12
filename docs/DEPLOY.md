@@ -1233,6 +1233,9 @@ PY
 
 轨道 B（真实 ACME/DNS，staging）：
 
+> 可复制的配置、订单/证据命令、通过标准和按错误信息索引的排查表见
+> [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)。
+
 1. 在 staging 配置 `acme.email`、`acme.challenge: dns-01`（或 `http-01`）、真实 DNS provider
    凭据文件；先用 Let's Encrypt staging directory；
 2. 启动 `serve`，确认日志出现 “ACME account ready” 与 worker started；
