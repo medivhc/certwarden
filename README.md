@@ -19,7 +19,7 @@
    - 定时检查+热加载（nginx/caddy 重载钩子）
    - 30 天内到期的证书自动续
 3. **安全**：agent 只有拉取权，私钥分权限；全链路 token 签名
-4. **可观测**：到期看板（可静态页发布到 nexus 锚点）
+4. **可观测**：到期看板（静态页发布到 nexus 锚点的能力待接线；当前以 `/metrics` + Prometheus 告警为准）
 
 ## 技术选型（W-01 复核）
 
@@ -30,10 +30,13 @@
 
 ```bash
 make check          # gofmt + vet + go test
+make pre-release-check # 发布前自检：版本/CHANGELOG/资产/脚本/构建/测试
 make cli-ux-smoke   # CLI 帮助、错误提示、退出码、颜色与 JSON 输出
 make build          # bin/warden-server、bin/warden-agent
 make cross-check    # windows/amd64、android/arm64 构建/vet/测试编译
 make docker         # 多角色容器镜像
+make alert-scenarios      # alert-test 全部场景、并发风暴与不可达 webhook
+make alert-selftest       # 三级告警矩阵、payload 与指标契约
 make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
 make e2e-acceptance # P10 一键端到端：安装/签发/续期/备份/恢复/校验 + 报告
 make prometheus-verify    # 指标/规则契约测试 + promtool 语法校验（有则执行）
@@ -42,6 +45,13 @@ make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> �
 make rotation-drill       # 并发证书轮换演练（workers x renewals）+ JSON/Markdown 报告
 make monitoring-integration # Prometheus/Alertmanager 配置契约 + 真实告警投递
 make verify-deployment    # 部署一键验证：安装 -> serve -> 指标 -> agent -> 告警
+make ga-acceptance        # GA 门禁：rotation + monitoring + deployment
+
+# 基准（不进 CI；在空闲机器上比较中位数，参数见 docs/benchmarks.md）
+make bench             # 控制面：Store 扫描/落盘/并发续期/调度 Tick
+make bench-issue       # 100 并发签发 + 100 张批量续期
+make bench-rotation    # 多 CA 轮换规模
+make bench-storm       # 8–64 并发续期 + 500/1000 张风暴 + 3-CA 轮换
 
 # 版本化发布包（版本取自仓库根目录 VERSION；linux/amd64 + linux/arm64 + SHA256SUMS）
 make release
@@ -50,7 +60,8 @@ make release-platforms
 ```
 
 版本号唯一来源是 [`VERSION`](VERSION)，用户可见变更见 [`CHANGELOG.md`](CHANGELOG.md)；发布前
-同步更新两者（`go test ./...` 会检查一致性）。一键验收的报告字段与通过标准见
+同步更新两者（`go test ./...` 会检查一致性）。`make pre-release-check` 可用
+`PRE_RELEASE_FLAGS="--allow-dirty"` 在提交前预跑；一键验收的报告字段与通过标准见
 [`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md)。
 
 发布包解压后直接安装：
@@ -66,11 +77,16 @@ sudo deploy/post-install-acceptance.sh --install-root / --expected-version v1.0.
 - 一键安装/升级/回滚/自检：
 
 ```bash
+deploy/pre-release-check.sh   # 源码仓库：发布前自检（无 root、无公网 ACME）
 sudo deploy/install.sh install --domain warden.example.com --binary bin/warden-server
 sudo deploy/install.sh doctor
 sudo deploy/install.sh upgrade --binary /tmp/warden-server   # 自动备份 + verify 门禁 + 失败回滚
+sudo deploy/install.sh install --agent-binary bin/warden-agent  # server 稳定后分批升级 agent
 sudo deploy/install.sh rollback
 ```
+
+生产升级顺序是 **server → canary agent → 全量 agent**；`rollback` 只覆盖服务端，agent 回滚用旧
+二进制重装。升级前检查、分批升级与回滚决策见 [`docs/RELEASE.md`](docs/RELEASE.md) §5/§6。
 
 - 全链路与恢复演练（本地 CA，隔离目录）：
 
@@ -80,7 +96,7 @@ deploy/drill.sh --stage /tmp/cw-drill  # 一键部署 + 演练（无需 root）
 deploy/recovery-drill.sh --json        # 一条命令重演恢复演练
 ```
 
-- 版本化产物、升级/回滚边界与发布检查清单见 [`docs/RELEASE.md`](docs/RELEASE.md)。
+- 版本化产物、升级顺序、agent 分批升级/回滚决策与发布检查清单见 [`docs/RELEASE.md`](docs/RELEASE.md)。
 - 发布前逐项门禁、证据记录与签字表见 [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)。
 - 一页式 on-call 速查见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 - 裸机 systemd、Docker Compose、备份/演练脚本与示例配置见 [`deploy/README.md`](deploy/README.md)。
@@ -260,7 +276,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | [`docs/drill.md`](docs/drill.md) | 证书生命周期与并行轮换演练、到期模拟、报告字段与排障 |
 | [`docs/alerting.md`](docs/alerting.md) | 到期分级规则、webhook/SMTP、tracekit 事件与告警自检 |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | 签发/续期/SQLite/落盘/并发/调度基准、耗时与内存数据、容量建议与复现命令 |
-| [`docs/RELEASE.md`](docs/RELEASE.md) | 版本化产物、校验、安装、升级/回滚、发布清单 |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | 版本化产物、校验、安装、升级顺序、agent 分批升级、回滚决策、发布清单 |
 | [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) | 发布前逐项门禁、证据、安全/回滚准备与签字 |
 | [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | on-call 速查、巡检、容量与规模、故障处置、危险操作 |
 | [`docs/CLI.md`](docs/CLI.md) | 命令、flag、退出码、JSON 输出、环境变量 |

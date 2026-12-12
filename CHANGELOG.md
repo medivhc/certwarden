@@ -10,6 +10,10 @@
 
 ### Added
 
+- 新增 `deploy/pre-release-check.sh` 与 `make pre-release-check`：在源码仓库内快速检查
+  `VERSION`/`CHANGELOG.md` 一致性、必需发布资产、脚本可执行与语法、工作树清洁、被跟踪的
+  密钥/渲染配置、版本化构建，以及 `gofmt`/`go vet`/`go test`；支持 `--allow-dirty`、
+  `--skip-tests` 和 `--json`，不需要 root 或公网 ACME。
 - 新增 `warden-server check` 只读巡检命令：直接读取 SQLite，输出数据库完整性、证书到期
   分级、续期失败/超期、agent 失联与磁盘余量的健康报告，支持 `--json` 和可调阈值；
   [FAIL] 退出非零、[WARN] 仅提示，不需要 master key 或运行中的 `serve`。新增
@@ -88,6 +92,10 @@
 
 ### Changed
 
+- 发布审计迭代：README 补齐 p25/p26 的基准与告警/轮换/部署门禁，`docs/RELEASE.md` 增加
+  升级前检查、server → canary agent → 全量 agent 的升级顺序、agent 回滚与二进制/数据恢复
+  回滚决策；`RELEASE-CHECKLIST.md`、`docs/RUNBOOK.md`、`deploy/README.md` 同步新门禁和
+  `renewal.concurrency` 容量建议；修正 README/DEPLOY 中“开启 dashboard 即生成静态页”的过时描述。
 - p25 并发/轮换规模迭代：复跑并发续期、100 并发签发/批量续期、多 CA 轮换与
   校验基准，更新 [`docs/benchmarks.md`](docs/benchmarks.md)：修正仍是 v1.0.0 数字的
   并发续期表（p23 后同 worker 吞吐约 1.9–2.1×），新增 `BenchmarkBatchRenewalScale`
@@ -213,10 +221,11 @@ certwarden 1.0 正式发布：真实 agent 注册/分发链路、一键端到端
 
 - 本版本是 certwarden 的 **1.0 正式版**。服务端 `serve` 已提供 agent 注册/分发 API 与本地 admin
   Unix socket；agent 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路。
-- 已知限制：ACME 签发/续期调度与 dashboard 发布仍待接线；真实公网 ACME + DNS-01 需按
-  [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 在 staging 用真实域名和凭据
-  单独验收。本地 CA `drill` 与真实 ACME 走同一套存储、续期、备份、恢复、校验代码，但不应把本地
-  演练结果冒充公网证书已签发。
+- 已知限制（v1.0.0 发布时点）：ACME 签发/续期调度与 dashboard 发布仍待接线；真实公网 ACME +
+  DNS-01 需按 [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 在 staging 用真实
+  域名和凭据单独验收。本地 CA `drill` 与真实 ACME 走同一套存储、续期、备份、恢复、校验代码，但不应把
+  本地演练结果冒充公网证书已签发。后续 `[Unreleased]` 已将 ACME 订单/续期调度接入 `serve`；
+  dashboard 发布仍待接线。
 - 发布资产（`linux/amd64`、`linux/arm64` 安装包、source archive、`SHA256SUMS`、`MANIFEST.json`）
   与 `post-install` / `e2e` 验收报告应一起归档。
 

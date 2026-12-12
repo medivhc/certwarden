@@ -48,6 +48,7 @@
 
 ```bash
 git status --short
+deploy/pre-release-check.sh   # 版本/资产/脚本/构建/gofmt/vet/test
 make fmt-check
 make vet
 make test
@@ -56,6 +57,7 @@ make check
 ```
 
 - [ ] `git status --short` 无输出（发布包不得包含未提交改动）。
+- [ ] `deploy/pre-release-check.sh` 通过（准备提交时可先用 `--allow-dirty`）。
 - [ ] `make fmt-check` 通过（`gofmt` 无差异）。
 - [ ] `make vet` 通过。
 - [ ] `make test` 通过（包含仓库级发布契约测试）。
@@ -104,9 +106,15 @@ cli-ux smoke: PASS / FAIL
 ## 3. 功能验收
 
 ```bash
+make alert-scenarios
+make alert-selftest
 make install-test
 make product-drill
 make recovery-drill
+make rotation-drill
+make monitoring-integration
+make verify-deployment
+make ga-acceptance
 make p8-acceptance
 make e2e-acceptance
 make post-install-acceptance
@@ -114,9 +122,15 @@ make prometheus-verify
 make clean-install-smoke
 ```
 
+- [ ] `make alert-scenarios` 通过：全部 `alert-test` 场景、并发风暴和不可达 webhook 失败路径。
+- [ ] `make alert-selftest` 通过：三级告警矩阵、`tier`/`severity` 映射与真实投递 payload。
 - [ ] `make install-test` 通过：安装器在 staging 目录完成安装、自检与清理。
 - [ ] `make product-drill` 通过：安装 → 本地 CA 签发 → 续期 → 备份 → 恢复 → 校验全链路。
 - [ ] `make recovery-drill` 通过：真实备份 → 第二目录恢复 → 独立 `verify`。
+- [ ] `make rotation-drill` 通过：并行 worker 轮换、版本递增、加密私钥与到期模拟断言。
+- [ ] `make monitoring-integration` 通过：Prometheus/Alertmanager 配置契约与三档真实投递。
+- [ ] `make verify-deployment` 通过：隔离安装 → `serve` → 指标 → agent → 告警 → 优雅退出。
+- [ ] `make ga-acceptance` 通过：rotation、monitoring、deployment 三项 GA 门禁。
 - [ ] `make p8-acceptance` 通过：版本一致性、全链路 drill、告警投递、发布包校验和、staging 安装。
 - [ ] `make e2e-acceptance` 通过：一条命令完成安装 → 签发 → 续期 → 备份 → 恢复 → 独立校验，
       并生成 `e2e-report.json` / `e2e-report.md`（`ok: true`）。
@@ -136,9 +150,15 @@ make clean-install-smoke
 证据：
 
 ```text
+alert-scenarios: ______________________________
+alert-selftest: ______________________________
 install-test: ______________________________
 product-drill: ______________________________
 recovery-drill: ______________________________
+rotation-drill report: ______________________________
+monitoring-integration: ______________________________
+verify-deployment report: ______________________________
+ga-acceptance: ______________________________
 p8-acceptance: ______________________________
 e2e-acceptance report: ______________________________
 post-install-acceptance report: ______________________________
@@ -187,17 +207,25 @@ tar -xzf certwarden-<version>-linux-amd64.tar.gz
 cd certwarden-<version>-linux-amd64
 sudo deploy/install.sh install --domain warden.staging.example --binary bin/warden-server
 sudo deploy/install.sh doctor
+warden-server check --data-dir /var/lib/certwarden
+warden-server verify --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
 sudo deploy/install.sh upgrade --binary bin/warden-server --health-url https://warden.staging.example/healthz
+sudo deploy/install.sh install --agent-binary bin/warden-agent   # 分批升级 agent
 sudo deploy/install.sh rollback
 ```
+
+升级前记录 `check`/`doctor`/`verify` 基线与 `*.current`/`*.previous`；`install.sh upgrade` 只升级
+服务端，agent 按 [`docs/RELEASE.md`](docs/RELEASE.md) §5.4 分批升级并保留旧二进制，回滚步骤见 §6.3。
 
 - [ ] 发布包 `install.sh install` 成功；master key 与已有配置未被覆盖。
 - [ ] `make clean-install-smoke` 已在干净环境（`env -i`、隔离 `CERTWARDEN_ROOT`）验证同一发布包。
 - [ ] `install.sh doctor` 与 `warden-server doctor` 通过。
 - [ ] `install.sh upgrade` 在升级前生成备份，`verify` 门禁通过；失败时能自动回滚。
 - [ ] `install.sh rollback` 能切回上一版本，服务重启后 `version`、`doctor`、`verify` 正常。
+- [ ] 按 [`docs/RELEASE.md`](docs/RELEASE.md) §6.3 用旧 agent 二进制回滚过一台 canary，`doctor`/`once` 正常。
 - [ ] 如需真实恢复：`warden-server restore --backup pre-upgrade-<UTC>.tar.gz --data-dir DIR
       --master-key FILE --force` 成功，且恢复后 `verify` 通过。
+- [ ] 配置兼容已核对（新增项有默认值，如 `renewal.concurrency` 默认 8、范围 1–64）。
 - [ ] 记录了升级前备份路径、版本指针（`*.current`/`*.previous`）和回滚耗时。
 
 证据：
@@ -236,10 +264,11 @@ restore: ______________________________
 ## 8. 可观测性与回滚准备
 
 - [ ] Prometheus 已抓取 `/metrics`，`certwarden.rules.yaml` 已加载，告警路由已通知到值守人。
-- [ ] 到期看板已更新并可访问（如启用）。
+- [ ] 到期看板已更新并可访问（dashboard 发布接线后；当前未接线时记录跳过，以 Prometheus 告警为准）。
 - [ ] 最近一次备份在 24 小时内，且 `restore-drill` 最近一次通过。
-- [ ] 上一版本二进制、发布包和升级前备份均可获取。
-- [ ] 已确认 schema 迁移是否向后兼容；不兼容时已准备恢复升级前备份的步骤。
+- [ ] 上一版本二进制、发布包、旧 agent 二进制和升级前备份均可获取。
+- [ ] 已确认升级顺序为 server → canary agent → 全量 agent，并保留一台 canary 用于回滚演练。
+- [ ] 已确认 schema 迁移是否向后兼容；`serve` 启动会执行幂等 `migrate`，不兼容时已准备恢复升级前备份的步骤。
 - [ ] 回滚决策人、on-call 联系人和事故通道已确认。
 - [ ] 发布后 30 分钟内有人值守，检查 `/healthz`、`/metrics`、日志和首轮续期/备份任务。
 
