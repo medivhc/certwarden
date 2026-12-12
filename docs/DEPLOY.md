@@ -826,21 +826,38 @@ PY
 
 ### 5.6 用 alert-test 自检
 
-`alert-test` 同步投递一条合成事件，失败会直接返回非零，适合上线前和改接收端后验证：
+`alert-test` 同步投递一条或多条合成事件，失败会直接返回非零，适合上线前和改接收端后验证：
 
 ```bash
 # 只打印 payload，不发请求
 warden-server alert-test --dry-run
 
-# 验证 webhook + 鉴权头
+# 查看与故障演练对应的场景
+warden-server alert-test --list-scenarios
+
+# 按场景验证 receiver 模板（CA 断连/磁盘满/时钟偏移/续期风暴）
+warden-server alert-test --dry-run --scenario ca-disconnect --domain drill.example
+warden-server alert-test --url https://ntfy.example.com/certwarden \
+  --header 'Authorization: Bearer tk_...' --scenario disk-full
+
+# 验证 webhook + 鉴权头，并显式覆盖场景字段
 warden-server alert-test \
   --url https://ntfy.example.com/certwarden \
   --header 'Authorization: Bearer tk_...' \
   --severity critical --days-left 5
 
+# 告警风暴：发送 20 条唯一证书事件，4 路并发
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario renewal-storm --repeat 20 --concurrency 4 --max-retries 0
+
 # 验证必失败场景（确认重试与错误传播）
 warden-server alert-test --url http://127.0.0.1:9/hook --max-retries 1
 ```
+
+单条发送成功输出 `alert-test: webhook delivered`；批量发送输出
+`alert-test: delivered N alerts (scenario=..., concurrency=...)`。`--scenario` 的字段矩阵和每个场景的
+可复现演练见 [`RUNBOOK.md` §6](RUNBOOK.md#6-故障演练手册可复现)；`make alert-scenarios` 会一次验证所有 preset
+与并发投递。
 
 ---
 
@@ -1210,6 +1227,21 @@ bin/warden-server alert-test --dry-run --severity critical --days-left 5 \
 预期输出一个 JSON，包含 `"schema": "certwarden.alert/v1"`、`"type": "renewal.failed"`、
 `"severity": "critical"`、`days_left` 和证书元数据，且**不含**私钥/token/DNS 凭据。
 
+再用场景 preset 验证四类故障的 receiver 模板（不会新增事件类型）：
+
+```bash
+for scenario in ca-disconnect disk-full clock-skew renewal-storm; do
+  bin/warden-server alert-test --dry-run --scenario "$scenario" --domain p8.example.com
+done
+```
+
+预期每个 JSON 的 `type` 都是 `renewal.failed`；severity/error/days_left 与
+[`RUNBOOK.md` §6](RUNBOOK.md#6-故障演练手册可复现) 的场景矩阵一致。一次验证全部 preset 与并发投递：
+
+```bash
+make alert-scenarios
+```
+
 再验证真实投递。没有现成 webhook 时，用 Python 起一个本地接收端：
 
 ```bash
@@ -1254,7 +1286,9 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml  # 无 promtool 时
 ```
 
 - [ ] `alert-test --dry-run` payload 字段正确、无敏感材料
+- [ ] `alert-test --list-scenarios` 与四个故障场景 payload 通过（或 `make alert-scenarios`）
 - [ ] 本地/真实 webhook 收到请求，命令打印 `webhook delivered`
+- [ ] `--repeat`/`--concurrency` 风暴投递返回 0 且接收端无重复 ID
 - [ ] 不可达 webhook 返回非零，未被静默忽略
 - [ ] 生产 `alerts.webhook_url` 已配置并在 staging 验证
 - [ ] Prometheus 规则可加载（或 `go test ./deploy/prometheus` 通过）

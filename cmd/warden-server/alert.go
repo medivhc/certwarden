@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/alerts"
@@ -25,6 +29,11 @@ func runAlertTestUI(ui *cliui.UI, args []string) error {
 	retryDelay := fs.Duration("retry-delay", 2*time.Second, "base exponential backoff between attempts")
 	dryRun := fs.Bool("dry-run", false, "print the JSON payload without sending it")
 
+	scenarioName := fs.String("scenario", defaultAlertScenario, "scenario preset: renewal, ca-disconnect, disk-full, clock-skew, renewal-storm")
+	listScenarios := fs.Bool("list-scenarios", false, "list scenario presets and exit")
+	repeat := fs.Int("repeat", 1, "number of synthetic alerts to deliver (requires --url; max 10000)")
+	concurrency := fs.Int("concurrency", 1, "number of concurrent senders used with --repeat")
+
 	eventType := fs.String("type", alerts.EventRenewalFailed, "event type")
 	severity := fs.String("severity", "error", "event severity (error or critical)")
 	title := fs.String("title", "", "alert title")
@@ -45,6 +54,14 @@ func runAlertTestUI(ui *cliui.UI, args []string) error {
 	if fs.NArg() > 0 {
 		return unexpectedArgs("alert-test", fs.Args())
 	}
+	if *listScenarios {
+		writeAlertScenarioTable(os.Stdout)
+		return nil
+	}
+	scenario, err := lookupAlertScenario(*scenarioName)
+	if err != nil {
+		return usageErr("alert-test: %v (run 'warden-server alert-test --list-scenarios')", err)
+	}
 	if *url == "" && !*dryRun {
 		return usageErrHint(
 			"pass --url URL, or use --dry-run to print the payload without sending",
@@ -60,30 +77,66 @@ func runAlertTestUI(ui *cliui.UI, args []string) error {
 	if *timeout <= 0 {
 		return usageErrHint("use a positive duration such as 10s", "alert-test: --timeout must be positive")
 	}
+	if *repeat < 1 || *repeat > maxAlertRepeat {
+		return usageErr("alert-test: --repeat must be between 1 and %d", maxAlertRepeat)
+	}
+	if *concurrency < 1 {
+		return usageErr("alert-test: --concurrency must be at least 1")
+	}
+	if *concurrency > *repeat {
+		*concurrency = *repeat
+	}
+	if *dryRun && (*repeat != 1 || *concurrency != 1) {
+		return usageErr("alert-test: --repeat/--concurrency require --url; dry-run prints one payload")
+	}
 
 	now := time.Now().UTC()
-	event := alerts.Event{
-		Schema:        alerts.Schema,
-		Type:          strings.TrimSpace(*eventType),
-		Severity:      strings.TrimSpace(*severity),
-		Title:         strings.TrimSpace(*title),
-		Message:       strings.TrimSpace(*message),
-		SentAt:        now,
-		CertificateID: strings.TrimSpace(*certID),
-		PrimaryDomain: strings.TrimSpace(*domain),
-		RenewalID:     strings.TrimSpace(*renewalID),
-		Trigger:       strings.TrimSpace(*trigger),
-		Error:         strings.TrimSpace(*eventError),
+	event := scenario.event(now, strings.TrimSpace(*domain), strings.TrimSpace(*certID), strings.TrimSpace(*renewalID))
+
+	// Explicit flags override the scenario preset; untouched fields keep the
+	// scenario defaults so a single --scenario fully describes the drill.
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	if visited["type"] {
+		event.Type = strings.TrimSpace(*eventType)
+	}
+	if visited["severity"] {
+		event.Severity = strings.TrimSpace(*severity)
+	}
+	if visited["title"] {
+		event.Title = strings.TrimSpace(*title)
+	}
+	if visited["message"] {
+		event.Message = strings.TrimSpace(*message)
+	}
+	if visited["cert-id"] {
+		event.CertificateID = strings.TrimSpace(*certID)
+	}
+	if visited["domain"] {
+		event.PrimaryDomain = strings.TrimSpace(*domain)
+	}
+	if visited["renewal-id"] {
+		event.RenewalID = strings.TrimSpace(*renewalID)
+	}
+	if visited["trigger"] {
+		event.Trigger = strings.TrimSpace(*trigger)
+	}
+	if visited["error"] {
+		event.Error = strings.TrimSpace(*eventError)
+	}
+	if visited["days-left"] {
+		if *daysLeft >= 0 {
+			days := *daysLeft
+			event.DaysLeft = &days
+		} else {
+			event.DaysLeft = nil
+		}
 	}
 	if event.Title == "" {
 		event.Title = "certwarden synthetic alert: " + event.PrimaryDomain
 	}
 	if event.Message == "" {
 		event.Message = "synthetic webhook test for " + event.PrimaryDomain
-	}
-	if *daysLeft >= 0 {
-		days := *daysLeft
-		event.DaysLeft = &days
 	}
 	if *dryRun {
 		return writeJSON(ui.Out, event)
@@ -102,19 +155,57 @@ func runAlertTestUI(ui *cliui.UI, args []string) error {
 	if err != nil {
 		return withHint(err, "check the webhook URL and header syntax (--header 'Name: value')")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout*time.Duration(*maxRetries+2))
-	defer cancel()
-	err = webhook.Send(ctx, event)
-	closeCtx, closeCancel := context.WithTimeout(context.Background(), *timeout)
-	defer closeCancel()
-	if closeErr := webhook.Close(closeCtx); err == nil {
-		err = closeErr
+	send := func(e alerts.Event) error {
+		ctx, cancel := context.WithTimeout(context.Background(), *timeout*time.Duration(*maxRetries+2))
+		defer cancel()
+		return webhook.Send(ctx, e)
 	}
-	if err != nil {
-		return withHint(fmt.Errorf("alert-test: %w", err), "check --url, --header, and the receiver status; use --dry-run to validate the payload")
+	if *repeat == 1 {
+		ui.Printf("alert-test: webhook delivered\n")
+		return nil
 	}
-	ui.Printf("alert-test: webhook delivered\n")
+	if err := deliverAlertBatch(send, event, *repeat, *concurrency); err != nil {
+		return err
+	}
+	ui.Printf("alert-test: delivered %d alerts (scenario=%s, concurrency=%d)\n",
+		*repeat, scenario.Name, *concurrency)
 	return nil
+}
+
+// deliverAlertBatch sends total copies of event with unique certificate and
+// renewal IDs. It is used to reproduce receiver behavior during a renewal or
+// alert storm without touching production data.
+func deliverAlertBatch(send func(alerts.Event) error, event alerts.Event, total, concurrency int) error {
+	jobs := make(chan int)
+	errsCh := make(chan error, total)
+	var wg sync.WaitGroup
+	for worker := 0; worker < concurrency; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				copy := event
+				copy.CertificateID = fmt.Sprintf("%s-%03d", event.CertificateID, i+1)
+				if event.RenewalID != "" {
+					copy.RenewalID = fmt.Sprintf("%s-%03d", event.RenewalID, i+1)
+				}
+				if err := send(copy); err != nil {
+					errsCh <- fmt.Errorf("alert %d: %w", i+1, err)
+				}
+			}
+		}()
+	}
+	for i := 0; i < total; i++ {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	close(errsCh)
+	var errs []error
+	for err := range errsCh {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // headersFlag collects repeated --header values into a request header map.

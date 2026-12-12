@@ -148,6 +148,16 @@ for want in '"schema": ?"certwarden.alert/v1"' '"type": ?"renewal.failed"' '"day
 done
 log "dry-run payload schema/type/days_left OK"
 
+"$tmp/bin/warden-server" alert-test --list-scenarios >"$tmp/scenarios.txt"
+for scenario in renewal ca-disconnect disk-full clock-skew renewal-storm; do
+	grep -q "^$scenario " "$tmp/scenarios.txt" || fail "--list-scenarios is missing $scenario"
+	"$tmp/bin/warden-server" alert-test --dry-run --scenario "$scenario" \
+		--domain p8-acceptance.example >"$tmp/alert-$scenario.json"
+	grep -Eq '"type": ?"renewal.failed"' "$tmp/alert-$scenario.json" ||
+		fail "scenario $scenario did not produce renewal.failed"
+done
+log "fault-scenario presets OK"
+
 if command -v python3 >/dev/null 2>&1; then
 	port_file="$tmp/receiver.port"
 	body_file="$tmp/receiver.body"
@@ -188,6 +198,10 @@ PY
 		--url "http://127.0.0.1:$port/hook" \
 		--header 'Authorization: Bearer p8-acceptance' \
 		--severity critical --days-left 5 --domain p8-acceptance.example
+	"$tmp/bin/warden-server" alert-test \
+		--url "http://127.0.0.1:$port/hook" \
+		--scenario renewal-storm --repeat 5 --concurrency 2 \
+		--max-retries 0 --timeout 2s --domain p8-acceptance.example
 	kill "$receiver" 2>/dev/null || true
 	wait "$receiver" 2>/dev/null || true
 	[ -s "$body_file" ] || fail "local receiver got no alert body"
@@ -195,7 +209,9 @@ PY
 		fail "live alert body has no schema"
 	grep -Fq 'p8-acceptance.example' "$body_file" ||
 		fail "live alert body has no domain"
-	log "live webhook delivered and decoded"
+	got=$(grep -oE '"schema": ?"certwarden.alert/v1"' "$body_file" | wc -l)
+	[ "$got" -ge 6 ] || fail "storm batch delivered $got bodies, want at least 6"
+	log "live webhook and storm batch delivered and decoded"
 else
 	say "python3 not found; using Go alert tests for delivery coverage"
 	(cd "$repo" && "$go" test ./cmd/warden-server ./internal/alerts)

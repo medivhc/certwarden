@@ -361,6 +361,8 @@ sudo warden-server doctor \
 
 ```text
 warden-server alert-test (--url URL | --dry-run) [--header 'Name: value']...
+                           [--scenario NAME] [--list-scenarios]
+                           [--repeat N] [--concurrency M]
                            [--type T] [--severity S] [--title T] [--message M]
                            [--cert-id ID] [--domain D] [--renewal-id ID]
                            [--trigger T] [--error E] [--days-left N]
@@ -371,14 +373,26 @@ warden-server alert-test (--url URL | --dry-run) [--header 'Name: value']...
 # 只打印 payload
 warden-server alert-test --dry-run
 
+# 查看与 RUNBOOK §6 对应的故障场景
+warden-server alert-test --list-scenarios
+warden-server alert-test --dry-run --scenario disk-full --domain drill.example
+
 # 真实发送
 warden-server alert-test \
   --url https://ntfy.example.com/certwarden \
   --header 'Authorization: Bearer tk_...' \
-  --domain warden.example.com --days-left 5
+  --scenario clock-skew --domain warden.example.com
+
+# 告警风暴：20 条唯一事件，4 路并发
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario renewal-storm --repeat 20 --concurrency 4
 ```
 
-`--header` 可重复。发送成功输出 `alert-test: webhook delivered`；鉴权、网络、非 2xx 或重试耗尽均返回非零。
+`--header` 可重复。`--scenario` 取 `renewal`（默认）、`ca-disconnect`、`disk-full`、`clock-skew`、
+`renewal-storm`；显式 `--type/--severity/--title/--message/--error/--days-left` 会覆盖场景字段。
+`--repeat`/`--concurrency` 只能配合 `--url` 使用；批量事件的证书/续期 ID 自动追加序号，便于验证接收端
+去重与队列。发送成功输出 `alert-test: webhook delivered`（批量时为 `delivered N alerts`）；
+鉴权、网络、非 2xx 或重试耗尽均返回非零。
 
 ## 10. 服务端分发与节点 agent
 

@@ -8,6 +8,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- `docs/RUNBOOK.md` 新增“故障演练手册（可复现）”：CA 断连、磁盘满、时钟偏移、并发续期风暴，
+  每项包含触发信号、隔离环境命令、预期日志/JSON/退出码和恢复验证步骤。
+- `warden-server alert-test` 新增 `--scenario`（`renewal`、`ca-disconnect`、`disk-full`、
+  `clock-skew`、`renewal-storm`）、`--list-scenarios`、`--repeat` 与 `--concurrency`；
+  批量发送自动生成唯一证书/续期 ID，用于接收端去重和告警风暴演练。
+- 新增 `deploy/tests/alert-scenarios.sh` 与 `make alert-scenarios`：验证全部场景 payload、真实本地投递、
+  12 条并发风暴和不可达 webhook 失败路径，并接入 CI。
+- `internal/acme` 新增 `TestLegoIssuerFailsWhenCAUnavailable`：真实 fake CA 断连后签发必须返回错误。
+
+### Changed
+
+- `docs/MONITORING.md`、`docs/DEPLOY.md`、`docs/CLI.md`、`deploy/README.md` 同步 alert-test 场景矩阵、
+  `make alert-scenarios` 和 RUNBOOK §6 演练链接。
+- `deploy/tests/p8-acceptance.sh` 的告警验收说明同步场景 payload 与批量投递。
+
 ### 计划中
 
 - `warden-server serve` 与 `warden-agent` 业务命令（run/once/enroll/doctor/status/sync）从骨架接入真实业务。

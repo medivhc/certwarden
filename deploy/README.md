@@ -213,20 +213,30 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 
 ## 4. 告警自检
 
-`alert-test` 会同步发送一条合成事件，直接暴露 webhook 的鉴权、网络和格式问题：
+`alert-test` 会同步发送一条或多条合成事件，直接暴露 webhook 的鉴权、网络和格式问题：
 
 ```bash
 # 只打印 payload，不发请求
 warden-server alert-test --dry-run
 
+# 查看与 RUNBOOK §6 对应的四类故障场景
+warden-server alert-test --list-scenarios
+warden-server alert-test --dry-run --scenario disk-full --domain drill.example
+
 # 发送到 ntfy / 自建网关
 warden-server alert-test \
   --url https://ntfy.example.com/certwarden \
   --header 'Authorization: Bearer tk_...' \
-  --days-left 5
+  --scenario clock-skew --days-left 5
+
+# 告警风暴/接收端压力
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario renewal-storm --repeat 20 --concurrency 4
 ```
 
-生产配置仍使用 `server.yaml` 的 `alerts` 段；字段和 payload 见 `docs/DEPLOY.md` 第 5 章。
+生产配置仍使用 `server.yaml` 的 `alerts` 段；字段和 payload 见 `docs/DEPLOY.md` 第 5 章，
+四类故障的可复现步骤与预期输出见 `docs/RUNBOOK.md` §6。`make alert-scenarios` 会一次验证所有 preset
+和并发投递。
 
 ## 4.1 Prometheus 规则
 
@@ -243,6 +253,7 @@ make check                 # gofmt + vet + go test
 make install-test          # 安装器 staging 端到端（无需 root）
 make product-drill         # 部署 + 签发/续期/备份/恢复全链路
 make recovery-drill        # 一条命令重演恢复演练
+make alert-scenarios       # alert-test 全部场景 preset + 并发风暴投递
 make p8-acceptance         # P8 验收：版本/演练/告警/发布包/staging 安装
 make e2e-acceptance        # P10 一键端到端验收 + JSON/Markdown 报告
 make prometheus-verify     # 指标/规则契约测试 + promtool 语法校验
