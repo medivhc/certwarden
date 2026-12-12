@@ -874,6 +874,9 @@ deploy/prometheus/certwarden.rules.yaml
 # 抓取/blackbox/Alertmanager 示例与指标清单
 deploy/prometheus/README.md
 
+# 场景化监控/告警手册（查询、处置、测试矩阵）
+docs/MONITORING.md
+
 # 如果本机有 promtool
 promtool check rules deploy/prometheus/certwarden.rules.yaml
 ```

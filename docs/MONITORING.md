@@ -1,0 +1,175 @@
+# 监控与告警场景手册
+
+本文按“**发生了什么 → 看哪个信号 → 触发哪条告警 → 先查什么**”组织 certwarden
+的监控与告警场景。规则文件、抓取示例见
+[`deploy/prometheus/README.md`](../deploy/prometheus/README.md)，服务端 webhook
+告警配置见 [`DEPLOY.md`](DEPLOY.md#5-续期失败告警)。
+
+certwarden 有两条**互相独立**的告警通道，生产建议同时启用：
+
+| 通道 | 触发方式 | 优点 | 局限 |
+|---|---|---|---|
+| 服务端 webhook | 续期失败时 `renewal.Scheduler` 直接推送 | 秒级、带证书/续期/剩余天数上下文 | 只覆盖续期失败；接收端故障需自行发现 |
+| Prometheus + Alertmanager | 抓取 `/metrics` 后按规则计算 | 覆盖可用性、证书、ACME、DNS、分发、看板 | 依赖抓取；部分指标待 `serve` 接线 |
+
+## 1. 场景 → 信号 → 告警
+
+| 场景 | 关键指标 | 告警 | 先查什么 |
+|---|---|---|---|
+| 进程挂掉/端口不通 | `up{job="certwarden"}` | `CertwardenServerDown` | systemd unit、进程日志、`:8443` 监听 |
+| 抓取目标消失 | `absent(up{job="certwarden"})` | `CertwardenMetricsAbsent` | Prometheus 服务发现、scrape 配置 |
+| `/readyz` 失败 | `probe_success{job="certwarden-readyz"}`、`certwarden_health_checks_total{status="not_ready"}` | `CertwardenReadinessFailing` | SQLite、master key、上游依赖（`DEPLOY.md` §6.1） |
+| API 大量 5xx | `certwarden_http_requests_total{code=~"5.."}` | `CertwardenHTTP5xxRatio` | API 日志、数据库、磁盘 |
+| 证书 14 天内到期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiringSoon` | 续期队列、ACME/DNS 凭据 |
+| 证书 3 天内到期/已过期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiryCritical` | 立即排障，准备手工重签（`DEPLOY.md` §6.2） |
+| 单次续期失败 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailure` | 服务日志 `renewal_id`、webhook payload |
+| 6 小时内多次失败 | 同上 | `CertwardenRenewalFailureRepeated` | ACME 账户、DNS provider、出站网络、rate limit |
+| ACME 订单失败 | `certwarden_orders_total{status=~"invalid\|failed\|error"}` | `CertwardenOrderFailures` | 订单状态、CA 响应、challenge 类型 |
+| DNS-01 失败 | `certwarden_dns_present_total{result=~"error\|failed"}` | `CertwardenDNSFailures` | provider token、zone 权限、传播延迟 |
+| agent 分发 5xx | `certwarden_distribution_requests_total{code=~"5.."}` | `CertwardenDistributionErrors` | 数据库、master key、磁盘 |
+| agent 失联 | `certwarden_agent_last_seen_seconds` | `CertwardenAgentStale` | 节点网络、token 轮换、agent 日志 |
+| 看板发布失败 | `certwarden_dashboard_publish_total{result=~"error\|failed"}` | `CertwardenDashboardPublishFailed` | 目标路径、权限、模板 |
+
+指标与告警的字段契约由测试锁定：
+
+- `TestTelemetryMatchesRuleSchema`：`/metrics` 实际暴露的指标名、标签必须与规则契约一致；
+- `TestAlertRulesReferenceKnownMetricsAndLabels`：规则不能引用不存在的指标或标签；
+- `TestAlertRuleMetadataAndRunbooks`：告警名/组名唯一，`runbook_url` 指向的文档与标题必须真实存在；
+- `TestREADMEAlertTableCoversEveryRule`：运维文档表格与规则文件双向一致。
+
+## 2. 常用排查查询
+
+```promql
+# 剩余天数最少的 10 张证书
+topk(10, certwarden_certificate_expiry_seconds / 86400)
+
+# 最近 1 小时续期结果
+sum by (result) (increase(certwarden_renewals_total[1h]))
+
+# 最近 1 小时失败订单（按 challenge 分）
+sum by (status, challenge) (increase(certwarden_orders_total{status=~"invalid|failed|error"}[1h]))
+
+# DNS-01 失败（按 provider）
+sum by (provider) (increase(certwarden_dns_present_total{result=~"error|failed"}[15m]))
+
+# 分发 API 5xx
+sum by (code) (increase(certwarden_distribution_requests_total{code=~"5.."}[10m]))
+
+# 最久未上报的 agent
+topk(10, time() - certwarden_agent_last_seen_seconds)
+
+# 最近 5 分钟 HTTP 5xx 比例
+sum(rate(certwarden_http_requests_total{code=~"5.."}[5m]))
+  / clamp_min(sum(rate(certwarden_http_requests_total[5m])), 0.001)
+
+# readiness 结果变化
+increase(certwarden_health_checks_total{status="not_ready"}[10m])
+```
+
+注意：`certwarden_renewals_total` 只按 `result` 分标签，**不包含证书 ID**。
+定位具体证书要看服务日志或服务端 webhook payload 中的 `certificate_id` /
+`primary_domain` / `renewal_id`。若需要按证书聚合，应在后续版本增加
+`certificate` 标签，而不是在 PromQL 里猜测。
+
+## 3. 服务端 webhook 告警语义
+
+配置项与接收端示例见 [`DEPLOY.md` §5](DEPLOY.md#5-续期失败告警)。关键行为：
+
+| 行为 | 说明 | 覆盖测试 |
+|---|---|---|
+| 非阻塞投递 | 续期失败只入队；接收端卡住不阻塞续期 | `TestNotifyDoesNotBlockOnStalledReceiver` |
+| 队列满 | 返回 `ErrQueueFull`，调用方记录 warning，事件被丢弃 | `TestQueueFullDoesNotPoisonDedupeWindow` |
+| 去重 | 键为 `type + certificate_id`，窗口为 `min_interval`（默认 1h） | `TestMinIntervalBoundaries`、`TestConcurrentNotifyDeliversDuplicateOnce` |
+| 被队列拒绝不占用去重窗口 | 修复接收端后可立即重试同一事件 | `TestQueueFullDoesNotPoisonDedupeWindow` |
+| 重试 | `max_retries` 次额外尝试，指数退避 2s→4s→…，单次上限 30s | `TestRetryBackoffScheduleAndDefaults` |
+| 关闭排空 | `Close` 先停止入队，再排空队列；超时返回 context 错误 | `TestCloseDrainsQueuedEvents`、`TestCloseHonoursContextAndCanBeRetried` |
+| 上下文取消 | 排障用 `Send` 在重试等待中可被取消 | `TestSendStopsRetryingOnContextCancel` |
+| Payload 隐私 | 仅证书元数据与截断错误，无密钥/token/密码；字段名固定 | `TestEventPayloadContract` |
+| 严重度升级 | 剩余 `<=7d` 为 critical，其余 error | `TestFailedRenewalAlertSeverityFollowsRemainingDays` |
+| 告警故障隔离 | webhook 失败不影响续期失败记录、指标与重试 | `TestAlertDeliveryFailureDoesNotMaskRenewalFailure` |
+
+`send` 与 `notify` 的区别：
+
+- `Notify`：生产路径，异步入队 + 去重，适合续期失败；
+- `Send`：同步投递、绕过去重和队列，`warden-server alert-test` 使用它做连通性验证。
+
+webhook 自身故障不会产生 Prometheus 指标，推荐用以下方式发现：
+
+```bash
+# 上线/改接收端后验证
+warden-server alert-test --url https://alerts.example/certwarden \
+  --header 'Authorization: Bearer <token>' --severity critical --days-left 5
+
+# 只检查 payload
+warden-server alert-test --dry-run
+
+# 日志关键字
+journalctl -u certwarden -g 'alerts: webhook delivery failed|alert notification failed'
+```
+
+若长期收不到告警，先确认 `alerts.webhook_url` 非空，再检查服务启动日志中
+notifier 是否构造成功，最后用 `alert-test` 绕过业务路径验证。
+
+## 4. 场景演练剧本
+
+### 4.1 ACME/CA 不可用
+
+1. 观察 `certwarden_renewals_total{result="failed"}` 与 `CertwardenRenewalFailure`；
+2. 从日志取 `renewal_id`，在 webhook payload 中确认 `primary_domain`、`days_left`；
+3. 检查 CA directory、账户 KID、EAB、出站网络与 429/5xx；
+4. 连续失败会触发重试退避（15m/1h/6h/24h）；不要手工反复重排，避免放大限流；
+5. 剩余天数 `< 3d` 时告警升级为 critical，按 `DEPLOY.md` §6.2 准备手工重签。
+
+### 4.2 DNS-01 失败
+
+1. `CertwardenDNSFailures` 触发，确认 `provider` 标签；
+2. 用 provider CLI 检查 token 权限、zone、CNAME/委派；
+3. 查询 TXT 传播：`dig +short TXT _acme-challenge.<domain>`；
+4. 修复后等待下一轮续期，或手工触发一次订单；
+5. 若多个 provider 同时失败，优先检查出站 DNS 与网络。
+
+### 4.3 证书临期
+
+1. `topk` 查询剩余天数；
+2. 看该域名是否有 active renewal（数据库/看板）以及最近失败记录；
+3. 3 天内的证书按 critical 处理，先恢复续期能力，再考虑手工签发；
+4. 恢复后确认 `certwarden_certificate_expiry_seconds` 回到 ~90 天，且 agent 已拉取新 bundle。
+
+### 4.4 agent 失联
+
+1. `CertwardenAgentStale` 触发，确认 `agent` 标签；
+2. 检查节点到服务端的网络、时间同步、token 轮换；
+3. 若同时有 `CertwardenDistributionErrors`，优先查服务端数据库/密钥/磁盘；
+4. agent 恢复后 `certwarden_agent_last_seen_seconds` 会更新，告警自动恢复。
+
+## 5. 规则校验与测试
+
+```bash
+export PATH=/home/appen/go1.25.5/go/bin:$PATH
+
+# 告警规则 + 指标契约测试
+go test ./deploy/prometheus -v
+
+# webhook 场景测试（建议加 -race）
+go test -race ./internal/alerts -v
+
+# 续期失败 → webhook 的集成路径
+go test ./internal/renewal -run 'TestFailedRenewalSendsWebhookAlert|TestFailedRenewalAlertSeverityFollowsRemainingDays|TestAlertDeliveryFailureDoesNotMaskRenewalFailure' -v
+
+# Prometheus 官方校验（如已安装 promtool）
+promtool check rules deploy/prometheus/certwarden.rules.yaml
+```
+
+`deploy/prometheus/rules_test.go` 中的契约测试会直接渲染
+`internal/telemetry.Metrics`，因此新增/重命名指标时如果忘记同步规则或本文档，
+测试会失败，避免出现“规则永远不触发”的静默故障。
+
+## 6. 已知限制
+
+- `serve` 仍为骨架，订单、DNS、分发、看板、证书总数等指标尚未全部由生产调度器产生；
+  规则可以安全加载，待对应子系统接线后自动生效。
+- `certwarden_http_request_duration_seconds` 是**最近一次**请求的 gauge，不是直方图；
+  延迟分位数需要后续引入 histogram。
+- 服务端 webhook 只覆盖续期失败；备份年龄、恢复演练结果等运维信号目前依赖
+  `drill`/备份脚本退出码与外部监控，未纳入本规则文件。
+- 本文档的锚点与指标名受测试保护；修改标题时同步更新 `runbook_url`。
