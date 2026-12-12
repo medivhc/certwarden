@@ -32,7 +32,7 @@ type SQLiteStore struct {
 // Open prepares a SQLite store rooted at path. The caller owns Close.
 func Open(path string) (*SQLiteStore, error) {
 	if path == "" {
-		return nil, errors.New("store: empty database path")
+		return nil, invalidf("store: empty database path")
 	}
 	if path != ":memory:" && !strings.Contains(path, "mode=memory") {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -129,7 +129,7 @@ func splitStatements(schema string) []string {
 // Snapshot writes a consistent copy of the database using VACUUM INTO.
 func (s *SQLiteStore) Snapshot(ctx context.Context, dest string) error {
 	if dest == "" {
-		return errors.New("store: empty snapshot path")
+		return invalidf("store: empty snapshot path")
 	}
 	if _, err := os.Stat(dest); err == nil {
 		return fmt.Errorf("store: snapshot destination %s already exists", dest)
@@ -153,7 +153,7 @@ func (s *SQLiteStore) Snapshot(ctx context.Context, dest string) error {
 // SchemaVersion returns the highest applied migration version.
 func (s *SQLiteStore) SchemaVersion(ctx context.Context) (int, error) {
 	if s == nil || s.db == nil {
-		return 0, errors.New("store: database is not open")
+		return 0, ErrClosed
 	}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
@@ -166,7 +166,7 @@ func (s *SQLiteStore) SchemaVersion(ctx context.Context) (int, error) {
 // used by the recovery drill before trusting a restored snapshot.
 func (s *SQLiteStore) IntegrityCheck(ctx context.Context) error {
 	if s == nil || s.db == nil {
-		return errors.New("store: database is not open")
+		return ErrClosed
 	}
 	var result string
 	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&result); err != nil {
@@ -240,24 +240,10 @@ func newID(prefix string) string {
 func protocolChallenge(s string) protocol.ChallengeType { return protocol.ChallengeType(s) }
 func protocolKeyType(s string) protocol.KeyType         { return protocol.KeyType(s) }
 
-func mapErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "PRIMARY KEY constraint failed") {
-		return fmt.Errorf("%w: %v", ErrConflict, err)
-	}
-	return err
-}
-
 // CreateAccount implements Store.
 func (s *SQLiteStore) CreateAccount(ctx context.Context, a *model.ACMEAccount) error {
 	if a == nil || a.ID == "" {
-		return errors.New("store: account requires an id")
+		return invalidf("store: account requires an id")
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO acme_accounts
 		(id, ca_name, directory_url, email, account_key_enc_path, kid, status, created_at)
@@ -285,7 +271,7 @@ func (s *SQLiteStore) GetAccount(ctx context.Context, id string) (*model.ACMEAcc
 // CreateOrder implements Store.
 func (s *SQLiteStore) CreateOrder(ctx context.Context, o *model.Order) error {
 	if o == nil || o.ID == "" {
-		return errors.New("store: order requires an id")
+		return invalidf("store: order requires an id")
 	}
 	domains := o.Domains
 	if domains == nil {
@@ -313,7 +299,7 @@ func (s *SQLiteStore) CreateOrder(ctx context.Context, o *model.Order) error {
 // UpdateOrder implements Store.
 func (s *SQLiteStore) UpdateOrder(ctx context.Context, o *model.Order) error {
 	if o == nil || o.ID == "" {
-		return errors.New("store: order requires an id")
+		return invalidf("store: order requires an id")
 	}
 	domains := o.Domains
 	if domains == nil {
@@ -379,23 +365,14 @@ func (s *SQLiteStore) ListRunnableOrders(ctx context.Context, limit int) ([]*mod
 	if err != nil {
 		return nil, fmt.Errorf("store: list runnable orders: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.Order
-	for rows.Next() {
-		o, err := scanOrder(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, o)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanOrder)
 }
 
 // SaveVersion implements Store. The logical certificate must already exist;
 // use SaveCertificateVersion to create it atomically with its first version.
 func (s *SQLiteStore) SaveVersion(ctx context.Context, v *model.CertificateVersion) (*model.Certificate, error) {
 	if v == nil || v.CertificateID == "" {
-		return nil, errors.New("store: version requires a certificate id")
+		return nil, invalidf("store: version requires a certificate id")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -424,10 +401,10 @@ func (s *SQLiteStore) SaveVersion(ctx context.Context, v *model.CertificateVersi
 // the current pointer in one transaction.
 func (s *SQLiteStore) SaveCertificateVersion(ctx context.Context, in CertificateVersionInput) (*model.Certificate, error) {
 	if in.Certificate == nil || in.Certificate.ID == "" {
-		return nil, errors.New("store: certificate requires an id")
+		return nil, invalidf("store: certificate requires an id")
 	}
 	if in.Version == nil {
-		return nil, errors.New("store: version is required")
+		return nil, invalidf("store: version is required")
 	}
 	cert := in.Certificate
 	v := in.Version
@@ -466,7 +443,7 @@ func (s *SQLiteStore) SaveCertificateVersion(ctx context.Context, in Certificate
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if len(in.Names) == 0 {
-			return nil, errors.New("store: new certificate requires names")
+			return nil, invalidf("store: new certificate requires names")
 		}
 		var orderID any
 		if cert.OrderID != "" {
@@ -492,7 +469,7 @@ func (s *SQLiteStore) SaveCertificateVersion(ctx context.Context, in Certificate
 		}
 		if in.Names != nil {
 			if len(in.Names) == 0 {
-				return nil, errors.New("store: certificate names must not be empty")
+				return nil, invalidf("store: certificate names must not be empty")
 			}
 			if err := replaceNamesTx(ctx, tx, cert.ID, in.Names); err != nil {
 				return nil, err
@@ -669,16 +646,7 @@ func (s *SQLiteStore) ListVersions(ctx context.Context, certID string) ([]*model
 	if err != nil {
 		return nil, fmt.Errorf("store: list versions: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.CertificateVersion
-	for rows.Next() {
-		v, err := scanVersion(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanVersion)
 }
 
 // DeleteVersion implements Store. The current version cannot be deleted.
@@ -703,16 +671,7 @@ func (s *SQLiteStore) ListCertificateNames(ctx context.Context, certID string) (
 	if err != nil {
 		return nil, fmt.Errorf("store: list certificate names: %w", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanString)
 }
 
 // SetCertificateStatus implements Store.
@@ -751,17 +710,7 @@ func (s *SQLiteStore) FindCertificatesForName(ctx context.Context, name string) 
 	if err != nil {
 		return nil, fmt.Errorf("store: find certificates for name: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.Certificate
-	for rows.Next() {
-		// Prefix the shared column list with the alias for the join query.
-		c, err := scanCertificate(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanCertificate)
 }
 
 // ListExpiring implements Store.
@@ -770,16 +719,7 @@ func (s *SQLiteStore) ListExpiring(ctx context.Context, before time.Time) ([]*mo
 	if err != nil {
 		return nil, fmt.Errorf("store: list expiring: %w", err)
 	}
-	defer rows.Close()
-	var out []*model.Certificate
-	for rows.Next() {
-		c, err := scanCertificate(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanCertificate)
 }
 
 const agentColumns = `id, name, signing_public_key, encryption_public_key, status, version, created_at, last_seen_at, revoked_at`
@@ -808,7 +748,7 @@ func scanAgent(scanner interface{ Scan(...any) error }) (*model.Agent, error) {
 // CreateAgent implements Store.
 func (s *SQLiteStore) CreateAgent(ctx context.Context, a *model.Agent) error {
 	if a == nil || a.ID == "" {
-		return errors.New("store: agent requires an id")
+		return invalidf("store: agent requires an id")
 	}
 	if a.Status == "" {
 		a.Status = model.AgentActive
@@ -832,7 +772,7 @@ func (s *SQLiteStore) GetAgent(ctx context.Context, id string) (*model.Agent, er
 // CreateGrant implements Store.
 func (s *SQLiteStore) CreateGrant(ctx context.Context, g *model.AgentDomainGrant) error {
 	if g == nil || g.AgentID == "" || g.DomainPattern == "" {
-		return errors.New("store: grant requires an agent and pattern")
+		return invalidf("store: grant requires an agent and pattern")
 	}
 	if g.CreatedAt.IsZero() {
 		g.CreatedAt = time.Now()
@@ -848,22 +788,13 @@ func (s *SQLiteStore) ListGrants(ctx context.Context, agentID string) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("store: list grants: %w", err)
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var pattern string
-		if err := rows.Scan(&pattern); err != nil {
-			return nil, err
-		}
-		out = append(out, pattern)
-	}
-	return out, rows.Err()
+	return collectRows(rows, scanString)
 }
 
 // CreateToken implements Store.
 func (s *SQLiteStore) CreateToken(ctx context.Context, t *model.AgentToken) error {
 	if t == nil || t.ID == "" || len(t.TokenHash) == 0 {
-		return errors.New("store: token requires an id and hash")
+		return invalidf("store: token requires an id and hash")
 	}
 	if t.CreatedAt.IsZero() {
 		t.CreatedAt = time.Now()
@@ -986,7 +917,7 @@ func (s *SQLiteStore) RotateRefreshToken(ctx context.Context, oldHash, newHash [
 // RecordReport implements Store.
 func (s *SQLiteStore) RecordReport(ctx context.Context, r *model.AgentReport) error {
 	if r == nil || r.AgentID == "" || r.CertificateID == "" {
-		return errors.New("store: report requires agent and certificate")
+		return invalidf("store: report requires agent and certificate")
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_cert_reports
 		(agent_id, certificate_id, version, fingerprint_sha256, installed_at, last_seen_at, reload_status, reload_error)
@@ -1000,4 +931,102 @@ func (s *SQLiteStore) RecordReport(ctx context.Context, r *model.AgentReport) er
 			reload_error = excluded.reload_error`,
 		r.AgentID, r.CertificateID, r.Version, r.FingerprintSHA256, formatTime(r.InstalledAt), formatTime(r.LastSeenAt), r.ReloadStatus, r.ReloadError)
 	return mapErr(err)
+}
+
+// SetAgentKeys implements Store. It records the public keys supplied at
+// enrollment and optionally refreshes the reported agent version.
+func (s *SQLiteStore) SetAgentKeys(ctx context.Context, id, signingPublicKey, encryptionPublicKey, version string, now time.Time) error {
+	if id == "" || signingPublicKey == "" || encryptionPublicKey == "" {
+		return invalidf("store: agent keys require an id and both public keys")
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE agents
+		SET signing_public_key = ?, encryption_public_key = ?, version = ?, last_seen_at = ?
+		WHERE id = ?`,
+		signingPublicKey, encryptionPublicKey, version, formatTime(now), id)
+	if err != nil {
+		return mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: rows affected: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// TouchAgent implements Store.
+func (s *SQLiteStore) TouchAgent(ctx context.Context, id string, now time.Time) error {
+	if id == "" {
+		return invalidf("store: agent id is required")
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET last_seen_at = ? WHERE id = ?`, formatTime(now), id)
+	return mapErr(err)
+}
+
+// RevokeAgent implements Store. Every outstanding token is revoked together
+// with the agent so access tokens fail the database status check immediately.
+func (s *SQLiteStore) RevokeAgent(ctx context.Context, id string, now time.Time) error {
+	if id == "" {
+		return invalidf("store: agent id is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin revoke agent: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE agents SET status = 'revoked', revoked_at = ? WHERE id = ?`, formatTime(now), id)
+	if err != nil {
+		return fmt.Errorf("store: revoke agent: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: rows affected: %w", err)
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_tokens SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL`, formatTime(now), id); err != nil {
+		return fmt.Errorf("store: revoke agent tokens: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit revoke agent: %w", err)
+	}
+	return nil
+}
+
+// ReplaceGrants implements Store. The whole grant set is replaced atomically,
+// which matches the admin API's append/replace semantics.
+func (s *SQLiteStore) ReplaceGrants(ctx context.Context, agentID string, patterns []string, createdBy string, now time.Time) error {
+	if agentID == "" {
+		return invalidf("store: agent id is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin grants: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM agents WHERE id = ?`, agentID).Scan(&exists); err != nil {
+		return mapErr(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_domain_grants WHERE agent_id = ?`, agentID); err != nil {
+		return fmt.Errorf("store: clear grants: %w", err)
+	}
+	if createdBy == "" {
+		createdBy = "admin"
+	}
+	for _, pattern := range patterns {
+		pattern = strings.ToLower(strings.TrimSpace(pattern))
+		if pattern == "" {
+			return invalidf("store: grant pattern is empty")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_domain_grants (agent_id, domain_pattern, created_at, created_by)
+			VALUES (?, ?, ?, ?)`, agentID, pattern, formatTime(now), createdBy); err != nil {
+			return fmt.Errorf("store: insert grant %q: %w", pattern, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit grants: %w", err)
+	}
+	return nil
 }

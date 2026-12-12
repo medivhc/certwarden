@@ -1,0 +1,217 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/medivhc/certwarden/internal/api"
+	"github.com/medivhc/certwarden/internal/auth"
+	"github.com/medivhc/certwarden/internal/certrepo"
+	"github.com/medivhc/certwarden/internal/config"
+	"github.com/medivhc/certwarden/internal/cryptox"
+	"github.com/medivhc/certwarden/internal/distribution"
+	"github.com/medivhc/certwarden/internal/health"
+	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/telemetry"
+)
+
+// runServe starts the network distribution plane and the local admin socket.
+// ACME issuance/renewal orchestration is intentionally not started here yet;
+// the offline `drill` command exercises those code paths today.
+func runServeWithConfig(configPath, masterKeyPath string) error {
+	cfg, err := config.LoadServer(configPath)
+	if err != nil {
+		return err
+	}
+	logger := telemetry.NewLogger("info", "json")
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return fmt.Errorf("serve: create data directory: %w", err)
+	}
+	dbPath := filepath.Join(cfg.DataDir, "certwarden.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := st.Migrate(context.Background()); err != nil {
+		return err
+	}
+	path := masterKeyPath
+	if path == "" {
+		path = os.Getenv("CERTWARDEN_MASTER_KEY_FILE")
+	}
+	if path == "" {
+		path = filepath.Join(cfg.DataDir, "master.key")
+	}
+	master, generated, err := loadOrCreateMasterKey(path)
+	if err != nil {
+		return err
+	}
+	if generated {
+		logger.Warn("generated a new master key; back it up separately from the data directory", "path", path)
+	}
+	keyring, err := auth.LoadOrCreateKeyring(filepath.Join(cfg.DataDir, "token-signing"))
+	if err != nil {
+		return err
+	}
+	tokenTTL, err := config.ParseDuration(cfg.Distribution.TokenTTL, "distribution.token_ttl")
+	if err != nil {
+		return err
+	}
+	refreshTTL, err := config.ParseDuration(cfg.Distribution.RefreshTTL, "distribution.refresh_ttl")
+	if err != nil {
+		return err
+	}
+	enrollTTL, err := config.ParseDuration(cfg.Distribution.EnrollTTL, "distribution.enroll_ttl")
+	if err != nil {
+		return err
+	}
+	skew, err := config.ParseDuration(cfg.Distribution.RequestSignatureSkew, "distribution.request_signature_skew")
+	if err != nil {
+		return err
+	}
+	tokens := auth.NewService(st, keyring, tokenTTL, skew)
+	repo := certrepo.NewService(st, master, cfg.DataDir)
+	dist := distribution.New(st, repo, tokens, distribution.Options{
+		RefreshTTL:     refreshTTL,
+		EncryptBundles: cfg.Distribution.EncryptBundles,
+	})
+	metrics := telemetry.NewMetrics()
+	checker := health.NewChecker(
+		health.StorePing(st),
+		health.FileReadable("master_key", path, os.ReadFile),
+		health.Check{
+			Name:     "token_signing_key",
+			Critical: true,
+			Check: func(context.Context) error {
+				if _, _, err := keyring.ActiveSigningKey(context.Background()); err != nil {
+					return err
+				}
+				return nil
+			},
+		},
+	)
+	agentAPI := api.NewAgentAPI(tokens, dist, dist, dist)
+	agentAPI.SetAgents(st, time.Now)
+	agentAPI.SetMonitoring(checker, metrics)
+	adminAPI := api.NewAdminAPI(st)
+	adminAPI.SetTokens(tokens, enrollTTL)
+	adminAPI.Version = version
+	adminAPI.Started = time.Now().UTC()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	httpServer := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           agentAPI.Routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	if cfg.TLS.CertFile != "" {
+		minVersion := uint16(tls.VersionTLS13)
+		if cfg.TLS.MinVersion == "1.2" {
+			minVersion = tls.VersionTLS12
+		}
+		httpServer.TLSConfig = &tls.Config{MinVersion: minVersion}
+	}
+	adminServer, adminListener, err := startAdminSocket(cfg.AdminSocket, adminAPI.Routes())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = adminListener.Close()
+		_ = os.Remove(cfg.AdminSocket)
+	}()
+
+	errCh := make(chan error, 2)
+	go func() {
+		logger.Info("agent API listening", "addr", cfg.Listen, "tls", cfg.TLS.CertFile != "", "data_dir", cfg.DataDir)
+		var err error
+		if cfg.TLS.CertFile != "" {
+			err = httpServer.ListenAndServeTLS(cfg.TLS.CertFile, cfg.TLS.KeyFile)
+		} else {
+			err = httpServer.ListenAndServe()
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+	go func() {
+		logger.Info("admin socket listening", "path", cfg.AdminSocket)
+		if err := adminServer.Serve(adminListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		logger.Info("shutting down", "reason", ctx.Err())
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+	_ = adminServer.Shutdown(shutdownCtx)
+	return nil
+}
+
+func startAdminSocket(path string, handler http.Handler) (*http.Server, net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, nil, fmt.Errorf("serve: create admin socket directory: %w", err)
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, nil, fmt.Errorf("serve: admin socket path %s already exists and is not a socket", path)
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, nil, fmt.Errorf("serve: remove stale admin socket: %w", err)
+		}
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("serve: listen admin socket: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, nil, fmt.Errorf("serve: chmod admin socket: %w", err)
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	return server, listener, nil
+}
+
+func loadOrCreateMasterKey(path string) (*cryptox.MasterKey, bool, error) {
+	key, err := cryptox.LoadMasterKey(path)
+	if err == nil {
+		return key, false, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, false, fmt.Errorf("serve: load master key: %w", err)
+	}
+	raw := make([]byte, cryptox.MasterKeySize)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, false, fmt.Errorf("serve: generate master key: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, false, fmt.Errorf("serve: create master key directory: %w", err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return nil, false, fmt.Errorf("serve: write master key: %w", err)
+	}
+	key, err = cryptox.LoadMasterKey(path)
+	if err != nil {
+		return nil, false, fmt.Errorf("serve: reload master key: %w", err)
+	}
+	return key, true, nil
+}

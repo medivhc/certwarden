@@ -3,8 +3,6 @@
 // variable names are accepted.
 package config
 
-import "github.com/medivhc/certwarden/internal/errs"
-
 // ServerConfig mirrors /etc/certwarden/server.yaml in docs/DESIGN.md §4.2.
 type ServerConfig struct {
 	Listen       string             `yaml:"listen"`
@@ -161,25 +159,4 @@ type HookConfig struct {
 	Timeout string   `yaml:"timeout"`
 	On      []string `yaml:"on"`
 	Shell   bool     `yaml:"shell"`
-}
-
-// LoadServer reads and validates a server configuration file.
-func LoadServer(path string) (*ServerConfig, error) {
-	return nil, errs.ErrNotImplemented
-}
-
-// Validate checks required fields, secret-source rules, and production safety
-// constraints.
-func (c *ServerConfig) Validate() error {
-	return errs.ErrNotImplemented
-}
-
-// LoadAgent reads and validates an agent configuration file.
-func LoadAgent(path string) (*AgentConfig, error) {
-	return nil, errs.ErrNotImplemented
-}
-
-// Validate checks required fields and safety constraints.
-func (c *AgentConfig) Validate() error {
-	return errs.ErrNotImplemented
 }

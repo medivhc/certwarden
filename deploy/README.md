@@ -2,12 +2,14 @@
 
 本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
 
-> **实现状态**：`serve`、`warden-agent` 仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 已实现。请以 release notes 为准，先在 staging 跑通。
+> **实现状态**：`serve`、`warden-agent` 业务命令仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个二进制的 `version`/`help` 已实现。请以 release notes 为准，先在 staging 跑通。
 
 ```text
 deploy/
 ├── install.sh                # 安装/升级/回滚/doctor
 ├── drill.sh                  # 一键部署 + 签发/续期/恢复全链路演练
+├── recovery-drill.sh         # 一条命令重演备份 -> 恢复 -> 校验
+├── release.sh                # 版本化发布包 + SHA256SUMS + MANIFEST
 ├── caddy/
 │   └── certwarden.caddy      # 反代片段模板
 ├── docker/
@@ -196,22 +198,45 @@ deploy/drill.sh --stage /var/tmp/cw-drill --json
 
 drill 使用本地临时 CA，验证真实的 `certrepo`、`renewal`、`backup`、`recovery` 路径；不访问公网 ACME。完整说明见 `docs/DEPLOY.md` §6.6。
 
+恢复演练可以单独重演：
+
+```bash
+# 种子数据 -> 备份 -> restore-drill -> 独立 verify
+deploy/recovery-drill.sh --json
+deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
+
+# 使用已安装二进制
+WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
+```
+
+该脚本不需要 root/ACME/DNS，验证真实 `backup`、`restore-drill`、`recovery.Verify` 路径；生产定时演练仍使用 §1 的 `certwarden-restore-drill.sh`。
+
 ## 4. 告警自检
 
-`alert-test` 会同步发送一条合成事件，直接暴露 webhook 的鉴权、网络和格式问题：
+`alert-test` 会同步发送一条或多条合成事件，直接暴露 webhook 的鉴权、网络和格式问题：
 
 ```bash
 # 只打印 payload，不发请求
 warden-server alert-test --dry-run
 
+# 查看与 RUNBOOK §6 对应的四类故障场景
+warden-server alert-test --list-scenarios
+warden-server alert-test --dry-run --scenario disk-full --domain drill.example
+
 # 发送到 ntfy / 自建网关
 warden-server alert-test \
   --url https://ntfy.example.com/certwarden \
   --header 'Authorization: Bearer tk_...' \
-  --days-left 5
+  --scenario clock-skew --days-left 5
+
+# 告警风暴/接收端压力
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario renewal-storm --repeat 20 --concurrency 4
 ```
 
-生产配置仍使用 `server.yaml` 的 `alerts` 段；字段和 payload 见 `docs/DEPLOY.md` 第 5 章。
+生产配置仍使用 `server.yaml` 的 `alerts` 段；字段和 payload 见 `docs/DEPLOY.md` 第 5 章，
+四类故障的可复现步骤与预期输出见 `docs/RUNBOOK.md` §6。`make alert-scenarios` 会一次验证所有 preset
+和并发投递。
 
 ## 4.1 Prometheus 规则
 
@@ -219,7 +244,7 @@ warden-server alert-test \
 promtool check rules deploy/prometheus/certwarden.rules.yaml
 ```
 
-抓取 `/metrics`、blackbox `/readyz`、指标清单、告警说明和 Alertmanager 路由示例见 [`prometheus/README.md`](prometheus/README.md)。`make prometheus-check` 会在本机有 `promtool` 时校验规则。
+抓取 `/metrics`、blackbox `/readyz`、指标清单、告警说明和 Alertmanager 路由示例见 [`prometheus/README.md`](prometheus/README.md)。`make prometheus-verify` 会先跑指标/规则契约测试，再在本机有 `promtool` 时校验规则语法。
 
 ## 5. 升级检查与发布
 
@@ -229,9 +254,24 @@ make deploy-check          # 完整门禁：安装器 + drill + Prometheus 规�
 make install-test          # 安装器 staging 端到端（无需 root）
 make product-drill         # 部署 + 签发/续期/备份/恢复全链路
 make prometheus-check      # promtool 规则校验（自动下载固定版本）
+make recovery-drill        # 一条命令重演恢复演练
+make alert-scenarios       # alert-test 全部场景 preset + 并发风暴投递
+make p8-acceptance         # P8 验收：版本/演练/告警/发布包/staging 安装
+make e2e-acceptance        # P10 一键端到端验收 + JSON/Markdown 报告
+make prometheus-verify     # 指标/规则契约测试 + promtool 语法校验
+make clean-install-smoke   # 发布包在 env -i 干净环境安装冒烟
+make release               # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
 make build                 # bin/warden-server、bin/warden-agent
-docker build --build-arg VERSION=$(git describe --tags --always) -t certwarden:$(git describe --tags --always) .
+docker build --build-arg VERSION=$(cat VERSION) -t certwarden:$(cat VERSION) .
 
 # 生产升级（自动预备份、verify 门禁、失败自动回滚）
 sudo deploy/install.sh upgrade --binary bin/warden-server
+
+# 回滚
+sudo deploy/install.sh rollback
 ```
+
+版本号唯一来源是根目录 `VERSION`（当前 1.0 候选 `v1.0.0-rc.1`），变更记录见 [`../CHANGELOG.md`](../CHANGELOG.md)；新手上线按
+[`../docs/DEPLOY.md` §7](../docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的 P8 检查单执行，
+一键回归见 [`../docs/E2E-ACCEPTANCE.md`](../docs/E2E-ACCEPTANCE.md)。
+发布包内容、校验、从发布包升级/回滚以及发布检查清单见 [`../docs/RELEASE.md`](../docs/RELEASE.md)；日常 on-call 命令见 [`../docs/RUNBOOK.md`](../docs/RUNBOOK.md)。

@@ -63,6 +63,9 @@ type Options struct {
 	Domain string
 	// Keep preserves an automatically created work directory.
 	Keep bool
+	// OnStep, when set, is called after each lifecycle step finishes. It is
+	// used by the CLI to stream progress without changing the JSON report.
+	OnStep func(Step)
 	// Logger receives scheduler diagnostics. Nil discards them.
 	Logger *slog.Logger
 }
@@ -160,6 +163,9 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", name, err))
 		}
 		report.Steps = append(report.Steps, entry)
+		if opts.OnStep != nil {
+			opts.OnStep(entry)
+		}
 		return err
 	}
 

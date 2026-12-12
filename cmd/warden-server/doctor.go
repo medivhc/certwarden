@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/cliui"
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/recovery"
 )
@@ -65,17 +65,27 @@ func (r *doctorReport) fail(name, format string, args ...any) {
 // It exits non-zero when any check fails so it can gate upgrades and CI smoke
 // tests.
 func runDoctor(args []string) error {
-	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	return runDoctorUI(defaultUI(), args)
+}
+
+func runDoctorUI(ui *cliui.UI, args []string) error {
+	fs := newFlagSet(ui, "doctor")
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")
 	masterKey := fs.String("master-key", "/etc/certwarden/master.key", "master key file used to decrypt certificate private keys")
 	configPath := fs.String("config", "", "optional server.yaml to inspect")
 	backupDir := fs.String("backup-dir", "/var/backups/certwarden", "backup directory to inspect (empty string disables the check)")
 	allowExpired := fs.Bool("allow-expired", false, "treat expired certificates as warnings")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
-	if err := fs.Parse(args); err != nil {
-		return err
+	if err := cliui.Parse(fs, args); err != nil {
+		return commandParseError("doctor", err)
+	}
+	if fs.NArg() > 0 {
+		return unexpectedArgs("doctor", fs.Args())
 	}
 
+	if !*jsonOut {
+		ui.Stepf("doctor: checking installation under %s", *dataDir)
+	}
 	report := collectDoctor(doctorOptions{
 		DataDir:      *dataDir,
 		MasterKey:    *masterKey,
@@ -84,14 +94,14 @@ func runDoctor(args []string) error {
 		AllowExpired: *allowExpired,
 	})
 	if *jsonOut {
-		if err := writeJSON(report); err != nil {
+		if err := writeJSON(ui.Out, report); err != nil {
 			return err
 		}
 	} else {
-		printDoctorReport(report)
+		printDoctorReport(ui, report)
 	}
 	if !report.OK {
-		return errors.New("doctor: one or more checks failed")
+		return withHint(errors.New("doctor: one or more checks failed"), "fix the [FAIL] rows above; [WARN] rows are advisory")
 	}
 	return nil
 }
@@ -324,19 +334,34 @@ func firstOr(values []string, fallback string) string {
 	return fallback
 }
 
-func printDoctorReport(report *doctorReport) {
-	fmt.Println("warden-server doctor")
+func printDoctorReport(ui *cliui.UI, report *doctorReport) {
+	ui.Printf("warden-server doctor %s\n", version)
+	passed, warned, failed := 0, 0, 0
 	for _, check := range report.Checks {
-		label := strings.ToUpper(check.Status)
-		if check.Detail == "" {
-			fmt.Printf("  [%s] %s\n", label, check.Name)
-			continue
+		switch check.Status {
+		case doctorPass:
+			passed++
+			ui.Checkf(cliui.StatusPass, check.Name, "%s", check.Detail)
+		case doctorWarn:
+			warned++
+			ui.Checkf(cliui.StatusWarn, check.Name, "%s", check.Detail)
+		case doctorFail:
+			failed++
+			ui.Checkf(cliui.StatusFail, check.Name, "%s", check.Detail)
+		default:
+			ui.Checkf(cliui.StatusInfo, check.Name, "%s", check.Detail)
 		}
-		fmt.Printf("  [%s] %s: %s\n", label, check.Name, check.Detail)
+	}
+	summary := fmt.Sprintf("%d passed", passed)
+	if warned > 0 {
+		summary += fmt.Sprintf(", %d %s", warned, cliui.Plural(warned, "warning", "warnings"))
+	}
+	if failed > 0 {
+		summary += fmt.Sprintf(", %d failed", failed)
 	}
 	if report.OK {
-		fmt.Println("doctor: OK")
+		ui.Printf("doctor: %s (%s)\n", ui.Green("OK"), summary)
 		return
 	}
-	fmt.Println("doctor: FAILED")
+	ui.Printf("doctor: %s (%s)\n", ui.Red("FAILED"), summary)
 }

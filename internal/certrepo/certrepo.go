@@ -3,32 +3,27 @@
 package certrepo
 
 import (
-	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
-	"golang.org/x/net/idna"
-
 	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/auth"
+	"github.com/medivhc/certwarden/internal/certutil"
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
@@ -503,51 +498,19 @@ func syncDir(path string) error {
 }
 
 func normalizeNames(names []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(names))
-	out := make([]string, 0, len(names))
-	for _, raw := range names {
-		name := normalizeName(raw)
-		if name == "" {
-			return nil, errors.New("certrepo: empty domain name")
-		}
-		if strings.Contains(name, "..") || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
-			return nil, fmt.Errorf("certrepo: invalid domain %q", raw)
-		}
-		if strings.Contains(name, "*") {
-			if !strings.HasPrefix(name, "*.") || strings.Count(name, "*") != 1 || strings.TrimPrefix(name, "*.") == "" {
-				return nil, fmt.Errorf("certrepo: invalid wildcard %q", raw)
-			}
-		}
-		if !isASCII(name) {
-			ascii, err := idna.ToASCII(name)
-			if err != nil {
-				return nil, fmt.Errorf("certrepo: invalid domain %q: %v", raw, err)
-			}
-			name = normalizeName(ascii)
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
-	}
-	if len(out) == 0 {
-		return nil, errors.New("certrepo: no domain names requested")
+	out, err := certutil.NormalizeNames(names)
+	if err != nil {
+		return nil, fmt.Errorf("certrepo: %w", err)
 	}
 	return out, nil
 }
 
 func normalizeName(name string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	return certutil.NormalizeName(name)
 }
 
 func containsName(names []string, want string) bool {
-	for _, name := range names {
-		if name == want {
-			return true
-		}
-	}
-	return false
+	return certutil.ContainsName(names, want)
 }
 
 func validateKeyType(keyType protocol.KeyType, leaf *x509.Certificate) error {
@@ -571,15 +534,6 @@ func validateKeyType(keyType protocol.KeyType, leaf *x509.Certificate) error {
 		return fmt.Errorf("certrepo: unsupported key type %q", keyType)
 	}
 	return nil
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
 }
 
 func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x509.Certificate, []byte, error) {
@@ -621,94 +575,45 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 }
 
 func parseLeaf(certPEM []byte) (*x509.Certificate, error) {
-	block, _ := pem.Decode(certPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil, errors.New("certrepo: leaf is not a PEM certificate")
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
+	leaf, err := certutil.ParseLeaf(certPEM)
 	if err != nil {
-		return nil, fmt.Errorf("certrepo: parse leaf: %w", err)
+		return nil, fmt.Errorf("certrepo: %w", err)
 	}
 	return leaf, nil
 }
 
 func parseChain(chainPEM []byte) ([]*x509.Certificate, error) {
-	var certs []*x509.Certificate
-	rest := chainPEM
-	for {
-		block, remaining := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = remaining
-		if block.Type != "CERTIFICATE" {
-			continue
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("certrepo: parse chain: %w", err)
-		}
-		certs = append(certs, cert)
-	}
-	if len(certs) == 0 {
-		return nil, errors.New("certrepo: chain contains no certificates")
+	certs, err := certutil.ParseChain(chainPEM)
+	if err != nil {
+		return nil, fmt.Errorf("certrepo: %w", err)
 	}
 	return certs, nil
 }
 
 func parsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
-	block, _ := pem.Decode(privateKeyPEM)
-	if block == nil {
-		return nil, errors.New("certrepo: private key is not PEM")
+	key, err := certutil.ParsePrivateKey(privateKeyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("certrepo: %w", err)
 	}
-	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		return key, nil
-	}
-	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return key, nil
-	}
-	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return key, nil
-	}
-	return nil, errors.New("certrepo: unsupported private key encoding")
+	return key, nil
 }
 
 func matchPrivateKey(privateKey crypto.PrivateKey, leaf *x509.Certificate) error {
-	signer, ok := privateKey.(crypto.Signer)
-	if !ok {
-		return errors.New("certrepo: private key does not implement crypto.Signer")
-	}
-	keyDER, err := x509.MarshalPKIXPublicKey(signer.Public())
-	if err != nil {
-		return fmt.Errorf("certrepo: marshal private key public half: %w", err)
-	}
-	certDER, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
-	if err != nil {
-		return fmt.Errorf("certrepo: marshal certificate public key: %w", err)
-	}
-	if !bytes.Equal(keyDER, certDER) {
-		return errors.New("certrepo: private key does not match leaf certificate")
+	if err := certutil.MatchPrivateKey(privateKey, leaf); err != nil {
+		return fmt.Errorf("certrepo: %w", err)
 	}
 	return nil
 }
 
 func matchNames(leaf *x509.Certificate, requested []string) error {
-	want := append([]string(nil), requested...)
-	got := append([]string(nil), leaf.DNSNames...)
-	for i := range got {
-		got[i] = normalizeName(got[i])
-	}
-	sort.Strings(want)
-	sort.Strings(got)
-	if strings.Join(want, "\x00") != strings.Join(got, "\x00") {
-		return fmt.Errorf("certrepo: SAN mismatch: requested %v, got %v", want, got)
+	if err := certutil.MatchNames(leaf, requested, certutil.MatchOptions{NormalizeLeafNames: true}); err != nil {
+		return fmt.Errorf("certrepo: %w", err)
 	}
 	return nil
 }
 
 func fingerprint(leaf *x509.Certificate) string {
-	sum := sha256.Sum256(leaf.Raw)
-	return hex.EncodeToString(sum[:])
+	return certutil.Fingerprint(leaf)
 }
 
 func formatSerial(leaf *x509.Certificate) string {

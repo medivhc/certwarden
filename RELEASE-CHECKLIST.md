@@ -1,0 +1,272 @@
+# certwarden 发布前检查清单
+
+本清单用于每次正式发布（tag + 发布包）前的最终门禁。请在**干净工作树**、**目标 commit** 上逐项执行，
+并把命令输出、CI URL 或制品哈希记录到发布记录中。任一项未通过时不得发布；确需例外时，必须由发布负责人
+和复核人共同记录风险、影响范围与回滚方案。
+
+> 详细背景：版本与产物见 [`docs/RELEASE.md`](docs/RELEASE.md)，一键验收见
+> [`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md)，上线验收见
+> [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单)，命令与退出码见
+> [`docs/CLI.md`](docs/CLI.md)，on-call 处置见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+>
+> 当前版本为 **1.0 候选 `v1.0.0-rc.1`**：本清单全部通过只表示 rc 可发布；正式 `v1.0.0`
+> 还需完成真实 ACME/DNS staging 验收并单独更新 `VERSION` 与 `CHANGELOG.md`。
+
+## 发布元数据
+
+| 项目 | 记录 |
+|---|---|
+| 版本（`VERSION`） | `v____.__.__` |
+| 目标 commit | `____________` |
+| 发布分支 / tag | `____________` |
+| 发布负责人 | `____________` |
+| 复核人 | `____________` |
+| 发布日期（UTC） | `YYYY-MM-DDTHH:MM:SSZ` |
+| 验收环境 | `staging / production-like` |
+| 已知限制摘要 | `____________` |
+
+---
+
+## 0. 发布决策与冻结
+
+- [ ] 发布范围已确认：本版本包含的功能、修复与不包含项已写入 `CHANGELOG.md`。
+- [ ] 1.0 候选范围已冻结：`VERSION` 为 `v1.0.0-rc.N` 或 `v1.0.0`，且本清单新门禁全部通过。
+- [ ] `VERSION` 使用 `vMAJOR.MINOR.PATCH`（预发布可带 `-rc.N`），且与 `CHANGELOG.md` 的
+      `## [<version>]` 段一致。
+- [ ] 已确认本次是否包含 schema 迁移、配置变更、systemd/Caddy 资产变更或 CLI 行为变更。
+- [ ] 已知限制已记录：当前 `serve`、`warden-agent` 业务命令仍为骨架；真实公网 ACME/DNS 是否已在
+      staging 完成验收。
+- [ ] 发布窗口、值守人和回滚决策人已确定；发布期间冻结无关合并。
+- [ ] 工作树干净：`git status --porcelain` 无输出，`git rev-parse HEAD` 与目标 commit 一致。
+
+## 1. 代码与质量门禁
+
+在仓库根目录执行：
+
+```bash
+git status --short
+make fmt-check
+make vet
+make test
+make race          # 建议在 CI 或发布机上执行；至少覆盖本次改动包
+make check
+```
+
+- [ ] `git status --short` 无输出（发布包不得包含未提交改动）。
+- [ ] `make fmt-check` 通过（`gofmt` 无差异）。
+- [ ] `make vet` 通过。
+- [ ] `make test` 通过（包含仓库级发布契约测试）。
+- [ ] `make race` 通过，或已记录 CI 的 race 任务通过链接。
+- [ ] `make check`（fmt + vet + test）通过。
+- [ ] 新增/修改代码有确定性测试；错误路径有非零退出码断言。
+- [ ] 没有提交密钥、token、真实域名凭据、`deploy/secrets/` 内容或渲染后的 `server.yaml`/`agent.yaml`。
+
+证据：
+
+```text
+CI run: ______________________________
+失败/跳过项与原因: ______________________________
+```
+
+## 2. CLI UX 门禁（P9）
+
+```bash
+make cli-ux-smoke
+```
+
+该目标会构建两个二进制并检查帮助分组、命令建议、可操作错误提示、退出码、`--quiet`、颜色开关以及
+stdout/JSON 与 stderr 的分离。逐项确认：
+
+- [ ] `make cli-ux-smoke` 通过。
+- [ ] `warden-server help` 与 `warden-agent help` 按功能分组，包含全局选项和退出码说明。
+- [ ] `warden-server help backup`、`warden-server backup -h`、`warden-agent help run` 均以 `0` 退出，
+      并显示 usage、flags、示例或骨架说明。
+- [ ] 拼写错误命令返回 `2`，stderr 给出 `did you mean ...?` 和 `hint:`，stdout 不输出帮助正文。
+- [ ] 缺少必填 flag 返回 `2`，stderr 说明缺少什么并给出下一步命令。
+- [ ] 未知 flag 返回 `2`，提示指向 `help <command>`，stdout 不被 usage 污染。
+- [ ] `--quiet`/`-q` 抑制进度，但仍输出结果与错误；`--no-color`、`NO_COLOR=1` 关闭 ANSI 颜色，
+      `CERTWARDEN_COLOR=always` 可强制颜色。
+- [ ] `--json` 或 `--dry-run` 的 stdout 是单一合法 JSON；进度、警告、错误只出现在 stderr。
+- [ ] 长命令（`drill`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`migrate`）的进度
+      使用 `==>` / `[ok]` / `[PASS]` / `[WARN]` / `[FAIL]`，失败时能直接定位步骤。
+- [ ] 记录一段代表性的 `help`、错误和进度输出到发布记录（便于回归对比）。
+
+证据：
+
+```text
+cli-ux smoke: PASS / FAIL
+代表性输出: ______________________________
+```
+
+## 3. 功能验收
+
+```bash
+make install-test
+make product-drill
+make recovery-drill
+make p8-acceptance
+make e2e-acceptance
+make prometheus-verify
+make clean-install-smoke
+```
+
+- [ ] `make install-test` 通过：安装器在 staging 目录完成安装、自检与清理。
+- [ ] `make product-drill` 通过：安装 → 本地 CA 签发 → 续期 → 备份 → 恢复 → 校验全链路。
+- [ ] `make recovery-drill` 通过：真实备份 → 第二目录恢复 → 独立 `verify`。
+- [ ] `make p8-acceptance` 通过：版本一致性、全链路 drill、告警投递、发布包校验和、staging 安装。
+- [ ] `make e2e-acceptance` 通过：一条命令完成安装 → 签发 → 续期 → 备份 → 恢复 → 独立校验，
+      并生成 `e2e-report.json` / `e2e-report.md`（`ok: true`）。
+- [ ] `make prometheus-verify` 通过：指标/规则契约测试必跑；有 `promtool` 时规则语法也通过。
+      `make prometheus-check` 是等价别名，可沿用旧流程。
+- [ ] `make clean-install-smoke` 通过：发布包在 `env -i` 干净环境、隔离 `CERTWARDEN_ROOT` 下完成安装、
+      `doctor` 与版本校验，不依赖仓库源码。
+- [ ] `warden-server doctor` 在 staging 通过（仅允许已记录的 `[WARN]`）。
+- [ ] `warden-server verify` 在 staging 通过，master key、证书、私钥、SAN、链、有效期均正确。
+- [ ] 如本版本涉及真实 ACME/DNS：已在 staging 用真实域名完成一次申请、续期、分发与撤销/清理，
+      并在 [`docs/DEPLOY.md` §7](docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的验收记录表中签字。
+- [ ] 告警链路已验证：`warden-server alert-test --url ...` 成功，接收端收到预期 JSON。
+
+证据：
+
+```text
+install-test: ______________________________
+product-drill: ______________________________
+recovery-drill: ______________________________
+p8-acceptance: ______________________________
+e2e-acceptance report: ______________________________
+prometheus-verify: ______________________________
+clean-install-smoke: ______________________________
+doctor/verify: ______________________________
+```
+
+## 4. 发布产物
+
+确认工作树干净后执行：
+
+```bash
+make release
+cd dist
+sha256sum -c SHA256SUMS
+cat MANIFEST.json
+```
+
+- [ ] `make release` 成功，版本默认来自 `VERSION`，未使用 `--allow-dirty` 或临时覆盖版本。
+- [ ] 产物齐全：linux/amd64、linux/arm64、source archive（干净树时）、`SHA256SUMS`、`MANIFEST.json`。
+- [ ] `sha256sum -c SHA256SUMS` 全部 `OK`。
+- [ ] `MANIFEST.json` 的 `version`、`commit`、`built_at`、`go_version`、`dirty=false` 与本次发布一致。
+- [ ] 解包后包内 `VERSION` 与 `CHANGELOG.md` 存在且版本一致。
+- [ ] `./bin/warden-server version` 与 `./bin/warden-agent version` 均输出发布版本。
+- [ ] 包内包含 `deploy/`、`docs/`、`dashboard/`、`README.md`、`VERSION`、`CHANGELOG.md`、
+      `MANIFEST.json`、`go.mod`、`go.sum`，且没有 `deploy/secrets/` 实际凭据。
+- [ ] 发布包已归档到制品库，同时上传 `SHA256SUMS` 与 `MANIFEST.json`；如使用签名，已记录
+      cosign/minisign 验证结果。
+- [ ] 记录了每个制品的 SHA-256 和字节数。
+
+证据：
+
+```text
+dist 路径: ______________________________
+SHA256SUMS: ______________________________
+MANIFEST commit: ______________________________
+```
+
+## 5. 安装、升级与回滚演练
+
+在 staging 使用**发布包**（不是源码目录）执行：
+
+```bash
+tar -xzf certwarden-<version>-linux-amd64.tar.gz
+cd certwarden-<version>-linux-amd64
+sudo deploy/install.sh install --domain warden.staging.example --binary bin/warden-server
+sudo deploy/install.sh doctor
+sudo deploy/install.sh upgrade --binary bin/warden-server --health-url https://warden.staging.example/healthz
+sudo deploy/install.sh rollback
+```
+
+- [ ] 发布包 `install.sh install` 成功；master key 与已有配置未被覆盖。
+- [ ] `make clean-install-smoke` 已在干净环境（`env -i`、隔离 `CERTWARDEN_ROOT`）验证同一发布包。
+- [ ] `install.sh doctor` 与 `warden-server doctor` 通过。
+- [ ] `install.sh upgrade` 在升级前生成备份，`verify` 门禁通过；失败时能自动回滚。
+- [ ] `install.sh rollback` 能切回上一版本，服务重启后 `version`、`doctor`、`verify` 正常。
+- [ ] 如需真实恢复：`warden-server restore --backup pre-upgrade-<UTC>.tar.gz --data-dir DIR
+      --master-key FILE --force` 成功，且恢复后 `verify` 通过。
+- [ ] 记录了升级前备份路径、版本指针（`*.current`/`*.previous`）和回滚耗时。
+
+证据：
+
+```text
+install: ______________________________
+upgrade: ______________________________
+rollback: ______________________________
+restore: ______________________________
+```
+
+## 6. 文档与沟通
+
+- [ ] `README.md`：实现状态、构建/发布入口、文档索引已更新。
+- [ ] `CHANGELOG.md`：`Added` / `Changed` / `Fixed` / `Notes` 写清用户可见变更与已知限制。
+- [ ] `docs/CLI.md`：新增/变更命令、flag、退出码、输出约定、示例已更新。
+- [ ] `docs/RELEASE.md`：版本、产物、升级/回滚流程与本清单链接已更新。
+- [ ] `docs/E2E-ACCEPTANCE.md`：一键验收用法、报告字段与通过标准已更新。
+- [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
+- [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
+- [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
+- [ ] 发布说明已准备：亮点、升级注意事项、破坏性变更、已知限制、回滚方式、支持联系人。
+- [ ] 如涉及 CLI 输出变化，已通知依赖文本解析的自动化维护者，或确认其使用 `--json`。
+
+## 7. 安全与凭据
+
+- [ ] 发布包和源码归档中没有 master key、ACME 账号私钥、token 签名密钥、webhook token、
+      `deploy/secrets/` 实际内容或渲染后的 `server.yaml`/`agent.yaml`。
+- [ ] 仓库历史中未新增密钥文件；如有误提交，已按事故流程轮换并清理。
+- [ ] master key 已离线双份保管，权限 `0600`，与备份分开存放。
+- [ ] 生产目录、备份目录、配置和密钥权限符合 `doctor` 要求（无 world-writable）。
+- [ ] 发布制品通过 SHA-256 校验；对外分发建议使用 cosign/minisign 签名并记录公钥指纹。
+- [ ] 发布涉及的 webhook、API token、DNS 凭据已确认有效期与轮换计划。
+- [ ] 回滚包与回滚步骤不依赖本次发布的新凭据。
+
+## 8. 可观测性与回滚准备
+
+- [ ] Prometheus 已抓取 `/metrics`，`certwarden.rules.yaml` 已加载，告警路由已通知到值守人。
+- [ ] 到期看板已更新并可访问（如启用）。
+- [ ] 最近一次备份在 24 小时内，且 `restore-drill` 最近一次通过。
+- [ ] 上一版本二进制、发布包和升级前备份均可获取。
+- [ ] 已确认 schema 迁移是否向后兼容；不兼容时已准备恢复升级前备份的步骤。
+- [ ] 回滚决策人、on-call 联系人和事故通道已确认。
+- [ ] 发布后 30 分钟内有人值守，检查 `/healthz`、`/metrics`、日志和首轮续期/备份任务。
+
+## 9. 发布签字
+
+| 角色 | 姓名 | 结论 | 证据（CI/命令/文件） | 日期（UTC） |
+|---|---|---|---|---|
+| 发布负责人 | | 通过 / 拒绝 | | |
+| 复核人 | | 通过 / 拒绝 | | |
+| 运维/on-call | | 已知悉 / 未确认 | | |
+| 安全复核（如需要） | | 通过 / 拒绝 | | |
+
+最终确认：
+
+- [ ] 以上所有必选项已勾选，证据已归档。
+- [ ] 例外项已记录风险、影响范围、补偿措施和回滚方案，并由发布负责人与复核人共同签字。
+- [ ] 发布 tag 指向已验证的 commit，发布包哈希与 `MANIFEST.json` 已归档。
+- [ ] 发布完成公告已发送，包含版本、产物位置、升级方式、已知限制和回滚方式。
+
+---
+
+## 附：一键门禁速查
+
+```bash
+# 代码质量 + CLI 体验
+make fmt-check vet test cli-ux-smoke
+
+# 功能与发布验收
+make install-test product-drill recovery-drill p8-acceptance e2e-acceptance
+make prometheus-verify clean-install-smoke
+
+# 构建并校验发布包
+make release
+cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
+```
+
+如任一命令失败：停止发布，记录失败输出，修复后从对应章节重新执行；不要用 `--allow-dirty`、
+`--skip-tests` 或手工跳过检查来“通过”发布门禁。

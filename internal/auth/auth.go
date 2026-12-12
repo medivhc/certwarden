@@ -6,12 +6,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
+	"sync"
 	"time"
 
-	"github.com/medivhc/certwarden/internal/errs"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
-	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
 // Claims is the EdDSA access-token payload.
@@ -47,6 +46,9 @@ type Service struct {
 	accessTTL time.Duration
 	clockSkew time.Duration
 	now       func() time.Time
+
+	mu     sync.Mutex
+	nonces map[string]time.Time
 }
 
 // NewService constructs a TokenService.
@@ -60,27 +62,5 @@ func NewService(s store.Store, keys SigningKeySource, accessTTL, clockSkew time.
 	}
 }
 
-// IssueAccess implements TokenService.
-func (s *Service) IssueAccess(agent *model.Agent, now time.Time) (string, time.Time, error) {
-	return "", time.Time{}, errs.ErrNotImplemented
-}
-
-// VerifyAccess implements TokenService.
-func (s *Service) VerifyAccess(token string, now time.Time) (*Claims, error) {
-	return nil, errs.ErrNotImplemented
-}
-
-// NewOpaqueToken implements TokenService.
-func (s *Service) NewOpaqueToken(agentID, kind, familyID string, ttl time.Duration) (string, []byte, error) {
-	return "", nil, errs.ErrNotImplemented
-}
-
-// VerifyRequestSignature implements TokenService.
-func (s *Service) VerifyRequestSignature(agent *model.Agent, r *http.Request, body []byte, now time.Time) error {
-	return errs.ErrNotImplemented
-}
-
-// Refresh rotates a refresh token and returns a new token pair.
-func (s *Service) Refresh(ctx context.Context, refreshToken string, now time.Time) (*protocol.RefreshResponse, error) {
-	return nil, errs.ErrNotImplemented
-}
+// IssueAccess, VerifyAccess, NewOpaqueToken, VerifyRequestSignature, and
+// Refresh are implemented in service.go.

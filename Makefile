@@ -1,9 +1,11 @@
 GO ?= go
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# VERSION is the single source of truth for build/release versions. Override
+# explicitly with `make VERSION=vX.Y.Z ...` for one-off builds.
+VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dirty 2>/dev/null || echo dev)
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill prometheus-check deploy-check docker clean
+.PHONY: agent alert-scenarios alert-selftest all build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check install-test p8-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release server test vet
 
 all: check build
 
@@ -35,17 +37,66 @@ fmt-check:
 
 check: fmt-check vet test
 
+# CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
+# color, and stdout/JSON separation. Builds both binaries in a temp directory.
+cli-ux-smoke:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/cli-ux-smoke.sh
+
 install-test:
 	bash deploy/tests/install-smoke.sh
 
 product-drill:
 	bash deploy/drill.sh
 
+alert-scenarios:
+	@GO="$(GO)" bash deploy/tests/alert-scenarios.sh
+
+recovery-drill:
+	@GO="$(GO)" bash deploy/recovery-drill.sh $(RECOVERY_DRILL_FLAGS)
+
+# P8 acceptance: version contract + local-CA lifecycle + alerting + release
+# bundle/checksum + staged install. No root, systemd, DNS, or public ACME.
+p8-acceptance:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/p8-acceptance.sh $(P8_ACCEPTANCE_FLAGS)
+
+# P10 one-command end-to-end acceptance: install -> issue -> renew -> backup ->
+# recovery drill -> verify, with JSON/Markdown report.
+E2E_REPORT_DIR ?=
+E2E_ACCEPTANCE_FLAGS ?=
+e2e-acceptance:
+	@GO="$(GO)" VERSION="$(VERSION)" E2E_REPORT_DIR="$(E2E_REPORT_DIR)" \
+		bash deploy/e2e-acceptance.sh $(E2E_ACCEPTANCE_FLAGS)
+
+# Final Prometheus metrics/alert-rule validation (contract tests + promtool).
+prometheus-verify:
+	@GO="$(GO)" bash deploy/tests/prometheus-verify.sh
+
+prometheus-check: prometheus-verify
+
+# Install the release bundle in a sanitized env -i environment.
+CLEAN_INSTALL_KEEP ?= 0
+clean-install-smoke:
+	@GO="$(GO)" VERSION="$(VERSION)" CLEAN_INSTALL_KEEP="$(CLEAN_INSTALL_KEEP)" \
+		bash deploy/tests/clean-install-smoke.sh
+
+RELEASE_OUT ?= dist
+RELEASE_TARGETS ?= linux/amd64 linux/arm64
+RELEASE_FLAGS ?=
+
+release:
+	@GO="$(GO)" bash deploy/release.sh --version "$(VERSION)" --out "$(RELEASE_OUT)" \
+		--targets "$(RELEASE_TARGETS)" $(RELEASE_FLAGS)
+
 prometheus-check:
 	bash deploy/tests/prometheus-check.sh
 
 # Full deploy gate: installer smoke -> install/drill lifecycle -> Prometheus rules.
 deploy-check: install-test product-drill prometheus-check
+
+# Self-test the three-tier alert rules plus the webhook payload/delivery paths.
+# Set ALERT_SELFTEST_STRICT=1 to require promtool.
+alert-selftest:
+	@GO="$(GO)" bash deploy/tests/alert-selftest.sh $(ALERT_SELFTEST_FLAGS)
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t certwarden:$(VERSION) .

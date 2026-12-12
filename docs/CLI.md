@@ -11,15 +11,17 @@
 | `warden-server backup` | 已实现 | 一致性备份（DB + 证书 + ACME + token 密钥） |
 | `warden-server verify` | 已实现 | 校验 DB、证书文件、私钥解密、SAN、链、有效期 |
 | `warden-server restore` | 已实现 | 恢复备份到数据目录，默认恢复后自动校验 |
-| `warden-server restore-drill` | 已实现 | 恢复到临时目录并校验，结束清理 |
+| `warden-server restore-drill` | 已实现 | 恢复到临时目录并校验；自动临时目录结束清理 |
 | `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB、证书、配置、备份、磁盘 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成 webhook 告警 |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server version` | 已实现 | 打印构建版本 |
 | `warden-server help` | 已实现 | 打印命令列表 |
-| `warden-server serve` | 骨架 | 目标形态见 `DEPLOY.md` |
+| `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；ACME 调度未接线 |
 | `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` | 未实现 | 预留管理命令，当前返回 `not implemented` |
-| `warden-agent run/once/enroll/doctor/status/sync` | 骨架 | 目标形态见 `docs/DESIGN.md` §7 |
+| `warden-agent version` | 已实现 | 打印 agent 构建版本 |
+| `warden-agent help` | 已实现 | 打印 agent 命令列表 |
+| `warden-agent run/once/enroll/doctor/status/sync` | 已实现 | 注册、同步、原子安装、状态与预检 |
 
 状态含义：
 
@@ -35,9 +37,9 @@
 |---|---|
 | `0` | 成功；`doctor`/`verify`/`restore`/`drill` 的所有硬性检查通过 |
 | `1` | 命令失败或检查未通过；stderr 给出原因 |
-| `2` | 用法错误（缺参数、未知 flag、未知命令等） |
+| `2` | 用法错误（缺参数、缺必填 flag、未知 flag、未知命令、多余参数） |
 
-`-h`/`--help` 打印帮助后以 `0` 退出。`warden-server` 不带参数时打印用法并以 `1` 退出。
+`-h`/`--help` 打印帮助后以 `0` 退出；不带参数时打印用法并以 `2` 退出。`warden-server` 与 `warden-agent` 使用相同的退出码约定。
 
 ### 2.2 路径约定
 
@@ -48,7 +50,7 @@
 | 服务配置 | `/etc/certwarden/server.yaml` | `serve`/`doctor` 使用 |
 | 备份目录 | `/var/backups/certwarden` | 定时备份与升级前备份 |
 
-除 `doctor` 外，`--master-key` 没有默认值；不传时 `verify` 会失败，`restore`/`restore-drill` 会降级为“跳过私钥检查”。生产恢复演练必须传 master key。
+除 `doctor` 外，`--master-key` 没有默认值。不传时 `verify`/`restore-drill` 会失败（`restore-drill` 可用 `--skip-key-check` 显式降级为跳过私钥检查）；`restore` 会降级为跳过私钥检查并打印警告。生产恢复演练必须传 master key。
 
 ### 2.3 环境变量
 
@@ -62,6 +64,47 @@
 | `CERTWARDEN_TRACE_CAPACITY` | trace ring 容量 |
 
 CI 或前台排障可设 `CERTWARDEN_TRACE=off` 避免写 `./out`。
+
+### 2.4 输出约定、进度与颜色
+
+CLI 把人可读诊断和机器可读结果严格分开：
+
+| 流 | 内容 |
+|---|---|
+| stdout | 命令结果、报告正文、`--json` 文档；可安全管道给 `jq` 或归档 |
+| stderr | 进度（`==>`）、步骤状态（`[ok]`）、警告、错误和 `hint:` |
+
+长命令会实时输出进度，例如：
+
+```text
+==> drill: starting offline certificate lifecycle
+  [ok] master-key         0ms
+  [ok] migrate           46ms
+  [ok] issue             51ms  cert_... v1
+  [ok] renew             52ms  1 -> 2
+...
+```
+
+自检类命令使用固定标签：`[PASS]`、`[WARN]`、`[FAIL]`、`[INFO]`、`[SKIP]`。错误统一写成
+`error: ...`，并在下一行给出可执行的 `hint:`。拼写错误的命令会给出建议：
+
+```text
+$ warden-server verfy
+error: unknown command "verfy"; did you mean "verify"?
+hint: run 'warden-server help' to list commands
+```
+
+常用展示选项（可放在命令前或命令后）：
+
+| 选项 | 说明 |
+|---|---|
+| `-q`, `--quiet` | 抑制进度行；结果、警告和错误仍输出 |
+| `--no-color` | 关闭 ANSI 颜色；也支持 `NO_COLOR=1` |
+| `--color auto\|always\|never` | 控制颜色；`CERTWARDEN_COLOR=always` 可强制颜色，便于截图/测试 |
+| `CERTWARDEN_TRACE=off` | 关闭 trace，避免 CI 写 `./out` |
+
+`--json` 模式下 stdout 只包含一个 JSON 文档；进度、警告和错误仍在 stderr。脚本应依赖 `--json`
+和退出码，而不是解析人类可读文本。
 
 ## 3. 数据库与版本
 
@@ -87,16 +130,36 @@ sudo -u certwarden warden-server migrate --data-dir /var/lib/certwarden
 ```bash
 warden-server version
 # warden-server v1.2.3
+
+warden-server --version   # 等价简写
 ```
 
-版本由构建参数 `-ldflags "-X main.version=..."` 注入；`make build` 使用 `git describe`。
+版本由构建参数 `-ldflags "-X main.version=..."` 注入；`make build` 默认读取仓库根目录的
+[`VERSION`](../VERSION) 文件。
 
 ### 3.3 `help`
 
 ```bash
-warden-server help
-warden-server backup -h
+warden-server help                 # 分组命令总览、全局选项、退出码
+warden-server help backup          # 单个命令的 usage、flags、示例和注意事项
+warden-server help keys            # 未实现命令会明确标注
+warden-server backup -h            # 与 help backup 等价的命令内帮助
 ```
+
+`help` 和 `-h` 都以 `0` 退出；未知命令或未知 flag 以 `2` 退出，并给出 `did you mean ...?` /
+`hint:`。帮助文本直接从命令的 flag 集合渲染，避免文档与解析器漂移。
+
+### 3.4 `warden-agent version/help`
+
+```bash
+warden-agent version
+# warden-agent v1.2.3
+
+warden-agent help
+warden-agent help run
+warden-agent run -h
+```
+
 
 ## 4. 证书全链路演练（drill）
 
@@ -145,6 +208,15 @@ deploy/drill.sh --stage /var/tmp/cw-drill --json
 ```
 
 脚本会构建二进制、执行 `install.sh install --no-start`、`install.sh doctor`，再用已安装的 `warden-server drill` 跑全链路。无需 root/systemd/Caddy。
+
+单独重演“备份 → 恢复 → 校验”可用：
+
+```bash
+deploy/recovery-drill.sh --json
+deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
+```
+
+它先用本地 CA 生成种子数据和真实备份，再用 `restore-drill` 恢复到第二目录并独立 `verify`。完整说明见 [`RELEASE.md`](RELEASE.md) §7。
 
 ## 5. 备份
 
@@ -223,6 +295,17 @@ warden-server restore-drill --backup FILE [--work-dir DIR] [--master-key FILE]
                             [--max-bytes N] [--json]
 ```
 
+| Flag | 说明 |
+|---|---|
+| `--backup` | 必填，备份归档 |
+| `--work-dir` | 恢复目标目录；显式指定时永不自动删除 |
+| `--master-key` | 解密并校验私钥；不传时恢复和证书检查会失败 |
+| `--keep` | 保留自动创建的临时目录 |
+| `--skip-key-check` | 把私钥检查降级为 WARN（仅诊断） |
+| `--allow-expired` | 过期证书记为 WARN |
+| `--max-bytes` | 解压大小上限，`0` 表示使用库内默认值 |
+| `--json` | 输出恢复结果、`verify` 报告、`kept` 和 `elapsed` |
+
 ```bash
 # 临时目录，结束清理
 warden-server restore-drill --backup /backup/certwarden.tar.gz \
@@ -234,6 +317,8 @@ warden-server restore-drill --backup /backup/certwarden.tar.gz \
 ```
 
 `--work-dir` 指向的目录由操作者拥有，命令不会自动删除；只有自动创建的临时目录才会清理。
+
+生产备份的定时演练用 `deploy/scripts/certwarden-restore-drill.sh`；从零重演恢复链路用 `deploy/recovery-drill.sh`（见 §4）。
 
 ## 8. 安装后自检（doctor）
 
@@ -264,9 +349,9 @@ sudo warden-server doctor \
 | 检查 | FAIL | WARN |
 |---|---|---|
 | master key | 缺失、无法解析 | 权限非 `0600` |
-| 数据/备份目录 | 缺失、world-writable | 备份目录组可写 |
+| 数据/备份目录 | 数据目录缺失、非目录、world-writable；备份目录非目录、world-writable | 备份目录缺失、组可写 |
 | 数据库/证书 | DB 缺失、integrity 失败、schema 不支持、证书/私钥不匹配、过期 | 无证书、无 token 签名密钥 |
-| 配置 | `--config` 不可读、内嵌私钥材料 | 未设置 `public_url`、无 `webhook_url` |
+| 配置 | `--config` 不可读、内嵌私钥材料 | 未设置 `public_url`/`listen`、无 `webhook_url` |
 | 备份 | — | 目录无归档或最新归档超过 48h |
 | 磁盘 | 可用空间 < 512 MiB | 可用空间 < 2 GiB |
 
@@ -276,6 +361,8 @@ sudo warden-server doctor \
 
 ```text
 warden-server alert-test (--url URL | --dry-run) [--header 'Name: value']...
+                           [--scenario NAME] [--list-scenarios]
+                           [--repeat N] [--concurrency M]
                            [--type T] [--severity S] [--title T] [--message M]
                            [--cert-id ID] [--domain D] [--renewal-id ID]
                            [--trigger T] [--error E] [--days-left N]
@@ -286,26 +373,69 @@ warden-server alert-test (--url URL | --dry-run) [--header 'Name: value']...
 # 只打印 payload
 warden-server alert-test --dry-run
 
+# 查看与 RUNBOOK §6 对应的故障场景
+warden-server alert-test --list-scenarios
+warden-server alert-test --dry-run --scenario disk-full --domain drill.example
+
 # 真实发送
 warden-server alert-test \
   --url https://ntfy.example.com/certwarden \
   --header 'Authorization: Bearer tk_...' \
-  --domain warden.example.com --days-left 5
+  --scenario clock-skew --domain warden.example.com
+
+# 告警风暴：20 条唯一事件，4 路并发
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario renewal-storm --repeat 20 --concurrency 4
 ```
 
-`--header` 可重复。发送成功输出 `alert-test: webhook delivered`；鉴权、网络、非 2xx 或重试耗尽均返回非零。
+`--header` 可重复。`--scenario` 取 `renewal`（默认）、`ca-disconnect`、`disk-full`、`clock-skew`、
+`renewal-storm`；显式 `--type/--severity/--title/--message/--error/--days-left` 会覆盖场景字段。
+`--repeat`/`--concurrency` 只能配合 `--url` 使用；批量事件的证书/续期 ID 自动追加序号，便于验证接收端
+去重与队列。发送成功输出 `alert-test: webhook delivered`（批量时为 `delivered N alerts`）；
+鉴权、网络、非 2xx 或重试耗尽均返回非零。
 
-## 10. 骨架命令
+## 10. 服务端分发与节点 agent
 
-以下命令当前返回 `not implemented`，不要在自动化中依赖：
+`warden-server serve` 启动两个监听：
 
-```text
-serve
-keys dns domain agent issue order cert dashboard audit
-warden-agent run once enroll doctor status sync
+- **网络接口**（`listen`，默认 `127.0.0.1:8443`）：`/v1/agent/enroll`、`/v1/agent/token/refresh`、
+  `/v1/agent/certificates`、`/v1/agent/certificates/{id}/bundle`、`/v1/agent/reports`、
+  `/v1/agent/certificates/{id}/renew-request`，以及 `/healthz`、`/readyz`、`/metrics`；
+- **本地 admin Unix socket**（`admin_socket`，默认 `<data_dir>/admin.sock`，权限 `0600`）：
+  agent 创建、授权、吊销与状态查询。admin API 不绑定网络地址。
+
+```bash
+sudo warden-server serve --config /etc/certwarden/server.yaml \
+  [--master-key /etc/certwarden/master.key]
 ```
 
-`serve` 的目标形态、配置和 systemd 单元见 [`DEPLOY.md`](DEPLOY.md) §2；`warden-agent` 见 [`DESIGN.md`](DESIGN.md) §7。
+在服务器本机通过 Unix socket 创建 agent（`grants` 是允许分发的域名或 `*.example.com` 通配）：
+
+```bash
+curl --unix-socket /run/certwarden/admin.sock -sS \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"web-1","grants":["example.com","*.example.com"]}' \
+  http://localhost/v1/admin/agents
+```
+
+响应包含 `agent_id` 和只显示一次的 `enroll_token`。节点上依次执行：
+
+```bash
+warden-agent enroll --config /etc/certwarden/agent.yaml --token <enroll_token>
+warden-agent run    --config /etc/certwarden/agent.yaml   # 常驻循环
+warden-agent once   --config /etc/certwarden/agent.yaml   # 单次同步
+warden-agent status --config /etc/certwarden/agent.yaml   # 本地状态 JSON
+warden-agent doctor --config /etc/certwarden/agent.yaml   # 预检
+```
+
+首次同步用 refresh token 换取短期 access token；后续请求携带 Ed25519 CW1 签名。bundle 用 agent
+的 X25519 公钥封装私钥，agent 校验 digest/证书链/私钥匹配后写入
+`output_dir/<cert_id>/<version>/`，再原子切换 `current` 符号链接；`run` 按
+`check_interval`（加 `jitter`）循环。
+
+仍未接线：ACME 签发/续期调度、dashboard 发布，以及
+`keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` 管理命令
+（当前返回 `not implemented`）。
 
 ## 11. 排障速查
 
@@ -338,13 +468,19 @@ journalctl -u certwarden-server -n 200 --no-pager
 | `verify: recovery checks failed` | 证书文件/私钥/DB 不一致或过期 | 用 `--json` 定位证书，按备份恢复 |
 | `restore: ... already exists (use --force)` | 目标目录已有 DB | 换空目录，或确认后 `--force` |
 | `doctor: one or more checks failed` | 权限、磁盘、配置或数据问题 | 看 `[FAIL]` 行逐项处理 |
-| `unknown command` | 命令未实现或拼写错误 | `warden-server help` |
+| `unknown command` | 命令未实现或拼写错误 | 看 `did you mean ...?` 或 `warden-server help` |
+| `flag provided but not defined` | flag 拼写错误或版本不支持 | 用 `warden-server help <command>` 查看当前 flags |
+| `--out is required` 等 | 缺少必填 flag | 按错误后的 `hint:` 补全；退出码为 `2` |
 
 ---
 
 相关文档：
 
-- [`DEPLOY.md`](DEPLOY.md)：部署、Caddy、systemd、备份恢复、升级回滚；
+- [`DEPLOY.md`](DEPLOY.md)：部署、Caddy、systemd、备份恢复、监控告警；
+- [`RELEASE.md`](RELEASE.md)：版本化产物、校验、升级/回滚、发布清单；
+- [`../RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)：发布前逐项门禁与签字表；
+- [`RUNBOOK.md`](RUNBOOK.md)：on-call 速查、巡检、故障处置；
 - [`DESIGN.md`](DESIGN.md)：目标架构与数据模型；
 - [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)：`/metrics` 抓取与告警规则；
 - [`../deploy/README.md`](../deploy/README.md)：部署工件与安装器。
+`warden-agent` 的 `run`/`once`/`enroll`/`doctor`/`status`/`sync` 已接通分发链路；`version` 和 `help` 继续可用。用法见 §10。

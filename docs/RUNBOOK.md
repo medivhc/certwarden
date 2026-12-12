@@ -1,0 +1,513 @@
+# certwarden 运维 RUNBOOK
+
+> 一页式 on-call 速查与可复现故障演练。命令以当前仓库 CLI 为准；部署细节见 [`DEPLOY.md`](DEPLOY.md)，发布包与升级回滚见 [`RELEASE.md`](RELEASE.md)，完整 flag 见 [`CLI.md`](CLI.md)，监控信号见 [`MONITORING.md`](MONITORING.md)。
+>
+> 当前 `serve` 仍是骨架，因此生产入口相关章节带 **staging/接线后** 标记；`drill`、`alert-test`、`verify`、`restore-drill` 和本文的测试命令现在就可以离线执行。
+
+## 0. 先确认版本与状态
+
+```bash
+command -v warden-server && warden-server version
+command -v warden-agent  && warden-agent version
+systemctl status certwarden-server --no-pager
+journalctl -u certwarden-server -n 200 --no-pager
+```
+
+`serve`、`warden-agent run/once/enroll/doctor/status/sync` 仍是骨架，返回 `not implemented`；`version`、`help` 可用。不要把它们当成已上线的业务能力。
+
+## 1. 发布、安装、升级、回滚
+
+```bash
+# 生成版本化产物（源码仓库内）
+make release VERSION=v1.2.3
+
+# 校验产物
+cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
+
+# 全新安装
+tar -xzf certwarden-v1.2.3-linux-amd64.tar.gz
+cd certwarden-v1.2.3-linux-amd64
+sudo deploy/install.sh install --domain warden.example.com \
+  --binary bin/warden-server --agent-binary bin/warden-agent
+sudo deploy/install.sh doctor
+
+# 升级（自动预备份 + verify 门禁 + 失败回滚）
+sudo deploy/install.sh upgrade --binary bin/warden-server \
+  --health-url https://warden.example.com/healthz
+
+# 同步 unit/配置/脚本（幂等，不覆盖 master key 和已有配置）
+sudo deploy/install.sh install --domain warden.example.com \
+  --binary bin/warden-server --agent-binary bin/warden-agent
+
+# 回滚二进制
+sudo deploy/install.sh rollback
+sudo deploy/install.sh rollback --to v1.2.2-<sha256前12位>
+```
+
+回滚不会回退数据库 schema；不兼容迁移后用升级前备份执行 `warden-server restore --force`，见 [`RELEASE.md`](RELEASE.md) §6。
+
+## 2. 日常巡检
+
+```bash
+# 安装资产 + 数据层
+sudo deploy/install.sh doctor
+
+# 数据库/证书/私钥/链/有效期
+sudo warden-server verify \
+  --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key
+
+# 备份目录与最新归档
+ls -lh /var/backups/certwarden | tail
+```
+
+建议频率：
+
+- 每日：备份 timer 成功、`doctor` 无 FAIL、磁盘余量；
+- 每周：`verify`、`/metrics` 关键序列、续期失败/到期告警；
+- 每季度：真实备份的 `restore-drill`、发布包升级/回滚演练。
+
+## 3. 备份与恢复演练
+
+```bash
+# 立即备份（生产脚本默认要求 age 加密）
+sudo /usr/local/sbin/certwarden-backup.sh
+
+# 从最新生产备份自动演练（systemd timer 也会跑）
+sudo /usr/local/sbin/certwarden-restore-drill.sh
+
+# 一条命令从零重演 p3-recovery-drill：种子数据 -> 备份 -> 恢复 -> 校验
+deploy/recovery-drill.sh --json
+deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
+
+# 使用已安装二进制
+WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
+```
+
+`recovery-drill.sh` 使用本地 CA 和隔离目录，不需要 root/ACME/DNS；它验证真实 `backup`、`restore-drill`、`recovery.Verify` 代码路径。生产备份的定时演练仍使用 `certwarden-restore-drill.sh` 与 `drills/*.json` 报告。
+
+真实灾难恢复：
+
+```bash
+sudo systemctl stop certwarden-server
+sudo mv /var/lib/certwarden /var/lib/certwarden.before-restore-$(date -u +%Y%m%dT%H%M%SZ)
+sudo install -d -m 0750 -o certwarden -g certwarden /var/lib/certwarden
+sudo warden-server restore \
+  --backup /var/backups/certwarden/certwarden-<UTC>.tar.gz \
+  --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key
+sudo chown -R certwarden:certwarden /var/lib/certwarden
+sudo systemctl start certwarden-server
+```
+
+## 4. 证书、续期与监控
+
+```bash
+# 隔离全链路演练：签发 -> 续期 -> 备份 -> 恢复 -> 校验
+warden-server drill
+
+# 一键部署 + 演练
+deploy/drill.sh --stage /var/tmp/cw-drill --json
+
+# 续期失败告警自检（--scenario 见 §6）
+warden-server alert-test --dry-run
+warden-server alert-test --list-scenarios
+warden-server alert-test --url https://ntfy.example.com/certwarden \
+  --header 'Authorization: Bearer tk_...' --scenario clock-skew
+warden-server alert-test --url https://ntfy.example.com/certwarden \
+  --scenario renewal-storm --repeat 20 --concurrency 4
+
+# Prometheus 规则
+promtool check rules deploy/prometheus/certwarden.rules.yaml
+
+# 三级告警矩阵 + payload + 本地投递自测（无需 root）
+make alert-selftest
+```
+
+`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。`serve` 接线前，订单/DNS/分发/看板指标可能尚未产生；续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。
+
+## 5. 故障速查
+
+| 现象 | 先看 | 处理 |
+|---|---|---|
+| 服务无法启动 | `systemctl status`、`journalctl -u certwarden-server` | 端口、配置、master key 权限、DB 锁 |
+| `verify` 失败 | `warden-server verify --json` | 按证书/私钥/链错误定位；必要时恢复备份 |
+| 恢复失败 | `restore-drill --json` 报告 | 校验和、master key、磁盘空间；不要覆盖现场 |
+| 证书即将到期 | 到期指标、续期日志 | 检查 ACME/DNS 凭据、出站网络、rate limit |
+| CA 断连/超时 | `renewal.failed`、`issue: ... dial/timeout` | 出站 443、DNS、代理、CA 状态页；见 §6.1 |
+| 磁盘满 | `doctor` 磁盘检查、`df -h`、`no space left on device` | 清理旧备份/日志；先扩容再迁移；见 §6.2 |
+| 时钟偏移 | `badNonce`、`JWS`、证书 NotBefore/NotAfter、`timedatectl` | 恢复 NTP，重试续期；见 §6.3 |
+| 续期风暴/CA 429 | `CertwardenRenewalFailureRepeated`、429、到期队列 | 停止手工重排，检查 jitter/backoff/限流；见 §6.4 |
+| agent 失联 | agent 日志、token、网络 | 节点出站 HTTPS、token 轮换、`/readyz` |
+| `doctor` FAIL | `[FAIL]` 行 | 逐项修复权限、配置、备份时效或磁盘 |
+
+## 6. 故障演练手册（可复现）
+
+本节覆盖四类真实故障：**CA 断连、磁盘满、时钟偏移、并发续期风暴**。每个演练都给出：
+
+1. **触发/信号**：生产上如何识别；
+2. **可复现步骤**：优先使用离线、隔离目录、本地临时文件系统或 fake CA；
+3. **预期输出**：日志、JSON 字段、退出码；
+4. **恢复与验证**：如何回到已知良好状态。
+
+约定：
+
+- 所有命令在仓库根目录执行；生产路径用 `/var/lib/certwarden`、`/etc/certwarden`。
+- 不要把演练数据写进生产目录；`drill`/`alert-test` 默认不碰生产。
+- 每个演练把 stdout/stderr 存到 `drills/fault-<UTC>/`，保留命令、退出码和关键日志。
+- 生产入口（`serve`）接线前，“staging 真实故障”步骤只能在隔离 VM/容器中排练；离线步骤现在即可执行。
+- 告警场景与本文一一对应，可先跑 `warden-server alert-test --list-scenarios`。
+
+```text
+SCENARIO         TYPE             SEVERITY  DAYS  DESCRIPTION
+renewal          renewal.failed   error     5     generic renewal failure for connectivity checks
+ca-disconnect    renewal.failed   critical  5     ACME directory/account unreachable; renewal blocked
+disk-full        renewal.failed   critical  2     data directory full; issued version cannot be persisted
+clock-skew       renewal.failed   error     12    system clock outside the ACME nonce/validity window
+renewal-storm    renewal.failed   error     20    many due renewals at once; sequential worker + CA rate limit
+```
+
+所有场景共用 `certwarden.alert/v1` 契约，且 payload 只含证书元数据与截断错误，不含私钥、token 或 DNS 凭据。完整矩阵可用 `make alert-scenarios` 一次验证。
+
+### 6.1 CA 断连
+
+**触发/信号**
+
+- 续期日志出现 `renewal failed`，错误链含 `issue:` 与 `dial tcp`、`connection refused`、`timeout`、`tls` 或 CA 5xx；
+- `/metrics` 的 `certwarden_renewals_total{result="failed"}` 增长，随后可能触发 `CertwardenRenewalFailureRepeated`；
+- 服务端 webhook 收到 `renewal.failed`；剩余天数 `<= 7d` 时严重度为 `critical`；
+- 常见原因：出站 443 被防火墙/代理阻断、CA 维护、DNS 解析失败、系统 CA 证书过期、EAB/账户材料错误。
+
+**A. 离线告警演练（现在可跑）**
+
+```bash
+warden-server alert-test --dry-run --scenario ca-disconnect --domain drill.example
+```
+
+预期：退出码 `0`，stdout 是单个 JSON（节选）：
+
+```json
+{
+  "schema": "certwarden.alert/v1",
+  "type": "renewal.failed",
+  "severity": "critical",
+  "title": "CA unreachable: certificate renewal blocked",
+  "error": "acme: fetch directory: dial tcp 203.0.113.10:443: connect: connection timed out",
+  "days_left": 5
+}
+```
+
+**B. 真实 issuer 断连（现在可跑）**
+
+```bash
+go test ./internal/acme -run TestLegoIssuerFailsWhenCAUnavailable -count=1 -v
+```
+
+该测试用 fake ACME 完成账户注册，然后关闭 CA 监听，再发起签发；预期：
+
+```text
+=== RUN   TestLegoIssuerFailsWhenCAUnavailable
+--- PASS: TestLegoIssuerFailsWhenCAUnavailable
+PASS
+ok   github.com/medivhc/certwarden/internal/acme
+```
+
+失败是**预期行为**：issuer 必须返回错误，续期调度器才能记录 failed、发送 webhook 并安排退避，而不是挂住进程。
+
+**C. Staging 端到端（`serve` 接线后）**
+
+在一次性 staging VM/容器中：
+
+```bash
+# 1) 基线：先证明演练前链路正常
+deploy/drill.sh --stage /var/tmp/cw-ca-drill --keep
+
+# 2) 把 staging 的 CA 指向一个必然失败的地址
+sed -i 's|https://acme-v02.api.letsencrypt.org/directory|https://127.0.0.1:9/directory|' \
+  /var/tmp/cw-ca-drill/etc/certwarden/server.yaml
+
+# 3) 重启 staging 服务并触发一次到期续期
+sudo systemctl restart certwarden-server   # 或在 staging 前台运行
+journalctl -u certwarden-server -f -g 'renewal failed|issue:|alerts: webhook'
+```
+
+预期日志（字段顺序可能不同）：
+
+```text
+level=WARN msg="renewal failed" cert_id=cert_... renewal_id=ren_... error="issue: acme: fetch directory: ... connection refused"
+```
+
+预期调度行为：失败记录写入数据库、webhook 收到 `renewal.failed`、按 `renewal.retry_backoff`
+（默认 `15m → 1h → 6h → 24h`）安排下一次重试；**不要手工反复重排**，否则会放大限流和告警风暴。
+
+更接近真实断连的做法（仅限一次性 VM）：
+
+```bash
+ca_ip=$(getent ahostsv4 acme-v02.api.letsencrypt.org | awk 'NR==1{print $1}')
+sudo nft add table inet cwdrill
+sudo nft 'add chain inet cwdrill output { type filter hook output priority 0; }'
+sudo nft add rule inet cwdrill output ip daddr "$ca_ip" tcp dport 443 reject with tcp reset
+# 触发续期、观察失败与退避；结束后删除整张表
+sudo nft delete table inet cwdrill
+```
+
+**恢复与验证**
+
+1. 把 `directory_url` 改回原值（或删除 nft 规则）；
+2. 重启 staging，等待下一轮续期或按调度器允许的方式触发一次；
+3. `warden-server verify --data-dir ... --master-key ...` 退出码 `0`；
+4. `/metrics` 的 `certwarden_renewals_total{result="succeeded"}` 增长；
+5. 用真实 receiver 再跑一次：
+
+```bash
+warden-server alert-test --url https://alerts.example/certwarden \
+  --scenario ca-disconnect --header 'Authorization: Bearer <token>'
+# 预期：alert-test: webhook delivered
+```
+
+若证书已临近过期，先按 [`DEPLOY.md`](DEPLOY.md) §6.2 恢复签发能力，再考虑手工重签；不要把
+drill 的本地 CA 证书导入生产信任链。
+
+### 6.2 磁盘满
+
+**触发/信号**
+
+- `warden-server doctor` 磁盘检查 FAIL（可用空间 `< 512 MiB`）或 WARN（`< 2 GiB`）；
+- 日志含 `no space left on device`、`database or disk is full`、备份/恢复写入失败；
+- 续期在 `save version`、备份归档、restore staging 或 SQLite 写入阶段失败；
+- `df -h`、`df -i`（inode 耗尽也会表现为“满”）。
+
+**A. 离线告警演练（现在可跑）**
+
+```bash
+warden-server alert-test --dry-run --scenario disk-full --domain drill.example
+```
+
+预期 JSON 关键字段：
+
+```json
+{
+  "severity": "critical",
+  "title": "storage full: renewal cannot write certificate version",
+  "error": "save version: write privkey.pem.enc: no space left on device",
+  "days_left": 2
+}
+```
+
+**B. 真实磁盘满（隔离 tmpfs，无需 root 文件系统）**
+
+```bash
+work=$(mktemp -d /var/tmp/cw-disk-drill.XXXXXX)
+go build -o "$work/warden-server" ./cmd/warden-server
+
+unshare -rm bash -c '
+  root=$1
+  mkdir -p "$root/tinyfs"
+  mount -t tmpfs -o size=4m tmpfs "$root/tinyfs"
+  dd if=/dev/zero of="$root/tinyfs/fill" bs=1M count=4 status=none
+  "$root/warden-server" drill --work-dir "$root/tinyfs/work" --keep
+  echo "drill exit=$?"
+' _ "$work"
+```
+
+预期：`drill` 在写入 master key 时失败，命令整体返回非零：
+
+```text
+certwarden drill: FAILED
+  work dir:   .../tinyfs/work
+  steps:
+    master-key   failed     0ms
+  error: master-key: write master key: write .../master.key: no space left on device
+warden-server: drill: master-key: write master key: write .../master.key: no space left on device
+drill exit=1
+```
+
+如果内核禁用了非特权 user namespace，改用一次性 VM 中的小 loop 设备：
+
+```bash
+sudo truncate -s 64M /var/tmp/cw-small.img
+sudo mkfs.ext4 -q /var/tmp/cw-small.img
+sudo mkdir -p /mnt/cw-small
+sudo mount -o loop /var/tmp/cw-small.img /mnt/cw-small
+sudo dd if=/dev/zero of=/mnt/cw-small/fill bs=1M count=64 || true
+sudo warden-server drill --work-dir /mnt/cw-small/work --keep   # 预期非零
+sudo umount /mnt/cw-small
+```
+
+**恢复与验证**
+
+1. 删除演练用的 tmpfs/loop 文件；生产上先扩容或清理**旧备份/轮转日志**，不要删除当前数据目录；
+2. 若 SQLite 写入中断，先停服务、保留现场，再用最近一次可验证备份恢复（[`DEPLOY.md`](DEPLOY.md) §4）；
+3. 重新执行：
+
+```bash
+warden-server doctor --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key --backup-dir /var/backups/certwarden
+deploy/drill.sh
+```
+
+预期：`doctor` 无 `[FAIL]`，磁盘项恢复 PASS；`deploy/drill.sh` 输出 `certwarden drill: OK`，步骤包含
+`issue`、`renew`、`backup`、`restore`、`verify`、`metrics`。
+
+### 6.3 时钟偏移
+
+**触发/信号**
+
+- ACME 返回 `badNonce`、`JWS`、`unauthorized` 或证书 `NotBefore` 在未来 / `NotAfter` 已过；
+- `timedatectl` 显示 `System clock synchronized: no`，或 `chronyc tracking` 的 offset 很大；
+- agent 与服务端同时出现 TLS/证书时间错误；备份文件名时间与事件时间不一致；
+- 大范围时钟回拨会让已签发证书看起来“尚未生效”，前跳会让证书提前过期。
+
+**A. 离线告警演练（现在可跑）**
+
+```bash
+warden-server alert-test --dry-run --scenario clock-skew --domain drill.example
+```
+
+预期 JSON 关键字段：
+
+```json
+{
+  "severity": "error",
+  "title": "clock skew rejected by ACME",
+  "error": "acme: badNonce: JWS anti-replay nonce is stale (check system clock)",
+  "days_left": 12
+}
+```
+
+**B. Staging 真实时钟偏移（仅限一次性 VM）**
+
+```bash
+# 记录基线
+timedatectl
+chronyc tracking || true
+
+# 停用时间同步并前跳 2 小时（不要在生产宿主机执行）
+sudo systemctl stop chronyd systemd-timesyncd 2>/dev/null || true
+sudo date -s '+2 hours'
+timedatectl show -p NTPSynchronized --value      # 预期：no
+
+# 触发一次续期，观察 ACME nonce/validity 错误与 renewal.failed + 退避
+journalctl -u certwarden-server -f -g 'badNonce|JWS|renewal failed|clock'
+
+# 恢复 NTP
+sudo timedatectl set-ntp true
+sudo chronyc makestep || true
+timedatectl show -p NTPSynchronized --value      # 预期：yes
+```
+
+预期：续期失败而不是静默成功；日志含 `badNonce`/`JWS`/时间相关错误；webhook 收到
+`renewal.failed`；恢复 NTP 后下一次续期成功。
+
+注意：
+
+- 不要在容器里用 `date -s` 试图影响宿主机；容器时间通常是共享的，必须在隔离 VM 或带独立时间命名空间的环境演练。
+- 大幅回拨后先恢复时间，再重启服务，避免调度器把大量证书判为“已到期”。
+- 服务端和所有 agent 都要检查；只修服务端会留下节点 TLS 失败。
+
+**恢复与验证**
+
+```bash
+date -u
+timedatectl
+warden-server verify --data-dir /var/lib/certwarden \
+  --master-key /etc/certwarden/master.key     # 预期退出码 0
+```
+
+再触发一次续期，确认 `/metrics` 的 `certwarden_renewals_total{result="succeeded"}` 增长；
+用真实 receiver 跑 `alert-test --scenario clock-skew` 确认告警通道仍可用。
+
+### 6.4 并发续期风暴
+
+**触发/信号**
+
+- 大量证书同时进入续期窗口，`CertwardenRenewalFailureRepeated` 或 `CertwardenRenewalFailure` 连续触发；
+- 日志出现大量 `renewal failed ... 429`、`rate limited`、CA 超时；
+- `ProcessDue` 每次最多取 100 条到期记录并**顺序**执行，积压时吞吐受限；
+- webhook 队列可能满（`alerts: webhook queue is full`），或接收端被瞬时流量打爆。
+
+**A. 告警风暴演练（现在可跑）**
+
+先起一个本地接收端（或复用 [`DEPLOY.md`](DEPLOY.md) §5.4 的 Python 服务），然后：
+
+```bash
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario renewal-storm --repeat 50 --concurrency 8 \
+  --max-retries 0 --timeout 2s --domain drill.example
+```
+
+预期 stdout：
+
+```text
+alert-test: delivered 50 alerts (scenario=renewal-storm, concurrency=8)
+```
+
+接收端应收到 50 条 JSON，`certificate_id` 形如 `cert_alerttest-001` … `cert_alerttest-050`，互不重复；
+命令退出码 `0`。`--repeat` 上限 10000；`--concurrency` 大于 `--repeat` 时会收敛到 `--repeat`；
+`--dry-run` 只打印一条，不能与批量参数同用。
+
+失败路径（确认不会挂住、错误会传播）：
+
+```bash
+warden-server alert-test --url http://127.0.0.1:9/hook \
+  --scenario renewal-storm --repeat 5 --concurrency 2 \
+  --max-retries 0 --timeout 1s
+# 预期：非零退出，stderr 含 alert-test: ... connection refused
+```
+
+一次跑完所有 preset 与 12 条并发风暴（CI 同款）：
+
+```bash
+make alert-scenarios
+# 预期最后一行：alert-scenarios: all alert-test scenarios passed
+```
+
+**B. 调度与去重契约（现在可跑）**
+
+```bash
+go test ./internal/renewal \
+  -run 'TestFailedRenewalSchedulesBackoffRetry|TestFailedRenewalSendsWebhookAlert' -count=1 -v
+go test ./internal/alerts \
+  -run 'TestConcurrentNotifyDeliversDuplicateOnce|TestQueueFullDoesNotPoisonDedupeWindow|TestMinIntervalBoundaries' -count=1 -v
+```
+
+预期全部 `PASS`。这些测试锁定：失败后续期按退避重排、失败会发 webhook、并发重复事件只投递一次、
+队列满不会污染去重窗口。
+
+**C. Staging 风暴排练（`serve` 接线后）**
+
+1. 在 staging 造出多张同时到期的证书（缩短有效期或调整 `renewal.before`），不要在生产做；
+2. 观察 `certwarden_renewals_total{result="failed"}`、CA 429、日志中的 `renewal_id` 与 `cert_id`；
+3. 确认调度器按 `retry_backoff` 退避，而不是所有证书立即重试；
+4. 确认 webhook 去重键为 `type + certificate_id`，`min_interval` 内同一证书只告警一次；
+5. 不要手工批量重排所有续期；先恢复 CA/网络，再让调度器按 backoff 自然收敛。
+
+**恢复与验证**
+
+- `/metrics` 中成功续期开始增长，失败曲线回落；
+- `warden-server verify` 退出码 `0`；
+- webhook 接收端无重复告警、队列排空；日志不再出现 `queue is full`；
+- 若 CA 已限流，按 CA 文档等待窗口，必要时降低并发/延长 `check_interval`，不要绕过限流。
+
+### 6.5 演练记录模板
+
+每次演练至少记录：
+
+```text
+日期/UTC：
+环境（隔离 VM / staging / 生产只读观察）：
+演练项：CA 断连 | 磁盘满 | 时钟偏移 | 续期风暴
+触发命令与退出码：
+关键日志（renewal_id / cert_id / error）：
+告警通道与 payload（scenario / severity / days_left）：
+恢复动作与验证命令：
+遗留问题/后续工单：
+```
+
+## 7. 危险操作
+
+- **不要重新生成 master key**：已有数据将无法解密；只从离线备份恢复。
+- **不要直接删除 `/var/lib/certwarden`**：先停止服务、整体移走并保留现场。
+- **不要在未备份时升级**：`install.sh upgrade` 会自动预备份，手工升级也必须先备份。
+- **不要把 drill 证书导入生产信任链**：drill 使用本地临时 CA，只验证产品链路。
+- **不要依赖 `serve`/agent 业务命令**：当前仍是骨架，生产入口以 release notes 为准。

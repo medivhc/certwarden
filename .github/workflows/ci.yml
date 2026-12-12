@@ -24,12 +24,50 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race -count=1 ./...
+      - name: CLI UX smoke test
+        run: make cli-ux-smoke
       - name: Installer smoke test
         run: bash deploy/tests/install-smoke.sh
       - name: Product drill
         run: bash deploy/drill.sh
       - name: Prometheus rules
         run: make prometheus-check
+        run: make product-drill
+      - name: Recovery drill
+        run: make recovery-drill
+      - name: Alert-test scenarios
+        run: make alert-scenarios
+      - name: Alert self-test
+        run: make alert-selftest
+      - name: P8 acceptance
+        run: make p8-acceptance
+      - name: Prometheus metrics and alert rules
+        run: make prometheus-verify
+      - name: P10 end-to-end acceptance
+        run: make e2e-acceptance
+      - name: Upload E2E acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-acceptance-report
+          path: dist/e2e-*/
+          if-no-files-found: warn
+      - name: Clean environment install smoke
+        run: make clean-install-smoke
+      - name: Release bundle
+        run: |
+          version="ci-${GITHUB_SHA::12}"
+          bundle="certwarden-$version-linux-amd64"
+          make release VERSION="$version" \
+            RELEASE_OUT="$RUNNER_TEMP/certwarden-release" \
+            RELEASE_FLAGS="--skip-tests"
+          cd "$RUNNER_TEMP/certwarden-release"
+          sha256sum -c SHA256SUMS
+          tar -xzf "$bundle.tar.gz"
+          test "$(cat "$bundle/VERSION")" = "$version"
+          test -f "$bundle/CHANGELOG.md"
+          test "$("./$bundle/bin/warden-server" version)" = "warden-server $version"
+          test "$("./$bundle/bin/warden-agent" version)" = "warden-agent $version"
 
   image:
     runs-on: ubuntu-latest
