@@ -2,7 +2,7 @@
 
 本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
 
-> **实现状态**：`serve`、`warden-agent` 业务命令仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个二进制的 `version`/`help` 已实现。请以 release notes 为准，先在 staging 跑通。
+> **实现状态**：`serve` 已实现 agent 注册/分发 API 与本地 admin socket；`warden-agent` 的 `run/once/enroll/doctor/status/sync` 已接通分发链路；ACME 自动签发/续期调度尚未接线。`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个二进制的 `version`/`help` 已实现。请以 release notes 为准，先在 staging 跑通。
 
 ```text
 deploy/

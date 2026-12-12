@@ -6,6 +6,10 @@
 解决"每个域名手动两跳续期、每台机器各自 certbot"的碎片化管理。
 
 > **实现状态**：版本冻结为 **1.0 候选 `v1.0.0-rc.1`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。ACME 签发/续期调度与 dashboard 发布仍待接线，生产上线前请在 staging 验收，并以 release notes 为准。
+>
+> **第一次使用？** 从 [`docs/QUICKSTART.md`](docs/QUICKSTART.md) 开始：5 分钟、无需 root、
+> 不访问公网，跑通签发 → 续期 → 备份 → 恢复 → 校验，并把证书分发到本机 agent。
+> 常见问题和故障排查见 [`docs/FAQ.md`](docs/FAQ.md)。
 
 ## 设计目标
 
@@ -110,6 +114,8 @@ warden-server alert-test --url https://ntfy.example.com/certwarden --header 'Aut
 
 | 文档 | 内容 |
 |---|---|
+| [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | **5 分钟上手：构建、drill、serve、agent 注册与证书分发（真实命令+输出）** |
+| [`docs/FAQ.md`](docs/FAQ.md) | 第一次使用常见问题与故障排查表 |
 | [`docs/DEPLOY.md`](docs/DEPLOY.md) | 部署、systemd/Caddy、备份恢复、监控告警、升级回滚、P8 上线验收检查单 |
 | [`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md) | P10 一键端到端验收、报告字段与通过标准 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 版本化产物、校验、安装、升级/回滚、发布清单 |

@@ -16,12 +16,11 @@ type commandSpec struct {
 
 var agentCommandSpecs = map[string]commandSpec{
 	"run": {
-		summary: "run the agent loop (skeleton)",
+		summary: "run the agent loop",
 		usage:   []string{"warden-agent run [--config FILE]"},
 		description: []string{
-			"Run the long-lived agent loop: poll the server, renew certificates,",
-			"and invoke reload hooks.",
-			"This command is a skeleton and currently returns 'not implemented'.",
+			"Run the long-lived agent loop: sync certificates, report status,",
+			"and invoke reload hooks on the configured interval.",
 		},
 		examples: []cliui.Example{{
 			Comment: "run under systemd with the packaged configuration",
@@ -29,45 +28,42 @@ var agentCommandSpecs = map[string]commandSpec{
 		}},
 	},
 	"once": {
-		summary: "perform one sync cycle (skeleton)",
+		summary: "perform one sync cycle",
 		usage:   []string{"warden-agent once [--config FILE]"},
 		description: []string{
 			"Fetch and apply certificates once, then exit. Intended for cron and",
 			"one-shot troubleshooting.",
-			"This command is a skeleton and currently returns 'not implemented'.",
 		},
 		examples: []cliui.Example{{Command: "warden-agent once --config /etc/certwarden/agent.yaml"}},
 	},
 	"enroll": {
-		summary: "enroll this node with the server (skeleton)",
-		usage:   []string{"warden-agent enroll [--config FILE]"},
+		summary: "enroll this node with the server",
+		usage:   []string{"warden-agent enroll [--config FILE] [--token TOKEN]"},
 		description: []string{
-			"Exchange an enrollment token for a node identity and store it locally.",
-			"This command is a skeleton and currently returns 'not implemented'.",
+			"Exchange a one-time enrollment token for a node identity, refresh token,",
+			"and local signing/encryption keys.",
 		},
 	},
 	"doctor": {
-		summary: "check local agent configuration and permissions (skeleton)",
+		summary: "check local agent configuration and permissions",
 		usage:   []string{"warden-agent doctor [--config FILE]"},
 		description: []string{
 			"Check the agent configuration, key permissions, and server reachability.",
-			"This command is a skeleton and currently returns 'not implemented'.",
 		},
 	},
 	"status": {
-		summary: "print local agent status (skeleton)",
+		summary: "print local agent status",
 		usage:   []string{"warden-agent status [--config FILE]"},
 		description: []string{
-			"Print the last sync result and the next scheduled check.",
-			"This command is a skeleton and currently returns 'not implemented'.",
+			"Print enrollment state and the last installed certificate versions as JSON.",
 		},
 	},
 	"sync": {
-		summary: "fetch and apply certificates once (skeleton)",
+		summary: "fetch and apply certificates once",
 		usage:   []string{"warden-agent sync [--config FILE]"},
 		description: []string{
 			"Fetch the current certificate bundle and apply it without starting the loop.",
-			"This command is a skeleton and currently returns 'not implemented'.",
+			"Alias for 'once'.",
 		},
 	},
 	"version": {
@@ -98,14 +94,14 @@ func agentRootHelp(v string) cliui.Root {
 		Tagline: "Certificate distribution client for certwarden nodes.",
 		Sections: []cliui.Section{
 			{
-				Title: "Agent lifecycle (skeleton)",
+				Title: "Agent lifecycle",
 				Commands: []cliui.Command{
-					{Name: "run", Summary: "run the agent loop", Skeleton: true},
-					{Name: "once", Summary: "perform one sync cycle", Skeleton: true},
-					{Name: "sync", Summary: "fetch and apply certificates once", Skeleton: true},
-					{Name: "enroll", Summary: "enroll this node with the server", Skeleton: true},
-					{Name: "status", Summary: "print local agent status", Skeleton: true},
-					{Name: "doctor", Summary: "check local configuration and permissions", Skeleton: true},
+					{Name: "run", Summary: "run the agent loop"},
+					{Name: "once", Summary: "perform one sync cycle"},
+					{Name: "sync", Summary: "fetch and apply certificates once"},
+					{Name: "enroll", Summary: "enroll this node with the server"},
+					{Name: "status", Summary: "print local agent status"},
+					{Name: "doctor", Summary: "check local configuration and permissions"},
 				},
 			},
 			{
@@ -124,7 +120,7 @@ func agentRootHelp(v string) cliui.Root {
 		TrailerTitle: "Exit codes",
 		Trailer: []string{
 			"0  success",
-			"1  command failure (including skeleton commands)",
+			"1  command failure",
 			"2  usage error (unknown command, missing flag, extra argument)",
 		},
 	}

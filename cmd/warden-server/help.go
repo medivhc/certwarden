@@ -20,11 +20,13 @@ type commandSpec struct {
 
 var serverCommandSpecs = map[string]commandSpec{
 	"serve": {
-		summary: "run the HTTP server (skeleton)",
-		usage:   []string{"warden-server serve [--config FILE]"},
+		summary: "run the HTTP server and distribution API",
+		usage:   []string{"warden-server serve [--config FILE] [--master-key FILE]"},
 		description: []string{
-			"Start the central API server.",
-			"This command is a skeleton: it validates flags and returns 'not implemented'.",
+			"Start the central API server: agent enrollment and certificate distribution",
+			"over the network, plus the admin API on a local Unix socket.",
+			"ACME issuance and renewal scheduling are not wired into serve yet; use",
+			"'warden-server drill' for the offline certificate lifecycle.",
 		},
 		examples: []cliui.Example{{
 			Comment: "start with the packaged configuration",
@@ -236,7 +238,7 @@ func serverRootHelp(v string) cliui.Root {
 			{
 				Title: "Core commands",
 				Commands: []cliui.Command{
-					{Name: "serve", Summary: "run the HTTP server (skeleton)", Skeleton: true},
+					{Name: "serve", Summary: "run the HTTP server and distribution API"},
 					{Name: "migrate", Summary: "create or upgrade the SQLite schema"},
 					{Name: "version", Summary: "print the build version"},
 					{Name: "help", Summary: "show help for a command"},

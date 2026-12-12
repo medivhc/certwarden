@@ -2,7 +2,8 @@
 
 本文说明如何生成、校验和安装版本化产物，以及升级/回滚的边界条件。日常命令速查见 [`RUNBOOK.md`](RUNBOOK.md)，完整部署见 [`DEPLOY.md`](DEPLOY.md)。
 
-> 当前状态：版本冻结为 **`v1.0.0-rc.1`（1.0 候选）**；`serve`、`warden-agent` 业务命令仍为骨架；
+> 当前状态：版本冻结为 **`v1.0.0-rc.1`（1.0 候选）**；`serve` 已实现注册/分发 API 与 admin socket，
+> `warden-agent` 的 `run/once/enroll/doctor/status/sync` 已接通分发链路；ACME 自动签发/续期调度尚未接线。
 > `migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个
 > 二进制的 `version`/`help` 已实现。发布包会如实标注版本，但生产上线仍以 release notes 和 staging 验收为准。
 > rc 验收通过、真实 ACME/DNS 在 staging 跑通后，才能冻结正式版 `v1.0.0`。
@@ -20,7 +21,7 @@
 
 - `VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md` 已按 `v1.0.0-rc.1` 对齐；`go test ./deploy/tests` 会锁定版本/发布段一致。
 - 1.0 候选必须通过 `make e2e-acceptance`、`make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
-- 候选仍是 rc：`serve`/agent 业务命令为骨架，真实公网 ACME/DNS 未完成 staging 验收；正式 `v1.0.0` 需另开变更完成收口。
+- 候选仍是 rc：ACME 自动签发/续期调度与真实公网 DNS 未完成 staging 验收；正式 `v1.0.0` 需另开变更完成收口。
 - 发布报告、`SHA256SUMS`、`MANIFEST.json` 与 E2E 报告应一起归档。
 
 示例产物（假设 `VERSION=v1.0.0-rc.1`）：
@@ -118,7 +119,7 @@ sudo deploy/install.sh upgrade \
   --health-url https://warden.example.com/healthz
 ```
 
-`--health-url` 可选；`serve` 仍为骨架、unit 无法常驻时可加 `--skip-service-check`，但 `verify` 门禁仍会执行。升级前备份写入 `/var/backups/certwarden/pre-upgrade-<UTC>.tar.gz`。
+`--health-url` 可选；unit 无法常驻（例如没有 systemd 的 staging）时可加 `--skip-service-check`，但 `verify` 门禁仍会执行。升级前备份写入 `/var/backups/certwarden/pre-upgrade-<UTC>.tar.gz`。
 
 ### 5.2 同步 unit、配置和脚本
 
@@ -234,4 +235,4 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] 用发布包执行一次 `install.sh upgrade` 和 `install.sh rollback`；
 - [ ] 按 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单) 完成上线验收记录表；
 - [ ] 按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 完成安全、可观测性、回滚准备与签字；
-- [ ] 归档发布说明，记录已知限制（`serve`/agent 业务命令仍为骨架、真实 ACME 待接线）。
+- [ ] 归档发布说明，记录已知限制（ACME 自动签发/续期调度、dashboard 发布与真实公网 DNS 待接线）。

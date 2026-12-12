@@ -10,6 +10,11 @@
 
 ### Added
 
+- 新增 [`docs/QUICKSTART.md`](docs/QUICKSTART.md)：5 分钟本地上手教程，覆盖构建、
+  `drill` 全链路、`verify`、`serve` + agent 注册/证书分发，命令与输出来自真实运行。
+- 新增 [`docs/FAQ.md`](docs/FAQ.md)：第一次使用 FAQ、常见故障排查表与诊断信息收集清单。
+- 新增 `deploy/tests/quickstart_contract_test.go`：校验快速上手/FAQ 中的命令、flag、
+  输出片段与版本号与当前实现一致，防止文档漂移。
 - `docs/RUNBOOK.md` 新增“故障演练手册（可复现）”：CA 断连、磁盘满、时钟偏移、并发续期风暴，
   每项包含触发信号、隔离环境命令、预期日志/JSON/退出码和恢复验证步骤。
 - `warden-server alert-test` 新增 `--scenario`（`renewal`、`ca-disconnect`、`disk-full`、
@@ -21,6 +26,8 @@
 
 ### Changed
 
+- `warden-server help serve` 与 `warden-agent help` 不再把已实现的 `serve`、`run`、`once`、
+  `sync`、`enroll`、`status`、`doctor` 标为 skeleton，帮助文案与实际行为一致。
 - `docs/MONITORING.md`、`docs/DEPLOY.md`、`docs/CLI.md`、`deploy/README.md` 同步 alert-test 场景矩阵、
   `make alert-scenarios` 和 RUNBOOK §6 演练链接。
 - `deploy/tests/p8-acceptance.sh` 的告警验收说明同步场景 payload 与批量投递。
@@ -44,7 +51,9 @@
 
 ### 计划中
 
-- `warden-server serve` 与 `warden-agent` 业务命令（run/once/enroll/doctor/status/sync）从骨架接入真实业务。
+- `warden-server serve` 的 ACME 自动签发/续期调度（注册、令牌与证书分发已实现；
+  当前用离线 `drill` 覆盖签发/续期代码路径）。
+- dashboard 发布与 `keys`/`dns`/`domain`/`issue`/`order`/`cert`/`audit` 管理命令。
 - 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
 - rc 验收通过后冻结正式版 `v1.0.0`。
 

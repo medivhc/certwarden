@@ -159,21 +159,21 @@ else
 	fail "help with NO_COLOR=1 exits non-zero"
 fi
 
-# Agent binary: grouped help, skeleton help, suggestion, and skeleton hint.
+# Agent binary: grouped help, implemented command help, suggestion, and config error.
 expect_ok "agent help exits 0" "$agent" help
-contains "$tmp/out" "Agent lifecycle (skeleton):" "agent help marks skeleton commands"
+contains "$tmp/out" "Agent lifecycle:" "agent help groups lifecycle commands"
 contains "$tmp/out" "Exit codes:" "agent help documents exit codes"
 
 expect_ok "agent help run exits 0" "$agent" help run
-contains "$tmp/out" "skeleton" "agent run help explains skeleton status"
+contains "$tmp/out" "run the agent loop" "agent run help describes the implemented loop"
 contains "$tmp/out" "-config string" "agent run help shows config flag"
 
 expect_exit 2 "agent typo exits 2" "$agent" rnu
 contains "$tmp/err" 'did you mean "run"?' "agent typo suggests run"
 contains "$tmp/err" "hint:" "agent typo has a hint"
 
-expect_exit 1 "agent skeleton exits 1" "$agent" run
-contains "$tmp/err" "not implemented" "agent skeleton reports not implemented"
-contains "$tmp/err" "skeleton" "agent skeleton has a hint"
+expect_exit 1 "agent run with missing config exits 1" "$agent" run --config "$tmp/missing-agent.yaml"
+contains "$tmp/err" "no such file or directory" "agent run reports the missing config"
+contains "$tmp/err" "error:" "agent run uses the standard error prefix"
 
 printf 'cli-ux: all checks passed\n'

@@ -5,6 +5,9 @@
 >
 > 本文使用 `warden.example.com`、`/var/lib/certwarden` 作为占位值，部署时按实际环境替换。
 > **不要把公网 IP 写死进配置**；公网入口优先走 Nexus/内网，DNS 记录再指向可用入口。
+>
+> 第一次接触 certwarden？先按 [`QUICKSTART.md`](QUICKSTART.md) 在 `/tmp` 跑通 5 分钟本地
+> 全链路，再回到本文做生产部署；常见问题见 [`FAQ.md`](FAQ.md)。
 
 ## 0. 实现状态与文档边界
 
