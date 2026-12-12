@@ -5,7 +5,7 @@
 中央化 ACME 签发 + 分发：服务端跑在 VPS，各节点跑轻量 agent 自动拉取/续期证书。
 解决"每个域名手动两跳续期、每台机器各自 certbot"的碎片化管理。
 
-> **实现状态**：`serve`、`warden-agent` 业务命令仍为骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。生产上线前请在 staging 验收，并以 release notes 为准。
+> **实现状态**：`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。ACME 签发/续期调度与 dashboard 发布仍待接线，生产上线前请在 staging 验收，并以 release notes 为准。
 
 ## 设计目标
 

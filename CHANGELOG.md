@@ -8,9 +8,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- `warden-server serve`：agent 注册与令牌刷新、按域名授权的证书列表、密封 bundle 拉取（ETag/304）、
+  安装报告与续期请求 API；本地 admin Unix socket 支持创建/授权/吊销 agent；暴露
+  `/healthz`、`/readyz`、`/metrics`。
+- `warden-agent enroll/run/once/sync/status/doctor`：Ed25519 CW1 请求签名、refresh token 轮换、
+  X25519 密封私钥解封、digest/证书链/私钥匹配校验、原子版本安装与本地 hooks。
+- 严格 YAML 配置加载与校验、文件型 token 签名 keyring、分发链路单元与集成测试。
+
 ### 计划中
 
-- `warden-server serve` 与 `warden-agent` 业务命令（run/once/enroll/doctor/status/sync）从骨架接入真实业务。
+- 将 ACME 签发/续期调度与 dashboard 发布接入 `serve`。
 - 真实公网 ACME + DNS-01 的 staging 端到端验收（当前由本地 CA `drill` 覆盖同一代码路径）。
 
 ## [v0.8.0] - 2026-12-12
