@@ -558,6 +558,7 @@ curl -fsS http://127.0.0.1:8443/metrics | grep 'certwarden_scheduler_tick_second
 make bench BENCH_COUNT=3
 make bench-issue
 make bench-rotation
+make bench-storm
 
 # 规则与指标契约
 make prometheus-verify
@@ -566,7 +567,8 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 
 `make bench` 覆盖 SQLite、证书校验/加密落盘、并发续期和调度扫描；`make bench-issue`
 测量 100 并发签发与 100 张批量续期；`make bench-rotation` 是 fsync 密集的多 CA 轮换基准，
-后两者默认不在 `make bench` 内。绝对耗时依赖宿主磁盘，复测时记录
+`make bench-storm` 覆盖 `renewal.concurrency` 8–64、500/1000 张续期风暴与 3-CA 轮换风暴。
+后三者默认不在 `make bench` 内。绝对耗时依赖宿主磁盘，复测时记录
 机型、文件系统、磁盘利用率与 `fsync` p99，并与 [`benchmarks.md`](benchmarks.md) 的区间对照。
 
 ### 7.2 升级/扩容前检查单

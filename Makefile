@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-rotation build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -73,6 +73,9 @@ BENCH_ROTATION_COUNT ?= 3
 # Issuance/batch benchmarks are one full 100-certificate batch per iteration.
 BENCH_ISSUE_TIME ?= 1x
 BENCH_ISSUE_COUNT ?= 3
+# Storm benchmarks: one full 500/1000-cert burst per iteration.
+BENCH_STORM_TIME ?= 1x
+BENCH_STORM_COUNT ?= 3
 
 bench:
 	$(GO) test ./internal/store    -run '^$$' -bench . -benchtime=$(BENCH_STORE_TIME) -count=$(BENCH_COUNT)
@@ -91,6 +94,14 @@ bench-rotation:
 bench-issue:
 	$(GO) test ./internal/certrepo -run '^$$' -bench 'BenchmarkConcurrentIssuance100' -benchtime=$(BENCH_ISSUE_TIME) -count=$(BENCH_ISSUE_COUNT)
 	$(GO) test ./internal/renewal  -run '^$$' -bench 'BenchmarkBatchRenewal100'      -benchtime=$(BENCH_ISSUE_TIME) -count=$(BENCH_ISSUE_COUNT)
+
+# Scale iteration: production ProcessDue up to 64-way concurrency, a full
+# 500/1000-cert renewal burst, and a 3-CA rotation storm. Deliberately I/O
+# heavy; run on an idle machine and compare medians, not best runs.
+bench-storm:
+	$(GO) test ./internal/renewal -run '^$$' -bench 'BenchmarkBatchRenewalHighConcurrency' -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
+	$(GO) test ./internal/renewal -run '^$$' -bench 'BenchmarkRenewalStorm'                -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
+	$(GO) test ./internal/drill   -run '^$$' -bench 'BenchmarkRotationStorm'               -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.
