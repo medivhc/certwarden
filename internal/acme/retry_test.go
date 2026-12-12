@@ -331,3 +331,57 @@ func TestIssueMissingAccountStillFailsFast(t *testing.T) {
 		t.Fatalf("error = %v, want ErrNoAccount", err)
 	}
 }
+
+// TestFailoverRunnerSuccessfulPrimaryHasNoFallbackMetric guards the
+// CertwardenACMFallback alert against false positives: a normal issuance on the
+// primary CA must not look like a degradation.
+func TestFailoverRunnerSuccessfulPrimaryHasNoFallbackMetric(t *testing.T) {
+	metrics := &fakeACMEmetrics{}
+	runner := newFailoverRunner(RetryPolicy{MaxAttempts: 2}, BreakerConfig{}, nil, metrics)
+	result, used, err := runner.run(context.Background(), []CAConfig{{Name: "primary"}, {Name: "backup"}}, func(_ context.Context, ca CAConfig) (*IssueResult, error) {
+		return &IssueResult{CAName: ca.Name}, nil
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if used.Name != "primary" || result.CAName != "primary" {
+		t.Fatalf("used = %+v result = %+v", used, result)
+	}
+	attempts, fallbacks := metrics.snapshot()
+	if len(fallbacks) != 0 {
+		t.Fatalf("fallbacks = %v, want none", fallbacks)
+	}
+	if len(attempts) != 1 || attempts[0] != "primary/success" {
+		t.Fatalf("attempts = %v, want only primary/success", attempts)
+	}
+}
+
+// TestFailoverRunnerSameCAAfterRetryHasNoFallbackMetric covers a transient
+// failure that succeeds on retry: this is still the primary CA, so it must not
+// raise the fallback alert.
+func TestFailoverRunnerSameCAAfterRetryHasNoFallbackMetric(t *testing.T) {
+	metrics := &fakeACMEmetrics{}
+	runner := newFailoverRunner(
+		RetryPolicy{MaxAttempts: 2, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond},
+		BreakerConfig{}, nil, metrics,
+	)
+	runner.sleep = func(context.Context, time.Duration) error { return nil }
+	calls := 0
+	_, used, err := runner.run(context.Background(), []CAConfig{{Name: "primary"}, {Name: "backup"}}, func(_ context.Context, ca CAConfig) (*IssueResult, error) {
+		calls++
+		if calls == 1 {
+			return nil, fakeNetError{}
+		}
+		return &IssueResult{CAName: ca.Name}, nil
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if used.Name != "primary" {
+		t.Fatalf("used = %s, want primary after retry", used.Name)
+	}
+	_, fallbacks := metrics.snapshot()
+	if len(fallbacks) != 0 {
+		t.Fatalf("fallbacks = %v, want none", fallbacks)
+	}
+}

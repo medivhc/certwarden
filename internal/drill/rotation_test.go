@@ -2,6 +2,7 @@ package drill
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,5 +77,105 @@ func TestRunRejectsNonPositiveRenewalsAsOneRound(t *testing.T) {
 	}
 	if report.Renewals != 1 || report.RenewedVersion != 2 {
 		t.Fatalf("renewals/version = %d/%d, want 1/2", report.Renewals, report.RenewedVersion)
+	}
+}
+
+func TestRunRotatesCAsAcrossRenewalRounds(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "ca-rotation")
+	report, err := Run(context.Background(), Options{
+		WorkDir:  work,
+		Domain:   "rotation.ca.drill.internal",
+		Renewals: 3,
+		CAPool:   3,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !report.OK {
+		t.Fatalf("report not ok: %+v", report)
+	}
+	if report.CAPoolSize != 3 {
+		t.Fatalf("CA pool = %d, want 3", report.CAPoolSize)
+	}
+	if len(report.CAIssuances) != 4 {
+		t.Fatalf("issuances = %+v, want one per version", report.CAIssuances)
+	}
+	wantCAs := []string{"certwarden drill CA", "certwarden drill CA 2", "certwarden drill CA 3", "certwarden drill CA"}
+	for i, want := range wantCAs {
+		if report.CAIssuances[i].Version != i+1 || report.CAIssuances[i].CA != want {
+			t.Fatalf("issuance %d = %+v, want version %d on %q", i, report.CAIssuances[i], i+1, want)
+		}
+		if report.CAIssuances[i].Fallback {
+			t.Fatalf("issuance %d unexpectedly used fallback", i)
+		}
+	}
+	if report.CARotations != 3 {
+		t.Fatalf("CA rotations = %d, want 3", report.CARotations)
+	}
+	if report.CAFallbacks != 0 {
+		t.Fatalf("CA fallbacks = %d, want 0", report.CAFallbacks)
+	}
+	// GC keeps the current and previous version on disk; each retained version
+	// must have an encrypted key and no plaintext sibling.
+	encrypted := 0
+	err = filepath.WalkDir(report.DataDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		switch entry.Name() {
+		case "privkey.pem.enc":
+			encrypted++
+		case "privkey.pem":
+			return fmt.Errorf("plaintext private key at %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk data dir: %v", err)
+	}
+	if encrypted < 2 {
+		t.Fatalf("encrypted versions on disk = %d, want >= 2", encrypted)
+	}
+}
+
+func TestRunSimulatesPrimaryCAFailureAndFallback(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "ca-failover")
+	report, err := Run(context.Background(), Options{
+		WorkDir:     work,
+		Domain:      "rotation.failover.drill.internal",
+		Renewals:    2,
+		CAPool:      2,
+		FailCARound: 1,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !report.OK {
+		t.Fatalf("report not ok: %+v", report)
+	}
+	if report.CAFallbacks != 1 {
+		t.Fatalf("CA fallbacks = %d, want 1", report.CAFallbacks)
+	}
+	if len(report.CAIssuances) != 3 {
+		t.Fatalf("issuances = %+v, want 3", report.CAIssuances)
+	}
+	round1 := report.CAIssuances[1]
+	if !round1.Fallback || round1.Version != 2 {
+		t.Fatalf("round 1 issuance = %+v, want version 2 with fallback", round1)
+	}
+	if report.RenewedVersion != 3 {
+		t.Fatalf("renewed version = %d, want 3", report.RenewedVersion)
+	}
+}
+
+func TestRunRejectsInvalidCAOptions(t *testing.T) {
+	if _, err := Run(context.Background(), Options{FailCARound: 1, CAPool: 1}); err == nil {
+		t.Fatal("Run accepted --fail-ca-round without a CA pool")
+	}
+	if _, err := Run(context.Background(), Options{FailCARound: 3, CAPool: 2, Renewals: 2}); err == nil {
+		t.Fatal("Run accepted --fail-ca-round beyond the renewal count")
 	}
 }

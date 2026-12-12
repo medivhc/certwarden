@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
@@ -67,6 +68,15 @@ type Options struct {
 	// certificate by one immutable version, which makes the option useful for
 	// rotation drills.
 	Renewals int
+	// CAPool is the number of ephemeral certificate authorities rotated across
+	// renewal rounds. Zero or one keeps the historical single-CA behaviour.
+	// Each round uses the next CA so the drill proves that the renewal path can
+	// move a certificate between authorities without losing versions.
+	CAPool int
+	// FailCARound forces the round's primary CA to fail once, exercising the
+	// same-CA-to-next-CA fallback path. It is 1-based. Zero disables simulated
+	// failure. It requires CAPool >= 2.
+	FailCARound int
 	// Keep preserves an automatically created work directory.
 	Keep bool
 	// OnStep, when set, is called after each lifecycle step finishes. It is
@@ -107,10 +117,26 @@ type Report struct {
 	BackupFiles          int       `json:"backup_files,omitempty"`
 	RestoredFiles        int       `json:"restored_files,omitempty"`
 	RestoredCertificates int       `json:"restored_certificates,omitempty"`
-	Kept                 bool      `json:"kept"`
-	DurationMS           int64     `json:"duration_ms"`
-	Steps                []Step    `json:"steps"`
-	Errors               []string  `json:"errors,omitempty"`
+	// CAPoolSize is the number of CAs used for rotation. CARotations counts
+	// renewal rounds that moved the certificate to a different CA, and
+	// CAFallbacks counts rounds where the primary CA failed and the next one
+	// issued instead.
+	CAPoolSize  int          `json:"ca_pool_size"`
+	CARotations int          `json:"ca_rotations"`
+	CAFallbacks int          `json:"ca_fallbacks"`
+	CAIssuances []CAIssuance `json:"ca_issuances,omitempty"`
+	Kept        bool         `json:"kept"`
+	DurationMS  int64        `json:"duration_ms"`
+	Steps       []Step       `json:"steps"`
+	Errors      []string     `json:"errors,omitempty"`
+}
+
+// CAIssuance records which CA issued one certificate version and whether the
+// issuance required falling back from the round's primary CA.
+type CAIssuance struct {
+	Version  int    `json:"version"`
+	CA       string `json:"ca"`
+	Fallback bool   `json:"fallback,omitempty"`
 }
 
 // Run executes the lifecycle. It returns a report even when a step fails; the
@@ -211,10 +237,35 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		return report, fmt.Errorf("drill: migrate: %w", err)
 	}
 
-	ca, err := newLocalCA()
+	ca, err := newLocalCA("certwarden drill CA")
 	if err != nil {
 		return report, fmt.Errorf("drill: create local CA: %w", err)
 	}
+	cas := []*localCA{ca}
+	poolSize := opts.CAPool
+	if poolSize <= 0 {
+		poolSize = 1
+	}
+	renewals := opts.Renewals
+	if renewals <= 0 {
+		renewals = 1
+	}
+	if opts.FailCARound > 0 {
+		if poolSize < 2 {
+			return report, fmt.Errorf("drill: --fail-ca-round requires --ca-pool >= 2")
+		}
+		if opts.FailCARound > renewals {
+			return report, fmt.Errorf("drill: --fail-ca-round %d exceeds %d renewal round(s)", opts.FailCARound, renewals)
+		}
+	}
+	for i := 1; i < poolSize; i++ {
+		extra, err := newLocalCA(fmt.Sprintf("certwarden drill CA %d", i+1))
+		if err != nil {
+			return report, fmt.Errorf("drill: create local CA %d: %w", i+1, err)
+		}
+		cas = append(cas, extra)
+	}
+	report.CAPoolSize = len(cas)
 	repo := certrepo.NewService(st, master, dataDir)
 	names := []string{domain, "www." + domain}
 
@@ -234,20 +285,17 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		report.CertificateID = cert.ID
 		report.InitialVersion = cert.CurrentVersion
 		report.InitialNotAfter = cert.NotAfter.UTC()
-		return fmt.Sprintf("%s v%d", cert.ID, cert.CurrentVersion), nil
+		report.CAIssuances = append(report.CAIssuances, CAIssuance{Version: cert.CurrentVersion, CA: ca.name})
+		return fmt.Sprintf("%s v%d (%s)", cert.ID, cert.CurrentVersion, ca.name), nil
 	}); err != nil {
 		return report, fmt.Errorf("drill: issue: %w", err)
 	}
 
 	metrics := telemetry.NewMetrics()
-	renewals := opts.Renewals
-	if renewals <= 0 {
-		renewals = 1
-	}
 	if err := step("renew", func() (string, error) {
 		var simulated time.Time
-		issuer := &localIssuer{
-			ca:       ca,
+		issuer := &rotationIssuer{
+			cas:      cas,
 			validity: renewedValidity,
 			now:      func() time.Time { return simulated },
 		}
@@ -275,6 +323,14 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			if now.Before(due) {
 				return "", fmt.Errorf("round %d: simulated time %s is before renewal window (due %s)", i, now.Format(time.RFC3339), due.Format(time.RFC3339))
 			}
+			// Round-robin the primary CA so every round proves the certificate
+			// can move between authorities. Round 1 starts at index 1, which
+			// also differs from the initial issue on cas[0].
+			primary := i % len(cas)
+			issuer.setPrimary(primary)
+			if opts.FailCARound == i {
+				issuer.failNext(cas[primary].name)
+			}
 			if err := scheduler.Tick(ctx, now); err != nil {
 				return "", fmt.Errorf("round %d: %w", i, err)
 			}
@@ -292,6 +348,27 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			if !now.Before(cert.NotAfter) {
 				return "", fmt.Errorf("round %d: renewed certificate expired at simulated time %s (NotAfter %s)", i, now.Format(time.RFC3339), cert.NotAfter.Format(time.RFC3339))
 			}
+			used, fallback := issuer.lastIssuance()
+			if used == "" {
+				return "", fmt.Errorf("round %d: no CA recorded an issuance", i)
+			}
+			usedCA := findCA(cas, used)
+			if usedCA == nil {
+				return "", fmt.Errorf("round %d: issued by unknown CA %q", i, used)
+			}
+			if cert.Issuer != usedCA.cert.Subject.String() {
+				return "", fmt.Errorf("round %d: stored issuer %q does not match issuing CA %q", i, cert.Issuer, usedCA.cert.Subject.String())
+			}
+			report.CAIssuances = append(report.CAIssuances, CAIssuance{Version: cert.CurrentVersion, CA: used, Fallback: fallback})
+			if fallback {
+				report.CAFallbacks++
+			}
+			if i > 1 || poolSize > 1 {
+				prev := report.CAIssuances[len(report.CAIssuances)-2]
+				if prev.CA != used {
+					report.CARotations++
+				}
+			}
 			history, err := st.ListRenewals(ctx, cert.ID)
 			if err != nil {
 				return "", err
@@ -299,6 +376,9 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			if len(history) < i || history[0].Status != model.RenewalSucceeded {
 				return "", fmt.Errorf("round %d: renewal history is %+v, want a succeeded renewal", i, history)
 			}
+		}
+		if err := verifyEncryptedVersions(ctx, st, report.CertificateID); err != nil {
+			return "", err
 		}
 		cert, err := st.GetCertificate(ctx, report.CertificateID)
 		if err != nil {
@@ -310,7 +390,8 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		report.SimulatedAt = simulated
 		report.RenewedDueAt = report.RenewedNotAfter.Add(-renewBefore)
 		report.RenewBeforeHours = int(renewBefore / time.Hour)
-		return fmt.Sprintf("%d -> %d (%d round(s), simulated %s)", report.InitialVersion, cert.CurrentVersion, renewals, simulated.Format(time.RFC3339)), nil
+		return fmt.Sprintf("%d -> %d (%d round(s), simulated %s; %d CA(s), %d rotation(s), %d fallback(s))",
+			report.InitialVersion, cert.CurrentVersion, renewals, simulated.Format(time.RFC3339), len(cas), report.CARotations, report.CAFallbacks), nil
 	}); err != nil {
 		return report, fmt.Errorf("drill: renew: %w", err)
 	}
@@ -426,6 +507,15 @@ func traceResult(report *Report) {
 		fields = append(fields, tracing.Str("simulated_at", report.SimulatedAt.UTC().Format(time.RFC3339)))
 	}
 	fields = append(fields, tracing.Int("duration_ms", report.DurationMS))
+	if report.CAPoolSize > 1 {
+		// Appended last so the extra keys can never displace the core lifecycle
+		// fields when tracekit enforces its per-event KV budget.
+		fields = append(fields,
+			tracing.Int("ca_pool", int64(report.CAPoolSize)),
+			tracing.Int("ca_rotations", int64(report.CARotations)),
+			tracing.Int("ca_fallbacks", int64(report.CAFallbacks)),
+		)
+	}
 	tracing.Emit(context.Background(), level, TraceEventDrillResult, fields...)
 }
 
@@ -448,12 +538,16 @@ func ensureMasterKey(path string) (*cryptox.MasterKey, error) {
 
 // localCA is an ephemeral certificate authority used only by the drill.
 type localCA struct {
+	name string
 	key  *ecdsa.PrivateKey
 	cert *x509.Certificate
 	pem  []byte
 }
 
-func newLocalCA() (*localCA, error) {
+func newLocalCA(name string) (*localCA, error) {
+	if strings.TrimSpace(name) == "" {
+		name = "certwarden drill CA"
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate CA key: %w", err)
@@ -465,7 +559,7 @@ func newLocalCA() (*localCA, error) {
 	now := time.Now().UTC()
 	template := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "certwarden drill CA", Organization: []string{"certwarden drill"}},
+		Subject:               pkix.Name{CommonName: name, Organization: []string{"certwarden drill"}},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(caValidity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
@@ -482,6 +576,7 @@ func newLocalCA() (*localCA, error) {
 		return nil, fmt.Errorf("parse CA certificate: %w", err)
 	}
 	return &localCA{
+		name: name,
 		key:  key,
 		cert: cert,
 		pem:  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
@@ -542,24 +637,118 @@ func (ca *localCA) issueAt(names []string, validity time.Duration, now time.Time
 		Serial:        serial.Text(16),
 		NotBefore:     template.NotBefore,
 		NotAfter:      template.NotAfter,
+		CAName:        ca.name,
 	}, nil
 }
 
-type localIssuer struct {
-	ca       *localCA
+// rotationIssuer rotates issuance across a pool of local CAs and can simulate
+// a primary-CA outage so the drill exercises fallback. It is intentionally
+// small: the production failover lives in internal/acme, while the drill only
+// needs to prove that the renewal path can persist a version issued by a
+// different authority.
+type rotationIssuer struct {
+	mu       sync.Mutex
+	cas      []*localCA
 	validity time.Duration
 	now      func() time.Time
+	primary  int
+	failures map[string]int
+	lastCA   string
+	fallback bool
 }
 
-func (i *localIssuer) Issue(_ context.Context, req acme.IssueRequest) (*acme.IssueResult, error) {
+func (i *rotationIssuer) setPrimary(index int) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if len(i.cas) == 0 {
+		return
+	}
+	i.primary = ((index % len(i.cas)) + len(i.cas)) % len(i.cas)
+}
+
+func (i *rotationIssuer) failNext(name string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.failures == nil {
+		i.failures = make(map[string]int)
+	}
+	i.failures[name] = 1
+}
+
+func (i *rotationIssuer) lastIssuance() (ca string, fallback bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.lastCA, i.fallback
+}
+
+func (i *rotationIssuer) Issue(_ context.Context, req acme.IssueRequest) (*acme.IssueResult, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if len(i.cas) == 0 {
+		return nil, errors.New("no drill CAs configured")
+	}
 	now := time.Now().UTC()
 	if i.now != nil {
 		now = i.now().UTC()
 	}
-	return i.ca.issueAt(req.Names, i.validity, now)
+	var attempted []string
+	for offset := 0; offset < len(i.cas); offset++ {
+		ca := i.cas[(i.primary+offset)%len(i.cas)]
+		if i.failures[ca.name] > 0 {
+			i.failures[ca.name]--
+			attempted = append(attempted, ca.name+" (simulated outage)")
+			continue
+		}
+		result, err := ca.issueAt(req.Names, i.validity, now)
+		if err != nil {
+			return nil, err
+		}
+		i.lastCA = ca.name
+		i.fallback = offset > 0
+		return result, nil
+	}
+	return nil, fmt.Errorf("all drill CAs failed: %s", strings.Join(attempted, ", "))
 }
 
-func (i *localIssuer) Revoke(context.Context, *model.Certificate, acme.RevocationReason) error {
+func (i *rotationIssuer) Revoke(context.Context, *model.Certificate, acme.RevocationReason) error {
+	return nil
+}
+
+func findCA(cas []*localCA, name string) *localCA {
+	for _, ca := range cas {
+		if ca.name == name {
+			return ca
+		}
+	}
+	return nil
+}
+
+// verifyEncryptedVersions asserts that every immutable version on disk has an
+// encrypted private key and no plaintext key sibling. The shell drill repeats
+// this from outside the process, but checking here keeps `warden-server drill`
+// honest on its own.
+func verifyEncryptedVersions(ctx context.Context, st store.Store, certID string) error {
+	versions, err := st.ListVersions(ctx, certID)
+	if err != nil {
+		return fmt.Errorf("list versions: %w", err)
+	}
+	if len(versions) == 0 {
+		return errors.New("certificate has no versions")
+	}
+	for _, version := range versions {
+		if version.PrivKeyEncPath == "" {
+			return fmt.Errorf("version %d has no encrypted private key path", version.Version)
+		}
+		if _, err := os.Stat(version.PrivKeyEncPath); err != nil {
+			return fmt.Errorf("version %d encrypted key: %w", version.Version, err)
+		}
+		plaintext := filepath.Join(filepath.Dir(version.PrivKeyEncPath), "privkey.pem")
+		if _, err := os.Stat(plaintext); err == nil {
+			return fmt.Errorf("version %d wrote a plaintext private key at %s", version.Version, plaintext)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("version %d plaintext key check: %w", version.Version, err)
+		}
+	}
 	return nil
 }
 

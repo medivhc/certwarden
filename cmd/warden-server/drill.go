@@ -22,6 +22,8 @@ func runDrillUI(ui *cliui.UI, args []string) error {
 	workDir := fs.String("work-dir", "", "directory for drill data, backup, and restored state (default: temporary)")
 	domain := fs.String("domain", drill.DefaultDomain, "primary certificate name")
 	renewals := fs.Int("renewals", 1, "forced renewal rounds after the initial issue (rotation drill)")
+	caPool := fs.Int("ca-pool", 1, "number of ephemeral CAs rotated across renewal rounds (>=1)")
+	failCARound := fs.Int("fail-ca-round", 0, "make this 1-based round's primary CA fail once to exercise fallback (requires --ca-pool >= 2; 0 disables)")
 	keep := fs.Bool("keep", false, "keep an automatically created work directory")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := cliui.Parse(fs, args); err != nil {
@@ -35,6 +37,20 @@ func runDrillUI(ui *cliui.UI, args []string) error {
 	}
 	if *renewals < 1 {
 		return usageErrHint("--renewals must be at least 1", "drill: --renewals must be >= 1")
+	}
+	if *caPool < 1 {
+		return usageErrHint("--ca-pool must be at least 1", "drill: --ca-pool must be >= 1")
+	}
+	if *failCARound < 0 {
+		return usageErrHint("--fail-ca-round must not be negative", "drill: --fail-ca-round must be >= 0")
+	}
+	if *failCARound > 0 {
+		if *caPool < 2 {
+			return usageErrHint("fallback needs at least two CAs; add --ca-pool 2", "drill: --fail-ca-round requires --ca-pool >= 2")
+		}
+		if *failCARound > *renewals {
+			return usageErrHint("choose a round within --renewals", "drill: --fail-ca-round must not exceed --renewals")
+		}
 	}
 
 	var onStep func(drill.Step)
@@ -56,11 +72,13 @@ func runDrillUI(ui *cliui.UI, args []string) error {
 
 	started := time.Now()
 	report, err := drill.Run(context.Background(), drill.Options{
-		WorkDir:  *workDir,
-		Domain:   *domain,
-		Renewals: *renewals,
-		Keep:     *keep,
-		OnStep:   onStep,
+		WorkDir:     *workDir,
+		Domain:      *domain,
+		Renewals:    *renewals,
+		CAPool:      *caPool,
+		FailCARound: *failCARound,
+		Keep:        *keep,
+		OnStep:      onStep,
 	})
 	if report == nil {
 		return withHint(err, "check that --work-dir is writable and has enough free space")
@@ -97,6 +115,9 @@ func printDrillReport(ui *cliui.UI, report *drill.Report, elapsed time.Duration,
 	ui.Printf("  domain:     %s\n", report.Domain)
 	if report.CertificateID != "" {
 		ui.Printf("  certificate: %s (v%d -> v%d)\n", report.CertificateID, report.InitialVersion, report.RenewedVersion)
+	}
+	if report.CAPoolSize > 0 {
+		ui.Printf("  CA pool:    %d (rotations %d, fallbacks %d)\n", report.CAPoolSize, report.CARotations, report.CAFallbacks)
 	}
 	if report.Kept {
 		ui.Printf("  artifacts:  kept\n")
