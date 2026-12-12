@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -68,6 +68,11 @@ alert-scenarios:
 
 recovery-drill:
 	@GO="$(GO)" bash deploy/recovery-drill.sh $(RECOVERY_DRILL_FLAGS)
+
+# Opt-in real-ACME integration test against a local Pebble container. Requires
+# Docker; no public CA, DNS credentials, or outbound ACME traffic.
+pebble-integration:
+	@GO="$(GO)" bash deploy/tests/pebble-integration.sh $(PEBBLE_INTEGRATION_FLAGS)
 
 # P8 acceptance: version contract + local-CA lifecycle + alerting + release
 # bundle/checksum + staged install. No root, systemd, DNS, or public ACME.

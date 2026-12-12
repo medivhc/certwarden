@@ -409,7 +409,8 @@ warden-server alert-test --url http://127.0.0.1:18080/hook \
   `/v1/agent/certificates`、`/v1/agent/certificates/{id}/bundle`、`/v1/agent/reports`、
   `/v1/agent/certificates/{id}/renew-request`，以及 `/healthz`、`/readyz`、`/metrics`；
 - **本地 admin Unix socket**（`admin_socket`，默认 `<data_dir>/admin.sock`，权限 `0600`）：
-  agent 创建、授权、吊销与状态查询。admin API 不绑定网络地址。
+  agent 创建、授权、吊销与状态查询；配置 `acme.cas` 后还包括订单创建/继续、证书续期与吊销。
+  admin API 不绑定网络地址。
 
 ```bash
 sudo warden-server serve --config /etc/certwarden/server.yaml \
@@ -440,9 +441,30 @@ warden-agent doctor --config /etc/certwarden/agent.yaml   # 预检
 `output_dir/<cert_id>/<version>/`，再原子切换 `current` 符号链接；`run` 按
 `check_interval`（加 `jitter`）循环。
 
-仍未接线：ACME 签发/续期调度、dashboard 发布，以及
-`keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` 管理命令
-（当前返回 `not implemented`）。
+配置 `acme.cas` 后，可用 admin socket 发起真实签发。worker 异步处理订单；DNS-01 使用
+`dns.default_provider`，HTTP-01 使用 `acme.http01_port`：
+
+```bash
+# 队列化一个订单（返回 order_id）
+curl --unix-socket /run/certwarden/admin.sock -sS \
+  -H 'Content-Type: application/json' \
+  -d '{"names":["example.com","www.example.com"],"challenge":"dns-01"}' \
+  http://localhost/v1/admin/orders
+
+# 手动 DNS provider：按提示添加 TXT 后继续
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/orders/<order_id>/continue
+
+# 立即续期 / 吊销已有证书
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/certificates/<cert_id>/renew
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  -H 'Content-Type: application/json' -d '{"reason":4}' \
+  http://localhost/v1/admin/certificates/<cert_id>/revoke
+```
+
+仍未接线：dashboard 发布，以及 `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit`
+管理命令（当前返回 `not implemented`）。
 
 ## 11. 排障速查
 

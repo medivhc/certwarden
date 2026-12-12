@@ -25,6 +25,8 @@ type Store interface {
 	// Accounts
 	CreateAccount(ctx context.Context, a *model.ACMEAccount) error
 	GetAccount(ctx context.Context, id string) (*model.ACMEAccount, error)
+	FindAccountByCAEmail(ctx context.Context, caName, email string) (*model.ACMEAccount, error)
+	UpdateAccount(ctx context.Context, a *model.ACMEAccount) error
 
 	// Orders
 	CreateOrder(ctx context.Context, o *model.Order) error

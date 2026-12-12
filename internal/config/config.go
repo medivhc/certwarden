@@ -33,14 +33,31 @@ type ACMEConfig struct {
 	KeyType   string     `yaml:"key_type"`
 	AcceptTOS bool       `yaml:"accept_tos"`
 	CAs       []CAConfig `yaml:"cas"`
+	// HTTP01Interface and HTTP01Port bound the temporary challenge listener
+	// used by http-01 orders and renewals.
+	HTTP01Interface string `yaml:"http01_interface"`
+	HTTP01Port      string `yaml:"http01_port"`
+	// DNS propagation timing applies to dns-01 orders. lego polls the
+	// authoritative name servers until the TXT record is visible.
+	DNSPropagationTimeout  string `yaml:"dns_propagation_timeout"`
+	DNSPropagationInterval string `yaml:"dns_propagation_interval"`
+	// SkipDNSPropagationCheck disables lego's propagation wait. It is intended
+	// for local test CAs only; production configuration must leave it false.
+	SkipDNSPropagationCheck bool `yaml:"skip_dns_propagation_check"`
+	// CAFile is an optional PEM bundle trusted for the ACME directory
+	// connection and for validating issued chains. Use it with private CAs and
+	// local test CAs such as Pebble; public CAs use the system trust store.
+	CAFile string `yaml:"ca_file"`
 }
 
 // CAConfig describes one ACME certificate authority.
 type CAConfig struct {
-	Name         string `yaml:"name"`
-	DirectoryURL string `yaml:"directory_url"`
-	EABKID       string `yaml:"eab_kid"`
-	EABHMACFile  string `yaml:"eab_hmac_file"`
+	Name           string `yaml:"name"`
+	DirectoryURL   string `yaml:"directory_url"`
+	EABKID         string `yaml:"eab_kid"`
+	EABHMACFile    string `yaml:"eab_hmac_file"`
+	PreferredChain string `yaml:"preferred_chain"`
+	Profile        string `yaml:"profile"`
 }
 
 // DNSConfig lists configured DNS providers.

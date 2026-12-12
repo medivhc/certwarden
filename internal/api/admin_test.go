@@ -1,0 +1,130 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/medivhc/certwarden/internal/model"
+	"github.com/medivhc/certwarden/internal/orders"
+	"github.com/medivhc/certwarden/pkg/protocol"
+)
+
+type fakeOrderManager struct {
+	created   *orders.CreateRequest
+	order     *model.Order
+	continued string
+	canceled  string
+	err       error
+}
+
+func (f *fakeOrderManager) Create(_ context.Context, req orders.CreateRequest) (*model.Order, error) {
+	f.created = &req
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.order != nil {
+		return f.order, nil
+	}
+	return &model.Order{
+		ID:            "ord_test",
+		Domains:       req.Names,
+		ChallengeType: req.ChallengeType,
+		Status:        model.OrderQueued,
+		Trigger:       req.Trigger,
+	}, nil
+}
+
+func (f *fakeOrderManager) ContinueManual(_ context.Context, orderID string) error {
+	f.continued = orderID
+	return f.err
+}
+
+func (f *fakeOrderManager) Cancel(_ context.Context, orderID string) error {
+	f.canceled = orderID
+	return f.err
+}
+
+type fakeRenewalManager struct {
+	certID  string
+	trigger model.RenewalTrigger
+	at      time.Time
+}
+
+func (f *fakeRenewalManager) Schedule(_ context.Context, certID string, trigger model.RenewalTrigger, at time.Time) (*model.Renewal, error) {
+	f.certID = certID
+	f.trigger = trigger
+	f.at = at
+	return &model.Renewal{ID: "ren_test", CertificateID: certID, Status: model.RenewalScheduled, ScheduledAt: at}, nil
+}
+
+func TestAdminCreateOrder(t *testing.T) {
+	manager := &fakeOrderManager{}
+	a := NewAdminAPI(nil)
+	a.Orders = manager
+	body := `{"names":["example.com"],"challenge":"http-01","trigger":"agent","idempotency_key":"idem"}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(body))
+	a.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if manager.created == nil || manager.created.ChallengeType != protocol.ChallengeHTTP01 {
+		t.Fatalf("created = %+v", manager.created)
+	}
+	if manager.created.Trigger != model.OrderTriggerAgent || manager.created.IdempotencyKey != "idem" {
+		t.Fatalf("created = %+v", manager.created)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out["order_id"] != "ord_test" {
+		t.Fatalf("response = %v", out)
+	}
+}
+
+func TestAdminCreateOrderRejectsBadChallenge(t *testing.T) {
+	a := NewAdminAPI(nil)
+	a.Orders = &fakeOrderManager{}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(`{"names":["example.com"],"challenge":"tls-alpn-01"}`))
+	a.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestAdminContinueOrder(t *testing.T) {
+	manager := &fakeOrderManager{}
+	a := NewAdminAPI(nil)
+	a.Orders = manager
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders/ord_1/continue", nil)
+	a.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if manager.continued != "ord_1" {
+		t.Fatalf("continued = %q", manager.continued)
+	}
+}
+
+func TestAdminRenewCertificate(t *testing.T) {
+	manager := &fakeRenewalManager{}
+	a := NewAdminAPI(nil)
+	a.Renewals = manager
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/certificates/cert_1/renew", nil)
+	a.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if manager.certID != "cert_1" || manager.trigger != model.RenewalTriggerManual {
+		t.Fatalf("schedule = %+v", manager)
+	}
+}

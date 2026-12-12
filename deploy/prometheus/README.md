@@ -6,7 +6,7 @@
 - [`../../docs/MONITORING.md`](../../docs/MONITORING.md)：按故障场景组织的指标、查询、处置与测试矩阵；
 - 指标定义见 `internal/telemetry/telemetry.go`，HTTP 端点见 `internal/api`。
 
-> **当前状态**：`serve` 仍为骨架，`/metrics` 已由 API 路由和 drill 验证，但生产进程尚未把所有业务指标接到调度器。规则可以安全加载，尚未接线的序列会在对应子系统上线后自动生效。
+> **当前状态**：`/metrics` 由 `serve` 的 API 和后台 ACME 订单/续期 worker 共同更新；未配置 `acme.cas` 时只暴露分发面指标，规则仍可安全加载。抓取地址需从容器可达（不要只绑定 `127.0.0.1`）。
 
 ## 1. 抓取 `/metrics`
 

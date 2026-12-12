@@ -1,0 +1,5 @@
+{
+  "present": ["/usr/local/bin/certwarden-dns-hook", "present"],
+  "cleanup": ["/usr/local/bin/certwarden-dns-hook", "cleanup"],
+  "timeout": "30s"
+}

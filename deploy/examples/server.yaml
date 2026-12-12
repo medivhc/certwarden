@@ -1,5 +1,10 @@
 # certwarden server configuration example.
 #
+# Remove the acme.cas list to run serve in distribution-only mode. With
+# acme.cas configured, serve registers accounts, starts the order worker, and
+# schedules renewals; it needs outbound HTTPS to the CA plus either http-01
+# reachability or a dns-01 provider with API access.
+#
 # Container deployments must listen on 0.0.0.0 inside the container; the
 # compose example publishes only 127.0.0.1:8443 on the host.
 listen: "0.0.0.0:8443"
@@ -14,19 +19,49 @@ tls:
 
 acme:
   email: "ops@example.com"
-  challenge: "dns-01"
-  key_type: "ecdsa-p256"
+  challenge: "dns-01"             # dns-01 | http-01
+  key_type: "ecdsa-p256"          # ecdsa-p256 | rsa-2048 | rsa-4096
   accept_tos: true
+  # http-01 only: the temporary challenge listener. Bind 0.0.0.0 in a
+  # container so Pebble/Let's Encrypt can reach the validation path, and
+  # forward port 80 from the host or reverse proxy.
+  http01_interface: "0.0.0.0"
+  http01_port: "80"
+  # dns-01 propagation polling performed by lego. Leave the propagation check
+  # enabled in production; local test CAs may set skip_dns_propagation_check.
+  dns_propagation_timeout: "120s"
+  dns_propagation_interval: "2s"
+  # Optional PEM bundle for private CAs (for example Pebble). Public Let's
+  # Encrypt deployments should leave ca_file empty and use system roots.
+  ca_file: ""
   cas:
     - name: "letsencrypt"
       directory_url: "https://acme-v02.api.letsencrypt.org/directory"
+    - name: "letsencrypt-staging"
+      directory_url: "https://acme-staging-v02.api.letsencrypt.org/directory"
 
 dns:
-  default_provider: "manual"
+  # dns-01 requires a provider that can write TXT records unattended.
+  # "manual" is available for interactive admin orders but cannot complete
+  # an automatic renewal.
+  default_provider: "cloudflare"
   providers:
     manual:
       type: "manual"
       timeout: "24h"
+    cloudflare:
+      type: "cloudflare"
+      zone: "example.com"
+      credentials_file: "/etc/certwarden/secrets/cloudflare.env"
+    acmedns:
+      type: "acmedns"
+      credentials_file: "/etc/certwarden/secrets/acmedns.json"
+    hook:
+      # exec runs a present/cleanup command with the FQDN and TXT value
+      # appended as arguments (also exported as CERTWARDEN_DNS_FQDN/VALUE).
+      type: "exec"
+      credentials_file: "/etc/certwarden/secrets/dns-hook.json"
+      timeout: "30s"
 
 renewal:
   before: "720h"

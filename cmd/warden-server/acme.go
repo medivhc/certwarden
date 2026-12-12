@@ -1,0 +1,282 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/medivhc/certwarden/internal/acme"
+	"github.com/medivhc/certwarden/internal/alerts"
+	"github.com/medivhc/certwarden/internal/certrepo"
+	"github.com/medivhc/certwarden/internal/config"
+	"github.com/medivhc/certwarden/internal/cryptox"
+	"github.com/medivhc/certwarden/internal/dns"
+	"github.com/medivhc/certwarden/internal/orders"
+	"github.com/medivhc/certwarden/internal/renewal"
+	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/internal/telemetry"
+	"github.com/medivhc/certwarden/pkg/protocol"
+)
+
+const accountBootstrapTimeout = 45 * time.Second
+
+// acmeRuntime holds the real ACME components wired into serve. It is nil when
+// no certificate authority is configured, preserving the distribution-only
+// server mode used by the deployment drill.
+type acmeRuntime struct {
+	issuer           *acme.LegoIssuer
+	factory          *dns.Factory
+	accounts         *acme.PersistedAccountStore
+	defaultAccountID string
+	accountIDs       map[string]string
+	renewals         *renewal.Scheduler
+	orders           *orders.Worker
+}
+
+// buildACMERuntime converts server.yaml into a lego issuer, a persistent
+// account store, the DNS provider factory, and the renewal/order workers. It
+// registers an account for every configured CA before returning, so a
+// misconfigured CA fails serve startup instead of failing silently later.
+func buildACMERuntime(
+	ctx context.Context,
+	cfg *config.ServerConfig,
+	st store.Store,
+	repo *certrepo.Service,
+	master *cryptox.MasterKey,
+	logger *slog.Logger,
+	metrics *telemetry.Metrics,
+	notifier alerts.Notifier,
+) (*acmeRuntime, error) {
+	if cfg == nil || len(cfg.ACME.CAs) == 0 {
+		return nil, nil
+	}
+	if strings.TrimSpace(cfg.ACME.Email) == "" {
+		return nil, errors.New("serve: acme.email is required when acme.cas is configured")
+	}
+	if !cfg.ACME.AcceptTOS {
+		return nil, errors.New("serve: acme.accept_tos must be true")
+	}
+	challenge, err := challengeType(cfg.ACME.Challenge)
+	if err != nil {
+		return nil, err
+	}
+	keyType, err := keyType(cfg.ACME.KeyType)
+	if err != nil {
+		return nil, err
+	}
+	propagationTimeout, err := config.ParseDuration(cfg.ACME.DNSPropagationTimeout, "acme.dns_propagation_timeout")
+	if err != nil {
+		return nil, err
+	}
+	propagationInterval, err := config.ParseDuration(cfg.ACME.DNSPropagationInterval, "acme.dns_propagation_interval")
+	if err != nil {
+		return nil, err
+	}
+
+	factory := dns.NewFactory()
+	for name, provider := range cfg.DNS.Providers {
+		timeout := time.Duration(0)
+		if provider.Timeout != "" {
+			timeout, err = config.ParseDuration(provider.Timeout, "dns.providers["+name+"].timeout")
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := factory.Register(dns.ProviderConfig{
+			Name:            name,
+			Kind:            dns.ProviderKind(provider.Type),
+			Zone:            provider.Zone,
+			CredentialsFile: provider.CredentialsFile,
+			Timeout:         timeout,
+		}); err != nil {
+			return nil, fmt.Errorf("serve: dns provider %s: %w", name, err)
+		}
+	}
+	defaultProvider := cfg.DNS.DefaultProvider
+	if defaultProvider == "" && len(cfg.DNS.Providers) == 1 {
+		for name := range cfg.DNS.Providers {
+			defaultProvider = name
+		}
+	}
+	if challenge == protocol.ChallengeDNS01 && defaultProvider == "" {
+		return nil, errors.New("serve: dns.default_provider is required for dns-01")
+	}
+	if challenge == protocol.ChallengeDNS01 {
+		switch dns.ProviderKind(cfg.DNS.Providers[defaultProvider].Type) {
+		case dns.ProviderManual:
+			logger.Warn("dns-01 uses the manual provider; unattended orders and renewals will fail until an API provider is configured",
+				"provider", defaultProvider)
+		case dns.ProviderRFC2136:
+			logger.Warn("dns-01 uses the rfc2136 provider, which is not implemented yet", "provider", defaultProvider)
+		}
+	}
+
+	cas := make([]acme.CAConfig, 0, len(cfg.ACME.CAs))
+	for _, ca := range cfg.ACME.CAs {
+		var eabHMAC []byte
+		if ca.EABHMACFile != "" {
+			eabHMAC, err = os.ReadFile(ca.EABHMACFile)
+			if err != nil {
+				return nil, fmt.Errorf("serve: read eab hmac for %s: %w", ca.Name, err)
+			}
+		}
+		cas = append(cas, acme.CAConfig{
+			Name:           ca.Name,
+			DirectoryURL:   ca.DirectoryURL,
+			Email:          cfg.ACME.Email,
+			EABKID:         ca.EABKID,
+			EABHMAC:        eabHMAC,
+			PreferredChain: ca.PreferredChain,
+			Profile:        ca.Profile,
+		})
+	}
+
+	accounts, err := acme.NewPersistedAccountStore(st, master, cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	var trustPool *x509.CertPool
+	var httpClient *http.Client
+	if cfg.ACME.CAFile != "" {
+		trustPool = x509.NewCertPool()
+		pemData, readErr := os.ReadFile(cfg.ACME.CAFile)
+		if readErr != nil {
+			return nil, fmt.Errorf("serve: read acme.ca_file: %w", readErr)
+		}
+		if !trustPool.AppendCertsFromPEM(pemData) {
+			return nil, fmt.Errorf("serve: acme.ca_file %s has no certificates", cfg.ACME.CAFile)
+		}
+		httpClient = &http.Client{
+			Timeout: 90 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{RootCAs: trustPool, MinVersion: tls.VersionTLS12},
+			},
+		}
+	}
+	issuer, err := acme.NewLegoIssuerWithConfig(acme.Config{
+		CAs:                     cas,
+		DefaultCA:               cas[0].Name,
+		Accounts:                accounts,
+		DNSProviders:            factory,
+		HTTPClient:              httpClient,
+		IssuedRootCAs:           trustPool,
+		DNSPropagationTimeout:   propagationTimeout,
+		DNSPropagationInterval:  propagationInterval,
+		HTTP01Interface:         cfg.ACME.HTTP01Interface,
+		HTTP01Port:              cfg.ACME.HTTP01Port,
+		SkipDNSPropagationCheck: cfg.ACME.SkipDNSPropagationCheck,
+		CertificatePEM:          certificatePEMLoader(repo),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	accountIDs := make(map[string]string, len(cas))
+	for _, ca := range cas {
+		accountCtx, cancel := context.WithTimeout(ctx, accountBootstrapTimeout)
+		account, ensureErr := issuer.EnsureAccount(accountCtx, acme.AccountRequest{CAName: ca.Name})
+		cancel()
+		if ensureErr != nil {
+			return nil, fmt.Errorf("serve: ensure ACME account for %s: %w", ca.Name, ensureErr)
+		}
+		accountIDs[ca.Name] = account.ID
+		logger.Info("ACME account ready", "ca", ca.Name, "account_id", account.ID)
+	}
+	defaultAccount := accountIDs[cas[0].Name]
+
+	before, err := config.ParseDuration(cfg.Renewal.Before, "renewal.before")
+	if err != nil {
+		return nil, err
+	}
+	checkInterval, err := config.ParseDuration(cfg.Renewal.CheckInterval, "renewal.check_interval")
+	if err != nil {
+		return nil, err
+	}
+	backoff := make([]time.Duration, 0, len(cfg.Renewal.RetryBackoff))
+	for _, raw := range cfg.Renewal.RetryBackoff {
+		parsed, err := config.ParseDuration(raw, "renewal.retry_backoff")
+		if err != nil {
+			return nil, err
+		}
+		backoff = append(backoff, parsed)
+	}
+
+	scheduler := renewal.NewSchedulerWithOptions(st, issuer, renewal.Options{
+		Before:        before,
+		CheckInterval: checkInterval,
+		RetryBackoff:  backoff,
+		KeyType:       keyType,
+		Challenge:     challenge,
+		DNSProvider:   defaultProvider,
+		AccountID:     defaultAccount,
+		Saver:         repo,
+		GC:            repo,
+		Metrics:       metrics,
+		Alerts:        notifier,
+		Logger:        logger,
+	})
+	worker := orders.NewWorkerWithOptions(st, issuer, factory, orders.Options{
+		AccountID:     defaultAccount,
+		KeyType:       keyType,
+		Challenge:     challenge,
+		DNSProvider:   defaultProvider,
+		CheckInterval: checkInterval,
+		RetryBackoff:  backoff,
+		Saver:         repo,
+		Metrics:       metrics,
+		Logger:        logger,
+	})
+	return &acmeRuntime{
+		issuer:           issuer,
+		factory:          factory,
+		accounts:         accounts,
+		defaultAccountID: defaultAccount,
+		accountIDs:       accountIDs,
+		renewals:         scheduler,
+		orders:           worker,
+	}, nil
+}
+
+func certificatePEMLoader(repo *certrepo.Service) func(context.Context, string) ([]byte, error) {
+	return func(ctx context.Context, certID string) ([]byte, error) {
+		version, err := repo.CurrentVersion(ctx, certID)
+		if err != nil {
+			return nil, err
+		}
+		if version == nil || version.CertPEMPath == "" {
+			return nil, fmt.Errorf("serve: certificate %s has no leaf PEM", certID)
+		}
+		return os.ReadFile(version.CertPEMPath)
+	}
+}
+
+func challengeType(raw string) (protocol.ChallengeType, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "dns-01":
+		return protocol.ChallengeDNS01, nil
+	case "http-01":
+		return protocol.ChallengeHTTP01, nil
+	default:
+		return "", fmt.Errorf("serve: unsupported acme.challenge %q", raw)
+	}
+}
+
+func keyType(raw string) (protocol.KeyType, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "ecdsa-p256":
+		return protocol.KeyTypeECDSAP256, nil
+	case "rsa-2048":
+		return protocol.KeyTypeRSA2048, nil
+	case "rsa-4096":
+		return protocol.KeyTypeRSA4096, nil
+	default:
+		return "", fmt.Errorf("serve: unsupported acme.key_type %q", raw)
+	}
+}

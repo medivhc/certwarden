@@ -6,8 +6,13 @@
 #   curl -fsS http://127.0.0.1:19090/healthz
 #
 # The receiver stores every routed notification under deploy/monitoring/received/
-# so a drill can assert delivery. Point prometheus.yml at the certwarden listen
-# address for your host before using this outside a lab.
+# so a drill can assert delivery.
+#
+# Prometheus scrapes the host through host.docker.internal. A certwarden server
+# bound to 127.0.0.1:8443 is NOT reachable from inside the container, so for
+# this sample set the server's listen address to 0.0.0.0:8443 (or the host
+# gateway address) and restrict access with the host firewall / reverse proxy.
+# Update prometheus.yml when the real listen address differs.
 name: certwarden-monitoring
 
 services:

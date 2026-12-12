@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -8,11 +9,30 @@ import (
 	"strings"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/model"
+	"github.com/medivhc/certwarden/internal/orders"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
+
+// OrderManager is the subset of the ACME order worker used by the admin API.
+type OrderManager interface {
+	Create(ctx context.Context, req orders.CreateRequest) (*model.Order, error)
+	ContinueManual(ctx context.Context, orderID string) error
+	Cancel(ctx context.Context, orderID string) error
+}
+
+// RenewalManager is the subset of the renewal scheduler used by the admin API.
+type RenewalManager interface {
+	Schedule(ctx context.Context, certID string, trigger model.RenewalTrigger, at time.Time) (*model.Renewal, error)
+}
+
+// CertificateRevoker is the ACME revocation boundary.
+type CertificateRevoker interface {
+	Revoke(ctx context.Context, cert *model.Certificate, reason acme.RevocationReason) error
+}
 
 // AdminAPI is served only on the Unix socket. It is never bound to a network
 // address.
@@ -23,6 +43,9 @@ type AdminAPI struct {
 	Version   string
 	Started   time.Time
 	Now       func() time.Time
+	Orders    OrderManager
+	Renewals  RenewalManager
+	Issuer    CertificateRevoker
 }
 
 // EnrollmentTokenIssuer mints one-time enrollment tokens.
@@ -272,24 +295,171 @@ func (a *AdminAPI) AddDomain(w http.ResponseWriter, r *http.Request) {
 	writeNotImplemented(w, r)
 }
 
+type createOrderRequest struct {
+	Names          []string `json:"names"`
+	Domains        []string `json:"domains"`
+	Challenge      string   `json:"challenge"`
+	DNSProvider    string   `json:"dns_provider"`
+	AccountID      string   `json:"account_id"`
+	Trigger        string   `json:"trigger"`
+	IdempotencyKey string   `json:"idempotency_key"`
+}
+
 // CreateOrder implements POST /v1/admin/orders.
 func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+	if a.Orders == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME order worker is not configured")
+		return
+	}
+	var req createOrderRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	names := req.Names
+	if len(names) == 0 {
+		names = req.Domains
+	}
+	var challenge protocol.ChallengeType
+	switch strings.ToLower(strings.TrimSpace(req.Challenge)) {
+	case "", "dns-01":
+		challenge = protocol.ChallengeDNS01
+	case "http-01":
+		challenge = protocol.ChallengeHTTP01
+	default:
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "challenge must be dns-01 or http-01")
+		return
+	}
+	var trigger model.OrderTrigger
+	switch strings.ToLower(strings.TrimSpace(req.Trigger)) {
+	case "", "manual":
+		trigger = model.OrderTriggerManual
+	case "scheduler":
+		trigger = model.OrderTriggerScheduler
+	case "agent":
+		trigger = model.OrderTriggerAgent
+	case "ari":
+		trigger = model.OrderTriggerARI
+	default:
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "unsupported trigger")
+		return
+	}
+	order, err := a.Orders.Create(r.Context(), orders.CreateRequest{
+		AccountID:      strings.TrimSpace(req.AccountID),
+		Names:          names,
+		ChallengeType:  challenge,
+		DNSProvider:    strings.TrimSpace(req.DNSProvider),
+		Trigger:        trigger,
+		IdempotencyKey: strings.TrimSpace(req.IdempotencyKey),
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
+			return
+		}
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"order_id":       order.ID,
+		"status":         order.Status,
+		"names":          order.Domains,
+		"challenge_type": order.ChallengeType,
+		"trigger":        order.Trigger,
+	})
+}
+
+type continueOrderRequest struct {
+	Cancel bool `json:"cancel"`
 }
 
 // ContinueOrder implements POST /v1/admin/orders/{id}/continue.
 func (a *AdminAPI) ContinueOrder(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+	if a.Orders == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME order worker is not configured")
+		return
+	}
+	var req continueOrderRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+			return
+		}
+	}
+	id := r.PathValue("id")
+	var err error
+	if req.Cancel {
+		err = a.Orders.Cancel(r.Context(), id)
+	} else {
+		err = a.Orders.ContinueManual(r.Context(), id)
+	}
+	if err != nil {
+		writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // RenewCertificate implements POST /v1/admin/certificates/{id}/renew.
 func (a *AdminAPI) RenewCertificate(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+	if a.Renewals == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "renewal scheduler is not configured")
+		return
+	}
+	id := r.PathValue("id")
+	renewal, err := a.Renewals.Schedule(r.Context(), id, model.RenewalTriggerManual, a.now().UTC())
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "certificate not found")
+			return
+		}
+		writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"renewal_id":     renewal.ID,
+		"certificate_id": renewal.CertificateID,
+		"status":         renewal.Status,
+		"scheduled_at":   renewal.ScheduledAt,
+	})
+}
+
+type revokeCertificateRequest struct {
+	Reason int `json:"reason"`
 }
 
 // RevokeCertificate implements POST /v1/admin/certificates/{id}/revoke.
 func (a *AdminAPI) RevokeCertificate(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+	if a.Issuer == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "ACME issuer is not configured")
+		return
+	}
+	var req revokeCertificateRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+			return
+		}
+	}
+	cert, err := a.Store.GetCertificate(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "certificate not found")
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	if err := a.Issuer.Revoke(r.Context(), cert, acme.RevocationReason(req.Reason)); err != nil {
+		writeError(w, r, http.StatusBadGateway, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	now := a.now().UTC()
+	if err := a.Store.SetCertificateStatus(r.Context(), cert.ID, model.CertificateRevoked, &now); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // PublishDashboard implements POST /v1/admin/dashboard/publish.

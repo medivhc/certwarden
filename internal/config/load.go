@@ -85,6 +85,18 @@ func (c *ServerConfig) applyDefaults() {
 	if c.ACME.KeyType == "" {
 		c.ACME.KeyType = "ecdsa-p256"
 	}
+	if c.ACME.HTTP01Interface == "" {
+		c.ACME.HTTP01Interface = "0.0.0.0"
+	}
+	if c.ACME.HTTP01Port == "" {
+		c.ACME.HTTP01Port = "80"
+	}
+	if c.ACME.DNSPropagationTimeout == "" {
+		c.ACME.DNSPropagationTimeout = "120s"
+	}
+	if c.ACME.DNSPropagationInterval == "" {
+		c.ACME.DNSPropagationInterval = "2s"
+	}
 	if c.Renewal.Before == "" {
 		c.Renewal.Before = "720h"
 	}
@@ -196,6 +208,30 @@ func (c *ServerConfig) Validate() error {
 	case "ecdsa-p256", "rsa-2048", "rsa-4096":
 	default:
 		return fmt.Errorf("acme.key_type %q is not supported", c.ACME.KeyType)
+	}
+	if c.ACME.HTTP01Port != "" {
+		port, err := strconv.Atoi(c.ACME.HTTP01Port)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("acme.http01_port %q is not a valid port", c.ACME.HTTP01Port)
+		}
+	}
+	for field, value := range map[string]string{
+		"acme.dns_propagation_timeout":  c.ACME.DNSPropagationTimeout,
+		"acme.dns_propagation_interval": c.ACME.DNSPropagationInterval,
+	} {
+		if value != "" {
+			if err := positiveDuration(value, field); err != nil {
+				return err
+			}
+		}
+	}
+	if len(c.ACME.CAs) > 0 {
+		if strings.TrimSpace(c.ACME.Email) == "" {
+			return fmt.Errorf("acme.email is required when acme.cas is configured")
+		}
+		if !c.ACME.AcceptTOS {
+			return fmt.Errorf("acme.accept_tos must be true when acme.cas is configured")
+		}
 	}
 	seenCA := map[string]bool{}
 	for _, ca := range c.ACME.CAs {

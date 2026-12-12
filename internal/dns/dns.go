@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"sync"
 	"time"
-
-	"github.com/medivhc/certwarden/internal/errs"
 )
 
 // ProviderKind is a DNS provider implementation name.
@@ -99,9 +97,20 @@ func (f *Factory) Resolve(ctx context.Context, name string) (DNSProvider, error)
 	return f.NewProvider(ctx, cfg)
 }
 
-// NewProvider creates a provider from configuration. The concrete provider
-// constructors land with the DNS provider implementations; this package fixes
-// the factory boundary and registration path used by the ACME issuer.
+// NewProvider creates a provider from configuration.
 func (f *Factory) NewProvider(ctx context.Context, cfg ProviderConfig) (DNSProvider, error) {
-	return nil, errs.ErrNotImplemented
+	switch cfg.Kind {
+	case ProviderManual:
+		return &Manual{}, nil
+	case ProviderExec:
+		return newExec(cfg)
+	case ProviderCloudflare:
+		return newCloudflare(cfg)
+	case ProviderACMEDNS:
+		return newACMEDNS(cfg)
+	case ProviderRFC2136:
+		return &RFC2136{}, nil
+	default:
+		return nil, fmt.Errorf("dns: unsupported provider kind %q", cfg.Kind)
+	}
 }

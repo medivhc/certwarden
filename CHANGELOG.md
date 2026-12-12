@@ -10,6 +10,15 @@
 
 ### Added
 
+- `serve` 接入真实 ACME：配置 `acme.cas` 后启动时注册账户、运行订单 worker 与续期调度，
+  自动处理签发、版本化入库、失败重试和告警/trace 事件；未配置 `acme.cas` 时保持纯分发模式。
+- 新增 SQLite 持久化 ACME 账户（私钥经 master key 加密，落盘为 `data/acme/accounts/*.key`）。
+- 新增 DNS provider 实现：`exec`、Cloudflare、acme-dns，并保留 `manual`；HTTP-01 增加
+  `http01_interface`/`http01_port` 配置，DNS-01 增加传播超时/间隔配置。
+- admin socket 新增可用端点：`POST /v1/admin/orders`、`/orders/{id}/continue`、
+  `/certificates/{id}/renew`、`/certificates/{id}/revoke`。
+- 新增 `make pebble-integration` 与 `deploy/tests/pebble-integration.sh`：用本地 Pebble 容器
+  验证真实 HTTP-01 签发、账户持久化、certrepo 入库和续期版本递增（需要 Docker）。
 - `warden-server drill` 新增 `--renewals N`：每轮通过真实 renewal scheduler 强制续期，
   用于多轮证书轮换演练；`drill` 报告新增 `renewals` 字段。
 - 新增 `deploy/rotation-drill.sh` 与 `make rotation-drill`：并行 worker 执行
@@ -24,6 +33,9 @@
 
 ### Changed
 
+- 修正监控 compose/prometheus 样例的监听地址说明：容器内抓取要求 certwarden 监听可达地址
+  （如 `0.0.0.0:8443`），只绑定 `127.0.0.1` 时 `host.docker.internal` 无法访问。
+- 示例配置与 DEPLOY/QUICKSTART/RUNBOOK/CLI 文档同步真实 ACME、HTTP-01 与 DNS provider 用法。
 - CI 增加轮换演练、监控接入、部署验证步骤，并上传轮换/部署报告 artifact。
 - 清理误提交的 `deploy/tests/out/` 测试产物，并将该目录与 `deploy/monitoring/received/`
   加入 `.gitignore`。

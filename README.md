@@ -7,7 +7,7 @@
 
 > **第一次使用？** 从 [`docs/QUICKSTART.md`](docs/QUICKSTART.md) 开始（5 分钟、无需 root）；常见问题见 [`docs/FAQ.md`](docs/FAQ.md)。
 >
-> **实现状态**：正式版 **`v1.0.0`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。ACME 签发/续期调度与 dashboard 发布仍待接线，生产上线前请在 staging 验收，并以 release notes 为准。
+> **实现状态**：正式版 **`v1.0.0`**；`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket，配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker（真实 HTTP-01/DNS-01）；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test`、`version`、`help` 已实现。dashboard 发布仍待接线；真实公网 ACME/DNS 请在 staging 验收，并以 release notes 为准。
 
 ## 设计目标
 
