@@ -28,16 +28,22 @@ jobs:
         run: make product-drill
       - name: Recovery drill
         run: make recovery-drill
+      - name: P8 acceptance
+        run: make p8-acceptance
       - name: Release bundle
         run: |
-          make release VERSION="ci-${GITHUB_SHA::12}" \
+          version="ci-${GITHUB_SHA::12}"
+          bundle="certwarden-$version-linux-amd64"
+          make release VERSION="$version" \
             RELEASE_OUT="$RUNNER_TEMP/certwarden-release" \
             RELEASE_FLAGS="--skip-tests"
           cd "$RUNNER_TEMP/certwarden-release"
           sha256sum -c SHA256SUMS
-          tar -xzf "certwarden-ci-${GITHUB_SHA::12}-linux-amd64.tar.gz"
-          "./certwarden-ci-${GITHUB_SHA::12}-linux-amd64/bin/warden-server" version
-          "./certwarden-ci-${GITHUB_SHA::12}-linux-amd64/bin/warden-agent" version
+          tar -xzf "$bundle.tar.gz"
+          test "$(cat "$bundle/VERSION")" = "$version"
+          test -f "$bundle/CHANGELOG.md"
+          test "$("./$bundle/bin/warden-server" version)" = "warden-server $version"
+          test "$("./$bundle/bin/warden-agent" version)" = "warden-agent $version"
 
   image:
     runs-on: ubuntu-latest

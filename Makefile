@@ -1,9 +1,11 @@
 GO ?= go
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# VERSION is the single source of truth for build/release versions. Override
+# explicitly with `make VERSION=vX.Y.Z ...` for one-off builds.
+VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dirty 2>/dev/null || echo dev)
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill release prometheus-check docker clean
+.PHONY: all build server agent test race vet fmt fmt-check check install-test product-drill recovery-drill release p8-acceptance prometheus-check docker clean
 
 all: check build
 
@@ -43,6 +45,11 @@ product-drill:
 
 recovery-drill:
 	@GO="$(GO)" bash deploy/recovery-drill.sh $(RECOVERY_DRILL_FLAGS)
+
+# P8 acceptance: version contract + local-CA lifecycle + alerting + release
+# bundle/checksum + staged install. No root, systemd, DNS, or public ACME.
+p8-acceptance:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/p8-acceptance.sh $(P8_ACCEPTANCE_FLAGS)
 
 RELEASE_OUT ?= dist
 RELEASE_TARGETS ?= linux/amd64 linux/arm64

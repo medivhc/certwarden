@@ -30,10 +30,14 @@
 make check          # gofmt + vet + go test
 make build          # bin/warden-server、bin/warden-agent
 make docker         # 多角色容器镜像
+make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
 
-# 版本化发布包（linux/amd64 + linux/arm64 + SHA256SUMS；干净工作树额外生成源码归档）
-make release VERSION=v1.2.3
+# 版本化发布包（版本取自仓库根目录 VERSION；linux/amd64 + linux/arm64 + SHA256SUMS）
+make release
 ```
+
+版本号唯一来源是 [`VERSION`](VERSION)，用户可见变更见 [`CHANGELOG.md`](CHANGELOG.md)；发布前
+同步更新两者（`go test ./...` 会检查一致性）。
 
 发布包解压后直接安装：
 
@@ -100,11 +104,13 @@ warden-server alert-test --url https://ntfy.example.com/certwarden --header 'Aut
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/DEPLOY.md`](docs/DEPLOY.md) | 部署、systemd/Caddy、备份恢复、监控告警、升级回滚 |
+| [`docs/DEPLOY.md`](docs/DEPLOY.md) | 部署、systemd/Caddy、备份恢复、监控告警、升级回滚、P8 上线验收检查单 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 版本化产物、校验、安装、升级/回滚、发布清单 |
 | [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | on-call 速查、巡检、故障处置、危险操作 |
 | [`docs/CLI.md`](docs/CLI.md) | 命令、flag、退出码、JSON 输出、环境变量 |
 | [`deploy/README.md`](deploy/README.md) | 安装器、容器、systemd、备份/演练脚本 |
+| [`CHANGELOG.md`](CHANGELOG.md) | 版本变更记录 |
+| [`VERSION`](VERSION) | 唯一版本号来源 |
 
 ## 工作包
 
