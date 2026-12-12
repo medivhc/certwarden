@@ -85,19 +85,24 @@ type Step struct {
 
 // Report is the machine-readable drill result.
 type Report struct {
-	OK                   bool      `json:"ok"`
-	WorkDir              string    `json:"work_dir"`
-	DataDir              string    `json:"data_dir"`
-	RestoreDir           string    `json:"restore_dir"`
-	BackupPath           string    `json:"backup_path"`
-	MasterKeyPath        string    `json:"master_key_path"`
-	Domain               string    `json:"domain"`
-	CertificateID        string    `json:"certificate_id,omitempty"`
-	InitialVersion       int       `json:"initial_version,omitempty"`
-	RenewedVersion       int       `json:"renewed_version,omitempty"`
-	Renewals             int       `json:"renewals,omitempty"`
-	InitialNotAfter      time.Time `json:"initial_not_after,omitempty"`
-	RenewedNotAfter      time.Time `json:"renewed_not_after,omitempty"`
+	OK              bool      `json:"ok"`
+	WorkDir         string    `json:"work_dir"`
+	DataDir         string    `json:"data_dir"`
+	RestoreDir      string    `json:"restore_dir"`
+	BackupPath      string    `json:"backup_path"`
+	MasterKeyPath   string    `json:"master_key_path"`
+	Domain          string    `json:"domain"`
+	CertificateID   string    `json:"certificate_id,omitempty"`
+	InitialVersion  int       `json:"initial_version,omitempty"`
+	RenewedVersion  int       `json:"renewed_version,omitempty"`
+	Renewals        int       `json:"renewals,omitempty"`
+	InitialNotAfter time.Time `json:"initial_not_after,omitempty"`
+	RenewedNotAfter time.Time `json:"renewed_not_after,omitempty"`
+	// SimulatedAt is the scheduler clock used by the final renewal round.
+	// RenewedDueAt is when the final certificate next becomes due.
+	SimulatedAt          time.Time `json:"simulated_at,omitempty"`
+	RenewedDueAt         time.Time `json:"renewed_due_at,omitempty"`
+	RenewBeforeHours     int       `json:"renew_before_hours,omitempty"`
 	BackupFiles          int       `json:"backup_files,omitempty"`
 	RestoredFiles        int       `json:"restored_files,omitempty"`
 	RestoredCertificates int       `json:"restored_certificates,omitempty"`
@@ -238,7 +243,12 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		renewals = 1
 	}
 	if err := step("renew", func() (string, error) {
-		issuer := &localIssuer{ca: ca, validity: renewedValidity}
+		var simulated time.Time
+		issuer := &localIssuer{
+			ca:       ca,
+			validity: renewedValidity,
+			now:      func() time.Time { return simulated },
+		}
 		scheduler := renewal.NewSchedulerWithOptions(st, issuer, renewal.Options{
 			Before:  renewBefore,
 			Saver:   repo,
@@ -247,12 +257,22 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			Logger:  logger,
 		})
 		// Each round simulates the clock moving past the next renewal window.
-		// The renewal scheduler and certrepo write real immutable versions, so
-		// the drill exercises the same rotation code path as production.
+		// The scheduler only renews certificates that are actually due at the
+		// simulated time, and the issuer backdates the replacement to that same
+		// clock so the drill never "rotates" into an already-expired cert.
 		base := time.Now().UTC()
 		for i := 1; i <= renewals; i++ {
 			now := base.Add(time.Duration(i) * 61 * 24 * time.Hour)
+			simulated = now
 			scheduler.SetClock(func() time.Time { return now })
+			before, err := st.GetCertificate(ctx, report.CertificateID)
+			if err != nil {
+				return "", err
+			}
+			due := before.NotAfter.Add(-renewBefore)
+			if now.Before(due) {
+				return "", fmt.Errorf("round %d: simulated time %s is before renewal window (due %s)", i, now.Format(time.RFC3339), due.Format(time.RFC3339))
+			}
 			if err := scheduler.Tick(ctx, now); err != nil {
 				return "", fmt.Errorf("round %d: %w", i, err)
 			}
@@ -266,6 +286,9 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 			want := report.InitialVersion + i
 			if cert.CurrentVersion != want {
 				return "", fmt.Errorf("round %d: current version is %d, want %d", i, cert.CurrentVersion, want)
+			}
+			if !now.Before(cert.NotAfter) {
+				return "", fmt.Errorf("round %d: renewed certificate expired at simulated time %s (NotAfter %s)", i, now.Format(time.RFC3339), cert.NotAfter.Format(time.RFC3339))
 			}
 			history, err := st.ListRenewals(ctx, cert.ID)
 			if err != nil {
@@ -282,7 +305,10 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		report.Renewals = renewals
 		report.RenewedVersion = cert.CurrentVersion
 		report.RenewedNotAfter = cert.NotAfter.UTC()
-		return fmt.Sprintf("%d -> %d (%d round(s))", report.InitialVersion, cert.CurrentVersion, renewals), nil
+		report.SimulatedAt = simulated
+		report.RenewedDueAt = report.RenewedNotAfter.Add(-renewBefore)
+		report.RenewBeforeHours = int(renewBefore / time.Hour)
+		return fmt.Sprintf("%d -> %d (%d round(s), simulated %s)", report.InitialVersion, cert.CurrentVersion, renewals, simulated.Format(time.RFC3339)), nil
 	}); err != nil {
 		return report, fmt.Errorf("drill: renew: %w", err)
 	}
@@ -415,6 +441,10 @@ func newLocalCA() (*localCA, error) {
 }
 
 func (ca *localCA) issue(names []string, validity time.Duration) (*acme.IssueResult, error) {
+	return ca.issueAt(names, validity, time.Now().UTC())
+}
+
+func (ca *localCA) issueAt(names []string, validity time.Duration, now time.Time) (*acme.IssueResult, error) {
 	if len(names) == 0 {
 		return nil, errors.New("no names supplied")
 	}
@@ -426,12 +456,20 @@ func (ca *localCA) issue(names []string, validity time.Duration) (*acme.IssueRes
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	now = now.UTC()
+	// A simulated renewal is issued in the future, but certrepo (correctly)
+	// rejects certificates whose NotBefore is after the real clock. Backdate
+	// only the lower bound so the drill can still store the new version; the
+	// simulated clock must remain before NotAfter for the rotation to count.
+	notBefore := now.Add(-5 * time.Minute)
+	if realNow := time.Now().UTC(); notBefore.After(realNow) {
+		notBefore = realNow.Add(-5 * time.Minute)
+	}
 	template := &x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: names[0]},
 		DNSNames:              append([]string(nil), names...),
-		NotBefore:             now.Add(-5 * time.Minute),
+		NotBefore:             notBefore,
 		NotAfter:              now.Add(validity),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -462,10 +500,15 @@ func (ca *localCA) issue(names []string, validity time.Duration) (*acme.IssueRes
 type localIssuer struct {
 	ca       *localCA
 	validity time.Duration
+	now      func() time.Time
 }
 
 func (i *localIssuer) Issue(_ context.Context, req acme.IssueRequest) (*acme.IssueResult, error) {
-	return i.ca.issue(req.Names, i.validity)
+	now := time.Now().UTC()
+	if i.now != nil {
+		now = i.now().UTC()
+	}
+	return i.ca.issueAt(req.Names, i.validity, now)
 }
 
 func (i *localIssuer) Revoke(context.Context, *model.Certificate, acme.RevocationReason) error {

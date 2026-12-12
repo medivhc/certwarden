@@ -23,6 +23,10 @@
   用于多轮证书轮换演练；`drill` 报告新增 `renewals` 字段。
 - 新增 `deploy/rotation-drill.sh` 与 `make rotation-drill`：并行 worker 执行
   `issue -> rotate x N`，断言版本递增、加密私钥和续期计数，产出 JSON/Markdown 报告。
+- 轮换演练增加到期模拟证据：`drill` 先断言模拟时间已越过续期窗口再轮换，并以模拟时间延长
+  `NotAfter`；报告新增 `simulated_at`、`renewed_due_at`、`renew_before_hours`，
+  `rotation-drill` 汇总新增 `expiry_simulated` 与逐 worker 到期时间。
+- 新增 [`docs/drill.md`](docs/drill.md)：生命周期 drill、并行轮换、到期模拟、报告字段与排障。
 - 新增 `deploy/monitoring/` 参考监控栈：Prometheus 抓取/规则接线、按 `tier` 路由的
   Alertmanager 配置、blackbox exporter、compose 文件与可独立运行的 webhook receiver。
 - 新增 `deploy/tests/monitoring-integration.sh` 与 `make monitoring-integration`：

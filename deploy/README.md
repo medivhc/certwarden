@@ -196,7 +196,18 @@ warden-server drill --work-dir /var/tmp/cw-drill --keep
 deploy/drill.sh --stage /var/tmp/cw-drill --json
 ```
 
-drill 使用本地临时 CA，验证真实的 `certrepo`、`renewal`、`backup`、`recovery` 路径；不访问公网 ACME。完整说明见 `docs/DEPLOY.md` §6.6。
+drill 使用本地临时 CA，验证真实的 `certrepo`、`renewal`、`backup`、`recovery` 路径；不访问公网 ACME。完整说明见 `docs/DEPLOY.md` §6.6 与 [`docs/drill.md`](../docs/drill.md)。
+
+并行轮换演练会推进模拟时钟，让证书进入续期窗口后由真实 scheduler 自动轮换，并校验版本递增、
+`NotAfter` 延长、私钥加密和报告：
+
+```bash
+make rotation-drill
+deploy/rotation-drill.sh --workers 2 --renewals 2 --report-dir /tmp/cw-rotation
+python3 -m json.tool /tmp/cw-rotation/rotation-report.json
+```
+
+报告默认写入 `dist/rotation-<UTC>/`；字段、到期模拟机制和排障见 [`docs/drill.md`](../docs/drill.md)。
 
 恢复演练可以单独重演：
 

@@ -204,6 +204,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | [`docs/FAQ.md`](docs/FAQ.md) | 第一次使用常见问题与故障排查表 |
 | [`docs/DEPLOY.md`](docs/DEPLOY.md) | 部署、systemd/Caddy、备份恢复、监控告警、升级回滚、P8 上线验收检查单 |
 | [`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md) | P10 一键端到端验收、报告字段与通过标准 |
+| [`docs/drill.md`](docs/drill.md) | 证书生命周期与并行轮换演练、到期模拟、报告字段与排障 |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | 续期/SQLite/落盘/并发/调度基准、容量建议与复现命令 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 版本化产物、校验、安装、升级/回滚、发布清单 |
 | [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) | 发布前逐项门禁、证据、安全/回滚准备与签字 |
