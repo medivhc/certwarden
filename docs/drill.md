@@ -188,6 +188,7 @@ artifact 上传；本地复跑时建议显式传 `--report-dir`，避免混入�
 | 生命周期 drill | `warden-server drill` | 签发、续期、备份、恢复、校验 |
 | 轮换压力 drill | `deploy/rotation-drill.sh` / `make rotation-drill` | 多 worker、多轮版本递增、到期模拟 |
 | 恢复演练 | `deploy/recovery-drill.sh` | 备份 → 恢复 → 独立校验 |
+| 告警/轮换链路失效 | `RUNBOOK.md` §6.5 | `drill.result` 失败证据、webhook 断连与恢复 |
 | 部署验证 | `deploy/verify-deployment.sh` | 安装、serve、指标、agent、告警 |
 | 真实 ACME | `make pebble-integration` | 本地 Pebble 真实 HTTP-01 签发 |
 

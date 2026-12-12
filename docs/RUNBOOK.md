@@ -500,14 +500,160 @@ go test ./internal/alerts \
 - webhook 接收端无重复告警、队列排空；日志不再出现 `queue is full`；
 - 若 CA 已限流，按 CA 文档等待窗口，必要时降低并发/延长 `check_interval`，不要绕过限流。
 
-### 6.5 演练记录模板
+### 6.5 告警/轮换链路失效
+
+**目标**：分别验证轮换结果的结构化证据（tracekit `drill.result`）和 webhook 告警通道
+在故障时不会被静默吞掉，并能按同一份报告恢复。
+
+**触发/信号**
+
+- `warden-server drill` 非零退出，JSON 报告 `ok: false`，某个 `steps[].status` 为 `failed`；
+- tracekit 出现 `drill.result`，`level=error`、`kv.ok=false`；成功轮换则为 `level=info`、`kv.ok=true`；
+- `alert-test` 非零退出，stderr 含 `connection refused`/`timeout`，而续期、巡检和 drill 不应被阻塞；
+- 生产侧对应信号：webhook/Alertmanager 没收到告警，但 trace 文件仍有
+  `alert.renewal.failed`/`alert.certificate.expiring`（trace 是独立通道）；或
+  `drill.result ok=false` 没有任何通知；
+- 如果 stderr 先出现 `tracing: initialize tracekit: mkdir ... permission denied`，
+  说明 trace 目录不可写，CLI 会 fail-fast；先修目录权限/磁盘，再重跑。
+
+**A. 轮换终态证据（离线，可随时跑）**
+
+```bash
+WORK=$(mktemp -d /tmp/cw-alert-rotation.XXXXXX)
+mkdir -p "$WORK/broken" "$WORK/trace-fail" "$WORK/trace-ok"
+: > "$WORK/broken/data"          # 用文件占住 data 目录，强制 migrate 失败
+
+CERTWARDEN_TRACE_DIR="$WORK/trace-fail" \
+  warden-server drill --work-dir "$WORK/broken" --json \
+  > "$WORK/fail.json" 2> "$WORK/fail.err"
+# 预期：退出码 1；fail.err 含 migrate: ... not a directory
+```
+
+预期证据：
+
+```bash
+jq -e '.ok == false' "$WORK/fail.json"
+jq -r '.steps[] | select(.status == "failed") | .name' "$WORK/fail.json"   # migrate
+
+jq -c 'select(.event == "drill.result")' "$WORK"/trace-fail/*.ndjson
+# {"level":"error",...,"event":"drill.result","kv":{"ok":false,...}}
+```
+
+再跑一次完整的 CA 池轮换与降级路径：
+
+```bash
+CERTWARDEN_TRACE_DIR="$WORK/trace-ok" \
+  warden-server drill --work-dir "$WORK/ok" \
+  --renewals 2 --ca-pool 3 --fail-ca-round 2 --json \
+  > "$WORK/ok.json" 2> "$WORK/ok.err"
+# 预期：退出码 0
+
+jq -e '.ok == true and .renewals == 2 and .ca_pool_size == 3
+       and .ca_rotations >= 1 and .ca_fallbacks == 1' "$WORK/ok.json"
+
+# 到期模拟顺序：initial_not_after < simulated_at < renewed_not_after
+jq -e '(.initial_not_after | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)
+       < (.simulated_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)
+   and (.simulated_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)
+       < (.renewed_not_after | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)' \
+  "$WORK/ok.json"
+
+jq -c 'select(.event == "drill.result")' "$WORK"/trace-ok/*.ndjson
+# level=info、kv.ok=true；事件可能带 trunc_kv:true（256 字节 KV 上限），
+# CA 池与完整步骤以 ok.json 为准
+```
+
+**B. Webhook 通道故障与恢复**
+
+本地接收端（与 [`DEPLOY.md`](DEPLOY.md) §5.4 相同）：
+
+```bash
+python3 - <<'PY' &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length', 0))
+        print("Authorization:", self.headers.get('Authorization'), flush=True)
+        print(self.rfile.read(n).decode(), flush=True)
+        self.send_response(204); self.end_headers()
+    def log_message(self, *args):
+        pass
+HTTPServer(('127.0.0.1', 18080), H).serve_forever()
+PY
+receiver=$!
+sleep 1
+
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario ca-disconnect --header 'Authorization: Bearer drill' \
+  --max-retries 0 --timeout 1s
+# 预期：exit 0，alert-test: webhook delivered；接收端打印 JSON 和 Authorization
+
+kill "$receiver"
+sleep 1
+
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario ca-disconnect --max-retries 0 --timeout 1s
+# 预期：exit 1，stderr 含 alert-test: ... connection refused
+```
+
+注意：`alert-test` 只验证 webhook 通道，本身不写 tracekit；trace 侧的
+`alert.renewal.failed` 由真实续期失败产生。两者的独立契约由
+`go test ./internal/alerts ./internal/renewal ./internal/drill -count=1` 覆盖。
+
+**恢复与验证**
+
+```bash
+# 1. 清掉故障 work dir，换一个目录重跑成功路径，确认 ok=true 且 trace 为 info
+rm -rf "$WORK/broken" && mkdir -p "$WORK/broken" "$WORK/trace-recovered"
+CERTWARDEN_TRACE_DIR="$WORK/trace-recovered" \
+  warden-server drill --work-dir "$WORK/recovered" --renewals 2 --json \
+  > "$WORK/recovered.json" 2> "$WORK/recovered.err"
+jq -e '.ok == true and .renewed_version == 3' "$WORK/recovered.json"
+
+# 2. 重启/修复接收端后，重发告警并跑完整 scenario 矩阵
+#    （接收端脚本同上，端口 18080）
+warden-server alert-test --url http://127.0.0.1:18080/hook \
+  --scenario renewal --max-retries 0 --timeout 1s
+make alert-scenarios
+
+# 3. 生产只读复核：巡检 + 到期/失败事件 + 最近 drill 结果
+#    trace 目录以实际 CERTWARDEN_TRACE_DIR 为准，下例假设 /var/lib/certwarden/out
+warden-server check --data-dir /var/lib/certwarden
+jq -c 'select(.event == "drill.result")' /var/lib/certwarden/out/*.ndjson | tail -1
+jq -c 'select(.event == "alert.renewal.failed") | {ts, level, kv}' \
+  /var/lib/certwarden/out/*.ndjson | tail -5
+```
+
+判据：
+
+- `drill` 成功路径 `exit 0`、`ok=true`、版本从 1 递增到 3、`ca_fallbacks=1`，
+  且 trace 最近一条 `drill.result` 为 `info`；
+- webhook 恢复后 `alert-test` 回到 `exit 0` / `webhook delivered`，
+  `make alert-scenarios` 最后一行 PASS；
+- 生产 trace 仍有到期/续期失败事件，接收端无重复告警；`check` 无新增 FAIL。
+
+**升级**
+
+- 失败路径在干净 work dir、未修改构建上仍复现：按发布阻断处理；附 `fail.json`、
+  `fail.err`、trace 片段和 `go test ./internal/drill -run TestRunEmitsDrillResultTrace -v`
+  结果开 issue，不要只贴退出码。
+- 只有 webhook 不可达：先修接收端/URL/鉴权/网络；同时保留 tracekit 作为证据通道，
+  必要时临时启用 SMTP 或 Prometheus/Alertmanager。**不要**设置 `CERTWARDEN_TRACE=off`
+  或把告警 URL 留空来“消除”告警。
+- `drill.result` 缺失但 drill 已运行：检查 `CERTWARDEN_TRACE` 是否为 `off`、
+  `CERTWARDEN_TRACE_DIR`/`CERTWARDEN_TRACE_PATH` 是否可写、`CERTWARDEN_TRACE_LEVEL`
+  是否高于 `error`；trace 目录不可写时 CLI 会直接失败，按 §0 先修权限/磁盘。
+- 若 `alert.renewal.failed` 不出现但续期确实失败：检查 `alerts.min_interval` 的
+  `type + certificate_id` 冷却窗口和事件级别；冷却不是丢事件，窗口结束后真实失败会再次产生。
+
+### 6.6 演练记录模板
 
 每次演练至少记录：
 
 ```text
 日期/UTC：
 环境（隔离 VM / staging / 生产只读观察）：
-演练项：CA 断连 | 磁盘满 | 时钟偏移 | 续期风暴
+演练项：CA 断连 | 磁盘满 | 时钟偏移 | 续期风暴 | 告警/轮换链路
 触发命令与退出码：
 关键日志（renewal_id / cert_id / error）：
 告警通道与 payload（scenario / severity / days_left）：
@@ -570,6 +716,8 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 `make bench-storm` 覆盖 `renewal.concurrency` 8–64、500/1000 张续期风暴与 3-CA 轮换风暴。
 后三者默认不在 `make bench` 内。绝对耗时依赖宿主磁盘，复测时记录
 机型、文件系统、磁盘利用率与 `fsync` p99，并与 [`benchmarks.md`](benchmarks.md) 的区间对照。
+p25 已在 `origin/main` @ `0ff028d` 上复跑并确认 p23 后的量级，见
+[`benchmarks.md` §P25](benchmarks.md#p25-规模基准复跑低延迟盘对照)。
 
 ### 7.2 升级/扩容前检查单
 

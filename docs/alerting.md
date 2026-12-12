@@ -212,6 +212,8 @@ jq -r 'select(.event | startswith("alert.")) | [.kv.certificate_id, .event] | @t
 
 告警规则、trace 事件和 `alert-test` 的契约由 `go test ./internal/alerts ./internal/renewal
 ./internal/drill` 覆盖；修改事件名、字段或触发点时必须同步更新本文档和相关测试。
+告警与轮换链路的失效/恢复演练（含 `drill.result` 失败路径与 webhook 断连）见
+[`RUNBOOK.md` §6.5](RUNBOOK.md#65-告警轮换链路失效)。
 
 ## 6. Payload
 

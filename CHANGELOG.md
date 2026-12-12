@@ -78,6 +78,14 @@
   并发续期表（p23 后同 worker 吞吐约 1.9–2.1×），新增 `BenchmarkBatchRenewalScale`
   覆盖 1/4/8/16/32 路 `ProcessDue`，并记录本轮 fsync P95 522 ms 造成的签发/轮换
   离群值。与 p20/p22/p23 相比无吞吐回归，100 张批量续期仍约 0.94 s。
+- p25 规模基准低延迟盘复跑：同一 `origin/main` 上以 fsync 中位 7.47 ms、P95 7.70 ms
+  复跑，多 CA 轮换保持 26–35 ms/张、100 张批量续期 0.78 s、100 并发签发 164 ms；
+  校验路径 103–147 µs/张（宿主负载敏感，`GOMAXPROCS=4` 对照回到
+  82.8/81.2/112.2 µs）。与上一条的高延迟盘结果互为对照，均未发现 p20/p22/p23
+  吞吐回退。
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md) 新增 §6.5“告警/轮换链路失效”演练：覆盖
+  `drill.result` 失败/成功终态、CA 池降级、webhook 断连与恢复判据；[`docs/alerting.md`](docs/alerting.md)
+  与 [`docs/drill.md`](docs/drill.md) 增加交叉链接。
 - 发布文档审计：同步 p23 落盘调优后的常规续期同步次数（7 次）、示例配置/quickstart 与
   当前 CLI 输出，并清理“ACME 未接线”等已过时描述；示例配置与 5 分钟流程已按文档级复跑。
 - 监控契约扩展到 `certwarden_scheduler_tick_seconds`；`deploy/prometheus/README.md` 标注
