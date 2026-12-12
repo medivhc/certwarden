@@ -69,6 +69,11 @@
 
 ### Changed
 
+- p25 并发/轮换规模迭代：复跑并发续期、100 并发签发/批量续期、多 CA 轮换与
+  校验基准，更新 [`docs/benchmarks.md`](docs/benchmarks.md)：修正仍是 v1.0.0 数字的
+  并发续期表（p23 后同 worker 吞吐约 1.9–2.1×），新增 `BenchmarkBatchRenewalScale`
+  覆盖 1/4/8/16/32 路 `ProcessDue`，并记录本轮 fsync P95 522 ms 造成的签发/轮换
+  离群值。与 p20/p22/p23 相比无吞吐回归，100 张批量续期仍约 0.94 s。
 - 发布文档审计：同步 p23 落盘调优后的常规续期同步次数（7 次）、示例配置/quickstart 与
   当前 CLI 输出，并清理“ACME 未接线”等已过时描述；示例配置与 5 分钟流程已按文档级复跑。
 - 监控契约扩展到 `certwarden_scheduler_tick_seconds`；`deploy/prometheus/README.md` 标注
