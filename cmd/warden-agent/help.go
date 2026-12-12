@@ -66,6 +66,22 @@ var agentCommandSpecs = map[string]commandSpec{
 			"Alias for 'once'.",
 		},
 	},
+	"service": {
+		summary: "manage the Windows service",
+		usage:   []string{"warden-agent service <install|uninstall|start|stop|status> [--config FILE]"},
+		description: []string{
+			"Install, remove, start, stop, or inspect the native Windows service.",
+			"Service management requires an elevated (Administrator) prompt.",
+		},
+		examples: []cliui.Example{
+			{Comment: "install an auto-start service using the packaged config", Command: "warden-agent service install --config C:\\ProgramData\\certwarden\\agent.yaml"},
+			{Command: "warden-agent service status"},
+		},
+		notes: []string{
+			"This command is Windows-only. Linux uses systemd; macOS uses launchd.",
+			"The service runs 'warden-agent run' and logs to stdout; redirect or wrap it when a persistent log file is required.",
+		},
+	},
 	"version": {
 		summary: "print the build version",
 		usage:   []string{"warden-agent version", "warden-agent --version"},
@@ -102,6 +118,12 @@ func agentRootHelp(v string) cliui.Root {
 					{Name: "enroll", Summary: "enroll this node with the server"},
 					{Name: "status", Summary: "print local agent status"},
 					{Name: "doctor", Summary: "check local configuration and permissions"},
+				},
+			},
+			{
+				Title: "Platform service",
+				Commands: []cliui.Command{
+					{Name: "service", Summary: "manage the Windows service"},
 				},
 			},
 			{
@@ -148,7 +170,7 @@ func agentCommandHelp(name string, fs *flag.FlagSet) cliui.CommandHelp {
 
 func isKnownCommand(name string) bool {
 	switch name {
-	case "run", "once", "enroll", "doctor", "status", "sync", "version", "help":
+	case "run", "once", "enroll", "doctor", "status", "sync", "service", "version", "help":
 		return true
 	default:
 		return false
@@ -156,5 +178,5 @@ func isKnownCommand(name string) bool {
 }
 
 func agentCommandNames() []string {
-	return []string{"doctor", "enroll", "help", "once", "run", "status", "sync", "version"}
+	return []string{"doctor", "enroll", "help", "once", "run", "service", "status", "sync", "version"}
 }

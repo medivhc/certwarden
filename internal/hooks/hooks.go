@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -50,7 +49,7 @@ func (r *Runner) Run(ctx context.Context, event protocol.HookEvent) error {
 			timeout = parsed
 		}
 		hookCtx, cancel := context.WithTimeout(ctx, timeout)
-		cmd := exec.CommandContext(hookCtx, hook.Command[0], hook.Command[1:]...)
+		cmd := commandContext(hookCtx, hook.Command)
 		cmd.Env = append(os.Environ(), eventEnv(event)...)
 		var stderr bytes.Buffer
 		cmd.Stdout = &stderr

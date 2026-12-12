@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -105,12 +106,20 @@ func TestP10DocsAndChecklistDescribeNewGates(t *testing.T) {
 
 func requireExecutable(t *testing.T, name string) string {
 	t.Helper()
+	assertExecutable(t, name)
+	return readFile(t, name)
+}
+
+// assertExecutable verifies the POSIX executable bit where it is meaningful.
+// Windows checkouts do not preserve Unix modes, so the content checks still
+// run there but the mode assertion is skipped.
+func assertExecutable(t *testing.T, name string) {
+	t.Helper()
 	info, err := os.Stat(filepath.Join(repoRoot, name))
 	if err != nil {
 		t.Fatalf("stat %s: %v", name, err)
 	}
-	if info.Mode()&0o111 == 0 {
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 		t.Fatalf("%s is not executable", name)
 	}
-	return readFile(t, name)
 }

@@ -371,6 +371,12 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 
 	report.OK = len(report.Errors) == 0
+	// Close SQLite before deleting the work directory. Windows keeps open files
+	// locked, so the deferred close above would run too late for cleanup.
+	if st != nil {
+		_ = st.Close()
+		st = nil
+	}
 	if autoTemp && !opts.Keep {
 		if err := os.RemoveAll(workDir); err != nil {
 			report.Kept = true

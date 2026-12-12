@@ -191,6 +191,9 @@ type AgentConfig struct {
 	Manage        []string        `yaml:"manage"`
 	Files         FilesConfig     `yaml:"files"`
 	Hooks         []HookConfig    `yaml:"hooks"`
+	// HooksDisabled turns off every validate/reload hook. It is primarily for
+	// Android/Termux installs that have no service manager to reload.
+	HooksDisabled bool `yaml:"hooks_disabled"`
 }
 
 // ClientTLSConfig configures agent-side TLS verification.

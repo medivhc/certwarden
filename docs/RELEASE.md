@@ -66,6 +66,10 @@ dist/
 # 版本默认为仓库根目录 VERSION 的内容
 make release
 
+# 同时产出 Windows/amd64 与 Android/arm64 的 agent 包
+# 这两个平台只包含 warden-agent；warden-server 仍只交付 Linux
+make release-platforms
+
 # 显式覆盖版本（仅用于临时验证）
 make release VERSION=v1.2.3
 

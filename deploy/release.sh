@@ -2,7 +2,8 @@
 # Build versioned, checksummed certwarden release bundles.
 #
 # Usage:
-#   deploy/release.sh [--version v1.2.3] [--out dist] [--targets "linux/amd64 linux/arm64"]
+#   deploy/release.sh [--version v1.2.3] [--out dist]
+#                     [--targets "linux/amd64 linux/arm64 windows/amd64 android/arm64"]
 #                     [--skip-tests] [--allow-dirty] [--no-source]
 #
 # The version defaults to the repository VERSION file, then to `git describe`.
@@ -44,6 +45,8 @@ options:
   --out DIR           output directory (default: $repo/dist)
   --targets LIST      space-separated GOOS/GOARCH pairs
                       (default: "linux/amd64 linux/arm64")
+                      linux/darwin bundles contain server+agent; windows/android
+                      bundles are agent-only (the server stays on Linux)
   --skip-tests        skip "go test ./..." before packaging
   --allow-dirty       allow packaging a working tree with uncommitted changes
   --no-source         do not create the source archive
@@ -160,8 +163,8 @@ for target in $targets; do
 	esac
 	os=${target%/*}
 	arch=${target#*/}
-	case "$os" in linux | darwin) ;;
-	*) die "unsupported GOOS '$os' (supported: linux, darwin)" ;;
+	case "$os" in linux | darwin | windows | android) ;;
+	*) die "unsupported GOOS '$os' (supported: linux, darwin, windows, android)" ;;
 	esac
 	case "$arch" in amd64 | arm64) ;;
 	*) die "unsupported GOARCH '$arch' (supported: amd64, arm64)" ;;
@@ -171,14 +174,20 @@ for target in $targets; do
 	root="$staging/$pkg"
 	say "building $pkg"
 	copy_payload "$root"
+	agent_bin="$root/bin/warden-agent"
+	[ "$os" = "windows" ] && agent_bin="$root/bin/warden-agent.exe"
 	(
 		cd "$repo"
+		case "$os" in
+		linux | darwin)
+			CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" "$go" build -trimpath \
+				-ldflags "-s -w -X main.version=$version" \
+				-o "$root/bin/warden-server" ./cmd/warden-server
+			;;
+		esac
 		CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" "$go" build -trimpath \
 			-ldflags "-s -w -X main.version=$version" \
-			-o "$root/bin/warden-server" ./cmd/warden-server
-		CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" "$go" build -trimpath \
-			-ldflags "-s -w -X main.version=$version" \
-			-o "$root/bin/warden-agent" ./cmd/warden-agent
+			-o "$agent_bin" ./cmd/warden-agent
 	)
 
 	cat >"$root/MANIFEST.json" <<EOF

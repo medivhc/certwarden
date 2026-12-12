@@ -1,0 +1,35 @@
+# certwarden agent configuration for Android / Termux.
+# Paths default to $PREFIX (Termux private app data); see docs/PLATFORMS.md §4.
+server_url: "https://warden.certwarden.nexus:8443"
+fallback_url: ""
+agent_name: "android-termux-1"
+# Leave state_dir/output_dir unset to use $PREFIX defaults, or override with
+# absolute paths such as /data/data/com.termux/files/usr/etc/certwarden/certs.
+check_interval: "6h"
+jitter: "10m"
+renew_before: "720h"
+http_timeout: "30s"
+
+tls:
+  ca_file: ""
+  server_name: "warden.certwarden.nexus"
+  pin_sha256: ""
+
+nexus:
+  enabled: true
+  expected_node_id: ""
+  use_http_proxy: false
+  proxy_url: ""
+
+manage: []
+
+files:
+  key_mode: "0600"
+  cert_mode: "0644"
+  owner: ""
+  keep_versions: 2
+
+# Android has no system service manager for this agent and usually no local
+# web server to reload. Disable hooks unless a Termux-hosted service needs them.
+hooks: []
+hooks_disabled: true
