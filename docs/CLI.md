@@ -65,6 +65,47 @@
 
 CI 或前台排障可设 `CERTWARDEN_TRACE=off` 避免写 `./out`。
 
+### 2.4 输出约定、进度与颜色
+
+CLI 把人可读诊断和机器可读结果严格分开：
+
+| 流 | 内容 |
+|---|---|
+| stdout | 命令结果、报告正文、`--json` 文档；可安全管道给 `jq` 或归档 |
+| stderr | 进度（`==>`）、步骤状态（`[ok]`）、警告、错误和 `hint:` |
+
+长命令会实时输出进度，例如：
+
+```text
+==> drill: starting offline certificate lifecycle
+  [ok] master-key         0ms
+  [ok] migrate           46ms
+  [ok] issue             51ms  cert_... v1
+  [ok] renew             52ms  1 -> 2
+...
+```
+
+自检类命令使用固定标签：`[PASS]`、`[WARN]`、`[FAIL]`、`[INFO]`、`[SKIP]`。错误统一写成
+`error: ...`，并在下一行给出可执行的 `hint:`。拼写错误的命令会给出建议：
+
+```text
+$ warden-server verfy
+error: unknown command "verfy"; did you mean "verify"?
+hint: run 'warden-server help' to list commands
+```
+
+常用展示选项（可放在命令前或命令后）：
+
+| 选项 | 说明 |
+|---|---|
+| `-q`, `--quiet` | 抑制进度行；结果、警告和错误仍输出 |
+| `--no-color` | 关闭 ANSI 颜色；也支持 `NO_COLOR=1` |
+| `--color auto\|always\|never` | 控制颜色；`CERTWARDEN_COLOR=always` 可强制颜色，便于截图/测试 |
+| `CERTWARDEN_TRACE=off` | 关闭 trace，避免 CI 写 `./out` |
+
+`--json` 模式下 stdout 只包含一个 JSON 文档；进度、警告和错误仍在 stderr。脚本应依赖 `--json`
+和退出码，而不是解析人类可读文本。
+
 ## 3. 数据库与版本
 
 ### 3.1 `migrate`
@@ -89,16 +130,24 @@ sudo -u certwarden warden-server migrate --data-dir /var/lib/certwarden
 ```bash
 warden-server version
 # warden-server v1.2.3
+
+warden-server --version   # 等价简写
 ```
 
-版本由构建参数 `-ldflags "-X main.version=..."` 注入；`make build` 使用 `git describe`。
+版本由构建参数 `-ldflags "-X main.version=..."` 注入；`make build` 默认读取仓库根目录的
+[`VERSION`](../VERSION) 文件。
 
 ### 3.3 `help`
 
 ```bash
-warden-server help
-warden-server backup -h
+warden-server help                 # 分组命令总览、全局选项、退出码
+warden-server help backup          # 单个命令的 usage、flags、示例和注意事项
+warden-server help keys            # 未实现命令会明确标注
+warden-server backup -h            # 与 help backup 等价的命令内帮助
 ```
+
+`help` 和 `-h` 都以 `0` 退出；未知命令或未知 flag 以 `2` 退出，并给出 `did you mean ...?` /
+`hint:`。帮助文本直接从命令的 flag 集合渲染，避免文档与解析器漂移。
 
 ### 3.4 `warden-agent version/help`
 
@@ -107,10 +156,12 @@ warden-agent version
 # warden-agent v1.2.3
 
 warden-agent help
+warden-agent help run
 warden-agent run -h
 ```
 
-`warden-agent` 的 `run`/`once`/`enroll`/`doctor`/`status`/`sync` 目前仍返回 `not implemented`；`version` 和 `help` 已可用。
+`warden-agent` 的 `run`/`once`/`enroll`/`doctor`/`status`/`sync` 目前仍返回 `not implemented`；
+`version`、`help` 和 `--version` 已可用。骨架命令退出码为 `1`，stderr 会提示这是 skeleton 及对应文档。
 
 ## 4. 证书全链路演练（drill）
 
@@ -374,7 +425,9 @@ journalctl -u certwarden-server -n 200 --no-pager
 | `verify: recovery checks failed` | 证书文件/私钥/DB 不一致或过期 | 用 `--json` 定位证书，按备份恢复 |
 | `restore: ... already exists (use --force)` | 目标目录已有 DB | 换空目录，或确认后 `--force` |
 | `doctor: one or more checks failed` | 权限、磁盘、配置或数据问题 | 看 `[FAIL]` 行逐项处理 |
-| `unknown command` | 命令未实现或拼写错误 | `warden-server help` |
+| `unknown command` | 命令未实现或拼写错误 | 看 `did you mean ...?` 或 `warden-server help` |
+| `flag provided but not defined` | flag 拼写错误或版本不支持 | 用 `warden-server help <command>` 查看当前 flags |
+| `--out is required` 等 | 缺少必填 flag | 按错误后的 `hint:` 补全；退出码为 `2` |
 
 ---
 
@@ -382,6 +435,7 @@ journalctl -u certwarden-server -n 200 --no-pager
 
 - [`DEPLOY.md`](DEPLOY.md)：部署、Caddy、systemd、备份恢复、监控告警；
 - [`RELEASE.md`](RELEASE.md)：版本化产物、校验、升级/回滚、发布清单；
+- [`../RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)：发布前逐项门禁与签字表；
 - [`RUNBOOK.md`](RUNBOOK.md)：on-call 速查、巡检、故障处置；
 - [`DESIGN.md`](DESIGN.md)：目标架构与数据模型；
 - [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)：`/metrics` 抓取与告警规则；

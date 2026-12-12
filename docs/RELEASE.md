@@ -9,7 +9,7 @@
 - **版本号唯一来源是仓库根目录的 `VERSION` 文件**（例如 `v0.8.0`）；`Makefile`、`deploy/release.sh`、CI 和文档都读取它。
 - 版本号使用 `vMAJOR.MINOR.PATCH`，预发布可用 `v1.2.3-rc.1`；不要包含 `/`、空格或 shell 元字符。
 - 发布前必须同时更新 `VERSION` 与 [`CHANGELOG.md`](../CHANGELOG.md) 的版本段，二者必须一致（`go test ./...` 会检查）。
-- 每个二进制包包含：`bin/warden-server`、`bin/warden-agent`、`deploy/`、`docs/`、`dashboard/`、`README.md`、`VERSION`、`CHANGELOG.md`、`MANIFEST.json`、`go.mod`/`go.sum`。
+- 每个二进制包包含：`bin/warden-server`、`bin/warden-agent`、`deploy/`、`docs/`、`dashboard/`、`README.md`、`VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md`、`MANIFEST.json`、`go.mod`/`go.sum`。
 - 发布目录还包含 `SHA256SUMS` 和总 `MANIFEST.json`；干净工作树额外生成 `certwarden-<version>-source.tar.gz`。
 - 二进制包保持仓库布局，`deploy/install.sh` 可以直接从包内找到安装资产。
 
@@ -168,12 +168,16 @@ sudo systemctl start certwarden-server
 
 ```bash
 make check              # gofmt + vet + go test（含发布契约测试）
+make cli-ux-smoke       # CLI 帮助、建议、错误提示、退出码、颜色与 JSON 输出
 make install-test       # 安装器 staging 端到端
 make product-drill      # 安装 + 签发/续期/备份/恢复全链路
 make recovery-drill     # 一条命令重演 p3-recovery-drill
 make p8-acceptance      # P8 验收：版本/演练/告警/发布包/staging 安装
 make prometheus-check   # Prometheus 规则校验（本机无 promtool 时跳过）
 ```
+
+> 完整、可签字、含证据记录的发布前门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
+> 本节的命令是其中的自动化部分。
 
 `make p8-acceptance` 是新手上线验收的一键入口，逐步说明见
 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单)。它覆盖版本一致性、本地 CA 全链路
@@ -207,8 +211,10 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 
 ## 9. 发布检查清单
 
+完整、可签字的逐项门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。以下为摘要：
+
 - [ ] `VERSION` 与 `CHANGELOG.md` 的版本段一致，CHANGELOG 已写清本次变更；
-- [ ] `make check` 通过（含 `deploy/tests` 发布契约测试）；
+- [ ] `make check` 与 `make cli-ux-smoke` 通过（含 CLI 帮助、错误提示与 JSON 输出检查）；
 - [ ] `make install-test`、`make product-drill`、`make recovery-drill`、`make p8-acceptance` 通过；
 - [ ] `make prometheus-check` 通过（无 `promtool` 时至少跑 `go test ./deploy/prometheus`）；
 - [ ] 工作树干净，`make release`（或显式 `VERSION=vX.Y.Z`）成功；
@@ -217,4 +223,5 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] 在 staging 用发布包执行 `install.sh install` 与 `install.sh doctor`；
 - [ ] 用发布包执行一次 `install.sh upgrade` 和 `install.sh rollback`；
 - [ ] 按 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单) 完成上线验收记录表；
+- [ ] 按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 完成安全、可观测性、回滚准备与签字；
 - [ ] 归档发布说明，记录已知限制（`serve`/agent 业务命令仍为骨架、真实 ACME 待接线）。

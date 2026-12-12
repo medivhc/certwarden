@@ -2,20 +2,23 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/alerts"
+	"github.com/medivhc/certwarden/internal/cliui"
 )
 
 // runAlertTest sends one synthetic alert so operators can validate webhook
 // credentials, network paths, and receiver formatting without waiting for a
 // real renewal failure.
 func runAlertTest(args []string) error {
-	fs := flag.NewFlagSet("alert-test", flag.ContinueOnError)
+	return runAlertTestUI(defaultUI(), args)
+}
+
+func runAlertTestUI(ui *cliui.UI, args []string) error {
+	fs := newFlagSet(ui, "alert-test")
 	url := fs.String("url", "", "webhook URL (required unless --dry-run)")
 	timeout := fs.Duration("timeout", 10*time.Second, "per-attempt HTTP timeout")
 	maxRetries := fs.Int("max-retries", 3, "additional delivery attempts after the first failure")
@@ -36,17 +39,26 @@ func runAlertTest(args []string) error {
 	headers := headersFlag{}
 	fs.Var(headers, "header", "additional HTTP header in 'Name: value' form (repeatable)")
 
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
+	if err := cliui.Parse(fs, args); err != nil {
+		return commandParseError("alert-test", err)
+	}
+	if fs.NArg() > 0 {
+		return unexpectedArgs("alert-test", fs.Args())
 	}
 	if *url == "" && !*dryRun {
-		return usageErr("alert-test: --url is required unless --dry-run is set")
+		return usageErrHint(
+			"pass --url URL, or use --dry-run to print the payload without sending",
+			"alert-test: --url is required unless --dry-run is set",
+		)
 	}
 	if *maxRetries < 0 {
-		return usageErr("alert-test: --max-retries must not be negative")
+		return usageErrHint("use 0 to disable retries", "alert-test: --max-retries must not be negative")
 	}
 	if *retryDelay <= 0 {
-		return usageErr("alert-test: --retry-delay must be positive")
+		return usageErrHint("use a positive duration such as 2s", "alert-test: --retry-delay must be positive")
+	}
+	if *timeout <= 0 {
+		return usageErrHint("use a positive duration such as 10s", "alert-test: --timeout must be positive")
 	}
 
 	now := time.Now().UTC()
@@ -74,9 +86,12 @@ func runAlertTest(args []string) error {
 		event.DaysLeft = &days
 	}
 	if *dryRun {
-		return writeJSON(event)
+		return writeJSON(ui.Out, event)
 	}
 
+	if !ui.Quiet() {
+		ui.Stepf("alert-test: sending synthetic %s alert for %s", event.Type, event.PrimaryDomain)
+	}
 	webhook, err := alerts.NewWebhook(alerts.Config{
 		URL:        *url,
 		Timeout:    *timeout,
@@ -85,7 +100,7 @@ func runAlertTest(args []string) error {
 		Headers:    map[string]string(headers),
 	})
 	if err != nil {
-		return err
+		return withHint(err, "check the webhook URL and header syntax (--header 'Name: value')")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout*time.Duration(*maxRetries+2))
 	defer cancel()
@@ -96,9 +111,9 @@ func runAlertTest(args []string) error {
 		err = closeErr
 	}
 	if err != nil {
-		return fmt.Errorf("alert-test: %w", err)
+		return withHint(fmt.Errorf("alert-test: %w", err), "check --url, --header, and the receiver status; use --dry-run to validate the payload")
 	}
-	fmt.Fprintln(os.Stdout, "alert-test: webhook delivered")
+	ui.Printf("alert-test: webhook delivered\n")
 	return nil
 }
 

@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
-	"os"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/cliui"
 	"github.com/medivhc/certwarden/internal/drill"
 )
 
@@ -16,16 +14,40 @@ import (
 // restore, and verify. It uses an ephemeral local CA and an isolated work
 // directory; it never contacts a public ACME CA or the live data directory.
 func runDrill(args []string) error {
-	fs := flag.NewFlagSet("drill", flag.ContinueOnError)
+	return runDrillUI(defaultUI(), args)
+}
+
+func runDrillUI(ui *cliui.UI, args []string) error {
+	fs := newFlagSet(ui, "drill")
 	workDir := fs.String("work-dir", "", "directory for drill data, backup, and restored state (default: temporary)")
 	domain := fs.String("domain", drill.DefaultDomain, "primary certificate name")
 	keep := fs.Bool("keep", false, "keep an automatically created work directory")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
+	if err := cliui.Parse(fs, args); err != nil {
+		return commandParseError("drill", err)
+	}
+	if fs.NArg() > 0 {
+		return unexpectedArgs("drill", fs.Args())
 	}
 	if *domain == "" {
-		return usageErr("drill: --domain must not be empty")
+		return usageErrHint("omit --domain to use the safe default "+drill.DefaultDomain, "drill: --domain must not be empty")
+	}
+
+	var onStep func(drill.Step)
+	streamed := false
+	if !*jsonOut {
+		ui.Stepf("drill: starting offline certificate lifecycle")
+		if *workDir != "" {
+			ui.Stepf("drill: using work directory %s", *workDir)
+		}
+		onStep = func(step drill.Step) {
+			streamed = true
+			status := cliui.StatusPass
+			if step.Status != "ok" {
+				status = cliui.StatusFail
+			}
+			ui.Progressf(status, step.Name, step.DurationMS, step.Detail)
+		}
 	}
 
 	started := time.Now()
@@ -33,57 +55,75 @@ func runDrill(args []string) error {
 		WorkDir: *workDir,
 		Domain:  *domain,
 		Keep:    *keep,
+		OnStep:  onStep,
 	})
 	if report == nil {
-		return err
+		return withHint(err, "check that --work-dir is writable and has enough free space")
 	}
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if encodeErr := enc.Encode(report); encodeErr != nil {
+		if encodeErr := writeJSON(ui.Out, report); encodeErr != nil {
 			return fmt.Errorf("drill: encode report: %w", encodeErr)
 		}
 	} else {
-		printDrillReport(report, time.Since(started))
+		printDrillReport(ui, report, time.Since(started), streamed)
 	}
 	if err != nil || !report.OK {
 		if err == nil {
 			err = errors.New("drill: one or more steps failed")
 		}
-		return err
+		return withHint(err, "rerun with --work-dir DIR --keep to inspect the failed step's artifacts")
 	}
 	return nil
 }
 
-func printDrillReport(report *drill.Report, elapsed time.Duration) {
+func printDrillReport(ui *cliui.UI, report *drill.Report, elapsed time.Duration, streamed bool) {
 	status := "OK"
 	if !report.OK {
 		status = "FAILED"
+		status = ui.Red(status)
+	} else {
+		status = ui.Green(status)
 	}
-	fmt.Printf("certwarden drill: %s\n", status)
-	fmt.Printf("  work dir:   %s\n", report.WorkDir)
-	fmt.Printf("  data dir:   %s\n", report.DataDir)
-	fmt.Printf("  restore:    %s\n", report.RestoreDir)
-	fmt.Printf("  backup:     %s\n", report.BackupPath)
-	fmt.Printf("  domain:     %s\n", report.Domain)
+	ui.Printf("certwarden drill: %s\n", status)
+	ui.Printf("  work dir:   %s\n", report.WorkDir)
+	ui.Printf("  data dir:   %s\n", report.DataDir)
+	ui.Printf("  restore:    %s\n", report.RestoreDir)
+	ui.Printf("  backup:     %s\n", report.BackupPath)
+	ui.Printf("  domain:     %s\n", report.Domain)
 	if report.CertificateID != "" {
-		fmt.Printf("  certificate: %s (v%d -> v%d)\n", report.CertificateID, report.InitialVersion, report.RenewedVersion)
+		ui.Printf("  certificate: %s (v%d -> v%d)\n", report.CertificateID, report.InitialVersion, report.RenewedVersion)
 	}
 	if report.Kept {
-		fmt.Printf("  artifacts:  kept\n")
+		ui.Printf("  artifacts:  kept\n")
 	} else {
-		fmt.Printf("  artifacts:  removed (work dir was temporary)\n")
+		ui.Printf("  artifacts:  removed (work dir was temporary)\n")
 	}
-	fmt.Printf("  duration:   %s\n", elapsed.Round(time.Millisecond))
-	fmt.Printf("  steps:\n")
-	for _, step := range report.Steps {
-		detail := ""
-		if step.Detail != "" {
-			detail = " — " + step.Detail
+	ui.Printf("  duration:   %s\n", elapsed.Round(time.Millisecond))
+	if streamed {
+		succeeded := 0
+		for _, step := range report.Steps {
+			if step.Status == "ok" {
+				succeeded++
+			}
 		}
-		fmt.Printf("    %-12s %-6s %5dms%s\n", step.Name, step.Status, step.DurationMS, detail)
+		ui.Printf("  steps:      %d/%d succeeded\n", succeeded, len(report.Steps))
+	} else {
+		ui.Printf("  steps:\n")
+		for _, step := range report.Steps {
+			stepStatus := step.Status
+			if step.Status == "ok" {
+				stepStatus = ui.Green(stepStatus)
+			} else {
+				stepStatus = ui.Red(stepStatus)
+			}
+			detail := ""
+			if step.Detail != "" {
+				detail = " — " + step.Detail
+			}
+			ui.Printf("    %-12s %-6s %5dms%s\n", step.Name, stepStatus, step.DurationMS, detail)
+		}
 	}
 	for _, problem := range report.Errors {
-		fmt.Printf("  error: %s\n", problem)
+		ui.SubErrorf("%s", problem)
 	}
 }
