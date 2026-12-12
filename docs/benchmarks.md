@@ -47,7 +47,7 @@
 | OS | Linux amd64 |
 | Go | go1.25.5 |
 | SQLite | `modernc.org/sqlite`，WAL，`synchronous=NORMAL`，`MaxOpenConns(1)` |
-| 文件持久化 | 每个证书版本 5 个文件，逐文件 `fsync`，另加 3 次目录 `fsync`（共 8 次） |
+| 文件持久化 | 每个证书版本 5 个文件并行写入并逐文件 `fsync`；常规续期另加 2 次目录 `fsync`（首次创建证书目录再 +1），共 7 次 |
 
 该机器单次 4 KiB 文件 `fsync` 实测（100 次）：中位数 **7.48 ms**，P95 **8.96 ms**，
 均值 **7.79 ms**，明显高于空闲 NVMe。持久化密集型基准主要受此影响，绝对值会随
@@ -123,8 +123,8 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkBatchRenewal100'      -be
 ## 单次续期落盘基准
 
 `BenchmarkSaveIssuedVersion` 走完整生产路径：证书/私钥校验、AES-256-GCM
-私钥封装、5 个文件 `fsync`、3 次目录 `fsync`、版本与 current 指针事务。
-`BenchmarkSaveIssuedVersionsSizes` 在同一路径上对比 1 个和 100 个 SAN。
+私钥封装、5 个文件 `fsync`、3 次目录 `fsync`（v1.0.0 基线，共 8 次）、版本与
+current 指针事务。`BenchmarkSaveIssuedVersionsSizes` 在同一路径上对比 1 个和 100 个 SAN。
 
 | 场景 | 耗时 | 内存分配 |
 |---|---:|---:|
@@ -132,10 +132,13 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkBatchRenewal100'      -be
 | 1 个 SAN | 49.9 ms | 55 KB / 913 allocs |
 | 100 个 SAN | 53.8 ms | 187 KB / 2.5 k allocs |
 
+> 上表是 v1.0.0 基线（8 次同步）；p23 起 5 个文件并行 `fsync`，常规续期只同步
+> staging 与版本父目录（7 次），批量数据见《p23 并发与落盘调优复测》。
+
 结论：
 
 - 时间由 **fsync 次数**主导，SAN 数量从 1 增到 100 对耗时没有显著影响（约 +8%）。
-- 在文件 fsync 中位数 7.18 ms 的磁盘上，约 8 次同步写解释了几乎全部耗时；
+- 在文件 fsync 中位数 7.18 ms 的磁盘上，当时约 8 次同步写解释了几乎全部耗时；
   CPU/加密不是瓶颈。
 - 若更换为低延迟本地 SSD，该路径可降到数毫秒量级（需以目标环境实测为准）。
 - 生产使用网络盘/高延迟云盘时，应按 fsync p95 而非平均值规划续期窗口与并发。

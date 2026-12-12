@@ -317,6 +317,6 @@ L1/L2/L3 矩阵与 `tier`/`severity` 映射；`deploy/tests/alert-selftest.sh` �
   证书逐条刷新；到期告警的覆盖范围以实际暴露的 `domain` 序列为准。
 - `certwarden_http_request_duration_seconds` 是**最近一次**请求的 gauge，不是直方图；
   延迟分位数需要后续引入 histogram。
-- 服务端 webhook 只覆盖续期失败；备份年龄、恢复演练结果等运维信号目前依赖
+- 服务端 webhook 覆盖证书到期与续期失败；备份年龄、恢复演练结果等运维信号目前依赖
   `drill`/备份脚本退出码与外部监控，未纳入本规则文件。
 - 本文档的锚点与指标名受测试保护；修改标题时同步更新 `runbook_url`。

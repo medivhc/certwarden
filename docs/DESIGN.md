@@ -839,6 +839,8 @@ PRAGMA user_version = 1;
 
 - `tmp/` 与 `certs/` 必须在同一文件系统，保证 `rename(2)` 原子。
 - 所有写入使用 `O_CREATE|O_EXCL|O_WRONLY`（临时文件）→ `fsync` → `rename` → `fsync(dir)`。
+- p23 起 5 个版本文件并行写入并各自 `fsync`（共享文件系统 journal commit）；常规续期只同步
+  staging 与版本父目录，`certs/` 根目录仅在首次创建证书目录时同步。持久化语义不变。
 - 文件路径只由服务端生成；`cert_id` 正则 `^cert_[0-9a-z]{20,}$`，`version` 为正整数；拒绝 `..`、`/`、符号链接。
 - 私钥文件不进入备份的“可读副本”？备份包含加密文件；master key 单独保管，二者分开存放。
 

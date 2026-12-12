@@ -10,8 +10,8 @@
 > [`docs/CLI.md`](docs/CLI.md)，on-call 处置见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 >
 > 当前版本为 **正式版 `v1.0.0`**：本清单全部通过后方可创建并推送 tag。
-> 已知限制（ACME 签发/续期调度、dashboard 发布、真实 ACME/DNS staging 验收）必须如实记录，
-> 不得用本地 CA 演练结果替代公网证书验收。
+> 已知限制（dashboard 发布、真实公网 ACME/DNS staging 验收）必须如实记录，
+> 不得用本地 CA 演练结果替代公网证书验收；ACME 订单/续期调度已接入 `serve`（见 §0）。
 
 ## 发布元数据
 
@@ -35,6 +35,8 @@
 - [ ] `VERSION` 使用 `vMAJOR.MINOR.PATCH`（预发布可带 `-rc.N`），且与 `CHANGELOG.md` 的
       `## [<version>]` 段一致。
 - [ ] 已确认本次是否包含 schema 迁移、配置变更、systemd/Caddy 资产变更或 CLI 行为变更。
+- [ ] p23 配置兼容已核对：未配置 `renewal.concurrency` 时默认 8（允许 1–64），旧配置无需改写；
+      设为 `1` 可复现串行续期，便于对照排障。
 - [ ] 已知限制已记录：`serve` 已接入真实 ACME 订单/续期调度，`warden-agent` 业务命令可用；
       dashboard 发布与真实公网 ACME/DNS 的 staging 验收状态已注明。
 - [ ] 发布窗口、值守人和回滚决策人已确定；发布期间冻结无关合并。

@@ -128,7 +128,7 @@ warden-server alert-test --url https://ntfy.example.com/certwarden --header 'Aut
 
 ## 最小配置示例
 
-服务端 `/etc/certwarden/server.yaml`（字段说明见 [`docs/CLI.md`](docs/CLI.md)，完整示例见
+服务端 `/etc/certwarden/server.yaml`（字段说明见 [`docs/DEPLOY.md`](docs/DEPLOY.md)，完整示例见
 [`deploy/examples/server.yaml`](deploy/examples/server.yaml)）：
 
 ```yaml
