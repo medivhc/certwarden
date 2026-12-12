@@ -17,11 +17,11 @@
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server version` | 已实现 | 打印构建版本 |
 | `warden-server help` | 已实现 | 打印命令列表 |
-| `warden-server serve` | 骨架 | 目标形态见 `DEPLOY.md` |
+| `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；ACME 调度未接线 |
 | `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` | 未实现 | 预留管理命令，当前返回 `not implemented` |
 | `warden-agent version` | 已实现 | 打印 agent 构建版本 |
 | `warden-agent help` | 已实现 | 打印 agent 命令列表 |
-| `warden-agent run/once/enroll/doctor/status/sync` | 骨架 | 目标形态见 `docs/DESIGN.md` §7 |
+| `warden-agent run/once/enroll/doctor/status/sync` | 已实现 | 注册、同步、原子安装、状态与预检 |
 
 状态含义：
 
@@ -110,7 +110,7 @@ warden-agent help
 warden-agent run -h
 ```
 
-`warden-agent` 的 `run`/`once`/`enroll`/`doctor`/`status`/`sync` 目前仍返回 `not implemented`；`version` 和 `help` 已可用。
+`warden-agent` 的 `run`/`once`/`enroll`/`doctor`/`status`/`sync` 已接通分发链路；`version` 和 `help` 继续可用。用法见 §10。
 
 ## 4. 证书全链路演练（drill）
 
@@ -331,17 +331,48 @@ warden-server alert-test \
 
 `--header` 可重复。发送成功输出 `alert-test: webhook delivered`；鉴权、网络、非 2xx 或重试耗尽均返回非零。
 
-## 10. 骨架命令
+## 10. 服务端分发与节点 agent
 
-以下命令当前返回 `not implemented`，不要在自动化中依赖：
+`warden-server serve` 启动两个监听：
 
-```text
-serve
-keys dns domain agent issue order cert dashboard audit
-warden-agent run once enroll doctor status sync
+- **网络接口**（`listen`，默认 `127.0.0.1:8443`）：`/v1/agent/enroll`、`/v1/agent/token/refresh`、
+  `/v1/agent/certificates`、`/v1/agent/certificates/{id}/bundle`、`/v1/agent/reports`、
+  `/v1/agent/certificates/{id}/renew-request`，以及 `/healthz`、`/readyz`、`/metrics`；
+- **本地 admin Unix socket**（`admin_socket`，默认 `<data_dir>/admin.sock`，权限 `0600`）：
+  agent 创建、授权、吊销与状态查询。admin API 不绑定网络地址。
+
+```bash
+sudo warden-server serve --config /etc/certwarden/server.yaml \
+  [--master-key /etc/certwarden/master.key]
 ```
 
-`serve` 的目标形态、配置和 systemd 单元见 [`DEPLOY.md`](DEPLOY.md) §2；`warden-agent` 见 [`DESIGN.md`](DESIGN.md) §7。`warden-agent version` 与 `warden-agent help` 不属于骨架命令。
+在服务器本机通过 Unix socket 创建 agent（`grants` 是允许分发的域名或 `*.example.com` 通配）：
+
+```bash
+curl --unix-socket /run/certwarden/admin.sock -sS \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"web-1","grants":["example.com","*.example.com"]}' \
+  http://localhost/v1/admin/agents
+```
+
+响应包含 `agent_id` 和只显示一次的 `enroll_token`。节点上依次执行：
+
+```bash
+warden-agent enroll --config /etc/certwarden/agent.yaml --token <enroll_token>
+warden-agent run    --config /etc/certwarden/agent.yaml   # 常驻循环
+warden-agent once   --config /etc/certwarden/agent.yaml   # 单次同步
+warden-agent status --config /etc/certwarden/agent.yaml   # 本地状态 JSON
+warden-agent doctor --config /etc/certwarden/agent.yaml   # 预检
+```
+
+首次同步用 refresh token 换取短期 access token；后续请求携带 Ed25519 CW1 签名。bundle 用 agent
+的 X25519 公钥封装私钥，agent 校验 digest/证书链/私钥匹配后写入
+`output_dir/<cert_id>/<version>/`，再原子切换 `current` 符号链接；`run` 按
+`check_interval`（加 `jitter`）循环。
+
+仍未接线：ACME 签发/续期调度、dashboard 发布，以及
+`keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`/`audit` 管理命令
+（当前返回 `not implemented`）。
 
 ## 11. 排障速查
 

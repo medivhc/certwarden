@@ -22,11 +22,14 @@
 | `warden-server alert-test` | 已实现 | 同步发送一条合成告警，验证 webhook 鉴权/网络/格式 |
 | `warden-server version` | 已实现 | 打印构建版本（`-ldflags -X main.version`） |
 | `warden-server help` | 已实现 | 打印命令列表；`-h`/`--help` 退出码 0 |
-| `warden-server serve` | 骨架 | 目标形态见本手册；上线前以 release notes 为准 |
+| `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；ACME 调度仍待接线 |
 | `warden-agent version/help` | 已实现 | 打印 agent 版本/命令列表 |
-| `warden-agent run/once/enroll/doctor/status/sync` | 骨架 | 目标形态见 `DESIGN.md` §7 |
+| `warden-agent run/once/enroll/doctor/status/sync` | 已实现 | 注册、同步、原子安装、状态与预检 |
 
-因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练、全链路 drill、版本化发布、续期失败告警和 P8 端到端验收检查单是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
+因此本文第 2～4 章描述的是**目标部署形态**：分发面（注册、令牌刷新、证书拉取、报告、续期请求）与
+节点 agent 已可用，ACME 签发/续期调度、dashboard 发布等仍待接线。第 5～7 章的备份、恢复、恢复演练、
+全链路 drill、版本化发布、续期失败告警和 P8 端到端验收检查单是**当前已经可以执行**的部分。任何
+“契约示例”命令都应在 staging 环境先验证，再用于生产。
 
 版本化产物与升级/回滚的完整说明见 [`RELEASE.md`](RELEASE.md)，一页式 on-call 速查见 [`RUNBOOK.md`](RUNBOOK.md)。
 
@@ -885,7 +888,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 
 规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。
 
-当前 `serve` 仍为骨架，部分业务指标（订单、DNS、分发、看板）尚未接到调度器；规则可安全加载，待对应子系统接线后自动生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
+当前 `serve` 已提供注册/分发 API 和健康/指标端点，但 ACME 签发/续期调度、dashboard 发布等部分业务指标尚未接到调度器；规则可安全加载，待对应子系统接线后自动生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
 
 ### 6.4 日志与审计
 
@@ -906,7 +909,7 @@ sudo deploy/install.sh upgrade --binary /tmp/warden-server
 sudo deploy/install.sh upgrade --binary /tmp/warden-server \
   --health-url https://warden.example.com/healthz
 
-# 当前 serve 仍为骨架、unit 无法常驻时，可跳过 active 检查（verify 门禁仍生效）
+# 可选：滚动升级期间暂不检查 systemd active（verify 门禁仍生效）
 sudo deploy/install.sh upgrade --binary /tmp/warden-server --skip-service-check
 
 # 从解包后的发布包升级（版本号来自二进制 -X main.version）
@@ -1008,8 +1011,8 @@ deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
 > - **轨道 A（必做，离线、可重复）**：本地 CA + 隔离目录，覆盖真实 `certrepo`、`renewal`、
 >   `backup`、`recovery`、`alerts` 代码路径。CI 同款命令，不需要域名、DNS 凭据或公网。
 > - **轨道 B（上线前必做一次）**：真实公网 ACME + DNS-01，使用 staging 域名和真实凭据。
->   当前 `serve` 仍为骨架，真实签发的 CLI 入口尚未接线；请以 release notes 为准，并在验收记录里
->   单独标注“真实 ACME 待接线/已通过”，不要把轨道 A 的本地 CA 结果当成公网证书已签发。
+>   分发面与 agent 已可用，但 `serve` 尚未接线 ACME 签发/续期调度；请以 release notes 为准，
+>   并在验收记录里单独标注“真实 ACME 待接线/已通过”，不要把轨道 A 的本地 CA 结果当成公网证书已签发。
 
 ### 7.1 准备
 
@@ -1107,7 +1110,7 @@ PY
 轨道 B（真实 ACME/DNS，staging）：
 
 1. 在 staging 配置 `acme.email`、`acme.challenge: dns-01`、真实 DNS provider 凭据文件；
-2. 用 staging 域名（不要直接用生产主域）发起一次申请；当前入口若仍为骨架，记录“待接线”；
+2. 用 staging 域名（不要直接用生产主域）发起一次申请；当前 `serve` 尚未接线 ACME 调度，记录“待接线”；
 3. 确认签发结果写入 `certrepo`，且 `privkey.pem.enc` 不是明文；
 4. 记录 CA、域名、签发时间、证书序列号和 `not_after`。
 

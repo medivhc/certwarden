@@ -130,15 +130,6 @@ func run(args []string) error {
 	}
 }
 
-func runServe(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	_ = fs.String("config", "/etc/certwarden/server.yaml", "path to server.yaml")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
-	}
-	return errs.ErrNotImplemented
-}
-
 func runMigrate(args []string) error {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")

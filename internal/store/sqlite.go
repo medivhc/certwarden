@@ -932,3 +932,101 @@ func (s *SQLiteStore) RecordReport(ctx context.Context, r *model.AgentReport) er
 		r.AgentID, r.CertificateID, r.Version, r.FingerprintSHA256, formatTime(r.InstalledAt), formatTime(r.LastSeenAt), r.ReloadStatus, r.ReloadError)
 	return mapErr(err)
 }
+
+// SetAgentKeys implements Store. It records the public keys supplied at
+// enrollment and optionally refreshes the reported agent version.
+func (s *SQLiteStore) SetAgentKeys(ctx context.Context, id, signingPublicKey, encryptionPublicKey, version string, now time.Time) error {
+	if id == "" || signingPublicKey == "" || encryptionPublicKey == "" {
+		return invalidf("store: agent keys require an id and both public keys")
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE agents
+		SET signing_public_key = ?, encryption_public_key = ?, version = ?, last_seen_at = ?
+		WHERE id = ?`,
+		signingPublicKey, encryptionPublicKey, version, formatTime(now), id)
+	if err != nil {
+		return mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: rows affected: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// TouchAgent implements Store.
+func (s *SQLiteStore) TouchAgent(ctx context.Context, id string, now time.Time) error {
+	if id == "" {
+		return invalidf("store: agent id is required")
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET last_seen_at = ? WHERE id = ?`, formatTime(now), id)
+	return mapErr(err)
+}
+
+// RevokeAgent implements Store. Every outstanding token is revoked together
+// with the agent so access tokens fail the database status check immediately.
+func (s *SQLiteStore) RevokeAgent(ctx context.Context, id string, now time.Time) error {
+	if id == "" {
+		return invalidf("store: agent id is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin revoke agent: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE agents SET status = 'revoked', revoked_at = ? WHERE id = ?`, formatTime(now), id)
+	if err != nil {
+		return fmt.Errorf("store: revoke agent: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: rows affected: %w", err)
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_tokens SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL`, formatTime(now), id); err != nil {
+		return fmt.Errorf("store: revoke agent tokens: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit revoke agent: %w", err)
+	}
+	return nil
+}
+
+// ReplaceGrants implements Store. The whole grant set is replaced atomically,
+// which matches the admin API's append/replace semantics.
+func (s *SQLiteStore) ReplaceGrants(ctx context.Context, agentID string, patterns []string, createdBy string, now time.Time) error {
+	if agentID == "" {
+		return invalidf("store: agent id is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin grants: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM agents WHERE id = ?`, agentID).Scan(&exists); err != nil {
+		return mapErr(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_domain_grants WHERE agent_id = ?`, agentID); err != nil {
+		return fmt.Errorf("store: clear grants: %w", err)
+	}
+	if createdBy == "" {
+		createdBy = "admin"
+	}
+	for _, pattern := range patterns {
+		pattern = strings.ToLower(strings.TrimSpace(pattern))
+		if pattern == "" {
+			return invalidf("store: grant pattern is empty")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_domain_grants (agent_id, domain_pattern, created_at, created_by)
+			VALUES (?, ?, ?, ?)`, agentID, pattern, formatTime(now), createdBy); err != nil {
+			return fmt.Errorf("store: insert grant %q: %w", pattern, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit grants: %w", err)
+	}
+	return nil
+}

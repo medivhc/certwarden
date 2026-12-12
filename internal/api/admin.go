@@ -1,29 +1,60 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"net/http"
+	"strings"
+	"time"
 
+	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/internal/tracing"
+	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
 // AdminAPI is served only on the Unix socket. It is never bound to a network
 // address.
 type AdminAPI struct {
-	Store store.Store
+	Store     store.Store
+	Tokens    EnrollmentTokenIssuer
+	EnrollTTL time.Duration
+	Version   string
+	Started   time.Time
+	Now       func() time.Time
+}
+
+// EnrollmentTokenIssuer mints one-time enrollment tokens.
+type EnrollmentTokenIssuer interface {
+	NewOpaqueToken(agentID, kind, familyID string, ttl time.Duration) (string, []byte, error)
 }
 
 // NewAdminAPI constructs the administrative handler set.
 func NewAdminAPI(s store.Store) *AdminAPI {
-	return &AdminAPI{Store: s}
+	return &AdminAPI{Store: s, EnrollTTL: 24 * time.Hour, Started: time.Now(), Now: time.Now}
+}
+
+// SetTokens wires the token issuer used by agent creation.
+func (a *AdminAPI) SetTokens(tokens EnrollmentTokenIssuer, enrollTTL time.Duration) {
+	if a == nil {
+		return
+	}
+	a.Tokens = tokens
+	if enrollTTL > 0 {
+		a.EnrollTTL = enrollTTL
+	}
 }
 
 // Routes returns the admin API mux.
 func (a *AdminAPI) Routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/admin/status", a.Status)
+	mux.HandleFunc("GET /v1/admin/agents", a.ListAgents)
 	mux.HandleFunc("POST /v1/admin/providers", a.AddDNSProvider)
 	mux.HandleFunc("POST /v1/admin/domains", a.AddDomain)
 	mux.HandleFunc("POST /v1/admin/agents", a.CreateAgent)
+	mux.HandleFunc("POST /v1/admin/agents/{id}/grants", a.ReplaceGrants)
 	mux.HandleFunc("POST /v1/admin/agents/{id}/revoke", a.RevokeAgent)
 	mux.HandleFunc("POST /v1/admin/orders", a.CreateOrder)
 	mux.HandleFunc("POST /v1/admin/orders/{id}/continue", a.ContinueOrder)
@@ -35,6 +66,202 @@ func (a *AdminAPI) Routes() http.Handler {
 	return tracing.Middleware(mux)
 }
 
+type adminStatus struct {
+	Version       string    `json:"version"`
+	Time          time.Time `json:"time"`
+	UptimeSeconds int64     `json:"uptime_seconds"`
+	Agents        int       `json:"agents"`
+	Certificates  int       `json:"certificates"`
+}
+
+// Status implements GET /v1/admin/status.
+func (a *AdminAPI) Status(w http.ResponseWriter, r *http.Request) {
+	now := a.now()
+	agents, err := a.Store.ListAgents(r.Context())
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	certs, err := a.Store.ListCertificates(r.Context())
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	started := a.Started
+	if started.IsZero() {
+		started = now
+	}
+	writeJSON(w, http.StatusOK, adminStatus{
+		Version:       a.Version,
+		Time:          now.UTC(),
+		UptimeSeconds: int64(now.Sub(started).Seconds()),
+		Agents:        len(agents),
+		Certificates:  len(certs),
+	})
+}
+
+// ListAgents implements GET /v1/admin/agents.
+func (a *AdminAPI) ListAgents(w http.ResponseWriter, r *http.Request) {
+	agents, err := a.Store.ListAgents(r.Context())
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	type row struct {
+		ID                  string     `json:"id"`
+		Name                string     `json:"name"`
+		Status              string     `json:"status"`
+		Version             string     `json:"version"`
+		CreatedAt           time.Time  `json:"created_at"`
+		LastSeenAt          *time.Time `json:"last_seen_at,omitempty"`
+		EncryptionPublicKey string     `json:"encryption_public_key,omitempty"`
+		Grants              []string   `json:"grants"`
+	}
+	out := make([]row, 0, len(agents))
+	for _, agent := range agents {
+		grants, err := a.Store.ListGrants(r.Context(), agent.ID)
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		out = append(out, row{
+			ID:                  agent.ID,
+			Name:                agent.Name,
+			Status:              string(agent.Status),
+			Version:             agent.Version,
+			CreatedAt:           agent.CreatedAt.UTC(),
+			LastSeenAt:          agent.LastSeenAt,
+			EncryptionPublicKey: agent.EncryptionPublicKey,
+			Grants:              grants,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
+}
+
+type createAgentRequest struct {
+	Name    string   `json:"name"`
+	Grants  []string `json:"grants"`
+	Version string   `json:"version"`
+}
+
+type createAgentResponse struct {
+	AgentID         string    `json:"agent_id"`
+	Name            string    `json:"name"`
+	EnrollToken     string    `json:"enroll_token"`
+	EnrollExpiresAt time.Time `json:"enroll_expires_at"`
+	Grants          []string  `json:"grants"`
+}
+
+// CreateAgent implements POST /v1/admin/agents.
+func (a *AdminAPI) CreateAgent(w http.ResponseWriter, r *http.Request) {
+	if a.Tokens == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "token issuer is not configured")
+		return
+	}
+	var req createAgentRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "name is required")
+		return
+	}
+	now := a.now().UTC()
+	agent := &model.Agent{
+		ID:        adminID("agt_"),
+		Name:      req.Name,
+		Status:    model.AgentActive,
+		Version:   strings.TrimSpace(req.Version),
+		CreatedAt: now,
+	}
+	if err := a.Store.CreateAgent(r.Context(), agent); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeError(w, r, http.StatusConflict, protocol.CodeConflict, "agent name already exists")
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	if err := a.Store.ReplaceGrants(r.Context(), agent.ID, cleanPatterns(req.Grants), "admin", now); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	familyID := adminID("fam_")
+	plain, hash, err := a.Tokens.NewOpaqueToken(agent.ID, string(model.TokenEnroll), familyID, a.EnrollTTL)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	expires := now.Add(a.EnrollTTL)
+	if err := a.Store.CreateToken(r.Context(), &model.AgentToken{
+		ID:        adminID("tok_"),
+		AgentID:   agent.ID,
+		Kind:      model.TokenEnroll,
+		FamilyID:  familyID,
+		TokenHash: hash,
+		ExpiresAt: expires,
+		CreatedAt: now,
+	}); err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	grants, err := a.Store.ListGrants(r.Context(), agent.ID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, createAgentResponse{
+		AgentID:         agent.ID,
+		Name:            agent.Name,
+		EnrollToken:     plain,
+		EnrollExpiresAt: expires,
+		Grants:          grants,
+	})
+}
+
+type grantsRequest struct {
+	Grants []string `json:"grants"`
+}
+
+// ReplaceGrants implements POST /v1/admin/agents/{id}/grants.
+func (a *AdminAPI) ReplaceGrants(w http.ResponseWriter, r *http.Request) {
+	var req grantsRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	agentID := r.PathValue("id")
+	if err := a.Store.ReplaceGrants(r.Context(), agentID, cleanPatterns(req.Grants), "admin", a.now().UTC()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "agent not found")
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	grants, err := a.Store.ListGrants(r.Context(), agentID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "grants": grants})
+}
+
+// RevokeAgent implements POST /v1/admin/agents/{id}/revoke.
+func (a *AdminAPI) RevokeAgent(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.RevokeAgent(r.Context(), r.PathValue("id"), a.now().UTC()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "agent not found")
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // AddDNSProvider implements POST /v1/admin/providers.
 func (a *AdminAPI) AddDNSProvider(w http.ResponseWriter, r *http.Request) {
 	writeNotImplemented(w, r)
@@ -42,16 +269,6 @@ func (a *AdminAPI) AddDNSProvider(w http.ResponseWriter, r *http.Request) {
 
 // AddDomain implements POST /v1/admin/domains.
 func (a *AdminAPI) AddDomain(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
-}
-
-// CreateAgent implements POST /v1/admin/agents.
-func (a *AdminAPI) CreateAgent(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
-}
-
-// RevokeAgent implements POST /v1/admin/agents/{id}/revoke.
-func (a *AdminAPI) RevokeAgent(w http.ResponseWriter, r *http.Request) {
 	writeNotImplemented(w, r)
 }
 
@@ -88,4 +305,33 @@ func (a *AdminAPI) Backup(w http.ResponseWriter, r *http.Request) {
 // Verify implements POST /v1/admin/verify.
 func (a *AdminAPI) Verify(w http.ResponseWriter, r *http.Request) {
 	writeNotImplemented(w, r)
+}
+
+func (a *AdminAPI) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+func cleanPatterns(patterns []string) []string {
+	out := make([]string, 0, len(patterns))
+	seen := map[string]bool{}
+	for _, pattern := range patterns {
+		pattern = strings.ToLower(strings.TrimSpace(pattern))
+		if pattern == "" || seen[pattern] {
+			continue
+		}
+		seen[pattern] = true
+		out = append(out, pattern)
+	}
+	return out
+}
+
+func adminID(prefix string) string {
+	raw := make([]byte, 12)
+	if _, err := rand.Read(raw); err != nil {
+		panic(err)
+	}
+	return prefix + hex.EncodeToString(raw)
 }

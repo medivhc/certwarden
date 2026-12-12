@@ -4,11 +4,9 @@ package agent
 
 import (
 	"context"
-	"net/http"
+	"crypto/ed25519"
 	"time"
 
-	"github.com/medivhc/certwarden/internal/config"
-	"github.com/medivhc/certwarden/internal/errs"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -33,9 +31,23 @@ type HookRunner interface {
 	Run(ctx context.Context, event protocol.HookEvent) error
 }
 
+// SessionSetter installs a fresh access token after refresh.
+type SessionSetter interface {
+	SetSession(agentID, accessToken string, signing ed25519.PrivateKey, expires time.Time)
+}
+
+// AccessChecker reports whether the in-memory access token is still usable.
+type AccessChecker interface {
+	HasValidAccess(now time.Time) bool
+}
+
 // InstallPlan is the fully resolved staging/current file layout.
 type InstallPlan struct {
+	CertID        string
+	Version       int
 	StagingDir    string
+	VersionDir    string
+	CurrentDir    string
 	CertPath      string
 	ChainPath     string
 	FullchainPath string
@@ -49,45 +61,4 @@ type InstallResult struct {
 	Fingerprint  string
 	ReloadStatus string
 	ReloadError  string
-}
-
-// Client is the HTTP DistributionClient.
-type Client struct {
-	cfg  config.AgentConfig
-	http *http.Client
-}
-
-// NewClient constructs a distribution client.
-func NewClient(cfg config.AgentConfig) *Client {
-	return &Client{cfg: cfg, http: &http.Client{Timeout: 30 * time.Second}}
-}
-
-// Enroll implements DistributionClient.
-func (c *Client) Enroll(ctx context.Context, req protocol.EnrollRequest) (*protocol.EnrollResponse, error) {
-	return nil, errs.ErrNotImplemented
-}
-
-// Refresh implements DistributionClient.
-func (c *Client) Refresh(ctx context.Context, refreshToken string) (*protocol.RefreshResponse, error) {
-	return nil, errs.ErrNotImplemented
-}
-
-// ListCertificates implements DistributionClient.
-func (c *Client) ListCertificates(ctx context.Context, domain string) ([]protocol.CertificateMeta, error) {
-	return nil, errs.ErrNotImplemented
-}
-
-// FetchBundle implements DistributionClient.
-func (c *Client) FetchBundle(ctx context.Context, certID, etag string) (*protocol.Bundle, string, error) {
-	return nil, "", errs.ErrNotImplemented
-}
-
-// Report implements DistributionClient.
-func (c *Client) Report(ctx context.Context, report protocol.AgentReport) error {
-	return errs.ErrNotImplemented
-}
-
-// RequestRenewal implements DistributionClient.
-func (c *Client) RequestRenewal(ctx context.Context, certID string, daysLeft int) error {
-	return errs.ErrNotImplemented
 }

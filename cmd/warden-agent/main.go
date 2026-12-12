@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/medivhc/certwarden/internal/errs"
 	"github.com/medivhc/certwarden/internal/tracing"
 )
 
@@ -105,13 +104,4 @@ func run(args []string) error {
 	default:
 		return usageErr("unknown command %q (run 'warden-agent help')", args[0])
 	}
-}
-
-func runWithConfig(name string, args []string) error {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	_ = fs.String("config", "/etc/certwarden/agent.yaml", "path to agent.yaml")
-	if err := fs.Parse(args); err != nil {
-		return wrapUsage(err)
-	}
-	return errs.ErrNotImplemented
 }

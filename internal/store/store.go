@@ -57,7 +57,11 @@ type Store interface {
 	CreateAgent(ctx context.Context, a *model.Agent) error
 	GetAgent(ctx context.Context, id string) (*model.Agent, error)
 	ListAgents(ctx context.Context) ([]*model.Agent, error)
+	SetAgentKeys(ctx context.Context, id, signingPublicKey, encryptionPublicKey, version string, now time.Time) error
+	TouchAgent(ctx context.Context, id string, now time.Time) error
+	RevokeAgent(ctx context.Context, id string, now time.Time) error
 	CreateGrant(ctx context.Context, g *model.AgentDomainGrant) error
+	ReplaceGrants(ctx context.Context, agentID string, patterns []string, createdBy string, now time.Time) error
 	ListGrants(ctx context.Context, agentID string) ([]string, error)
 	CreateToken(ctx context.Context, t *model.AgentToken) error
 	UseEnrollToken(ctx context.Context, hash []byte, now time.Time) (*model.Agent, error)
