@@ -2,12 +2,14 @@
 
 本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
 
-> **实现状态**：`serve`、`warden-agent` 仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 已实现。请以 release notes 为准，先在 staging 跑通。
+> **实现状态**：`serve`、`warden-agent` 业务命令仍为仓库骨架；`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个二进制的 `version`/`help` 已实现。请以 release notes 为准，先在 staging 跑通。
 
 ```text
 deploy/
 ├── install.sh                # 安装/升级/回滚/doctor
 ├── drill.sh                  # 一键部署 + 签发/续期/恢复全链路演练
+├── recovery-drill.sh         # 一条命令重演备份 -> 恢复 -> 校验
+├── release.sh                # 版本化发布包 + SHA256SUMS + MANIFEST
 ├── caddy/
 │   └── certwarden.caddy      # 反代片段模板
 ├── docker/
@@ -196,6 +198,19 @@ deploy/drill.sh --stage /var/tmp/cw-drill --json
 
 drill 使用本地临时 CA，验证真实的 `certrepo`、`renewal`、`backup`、`recovery` 路径；不访问公网 ACME。完整说明见 `docs/DEPLOY.md` §6.6。
 
+恢复演练可以单独重演：
+
+```bash
+# 种子数据 -> 备份 -> restore-drill -> 独立 verify
+deploy/recovery-drill.sh --json
+deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
+
+# 使用已安装二进制
+WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
+```
+
+该脚本不需要 root/ACME/DNS，验证真实 `backup`、`restore-drill`、`recovery.Verify` 路径；生产定时演练仍使用 §1 的 `certwarden-restore-drill.sh`。
+
 ## 4. 告警自检
 
 `alert-test` 会同步发送一条合成事件，直接暴露 webhook 的鉴权、网络和格式问题：
@@ -227,10 +242,17 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 make check                 # gofmt + vet + go test
 make install-test          # 安装器 staging 端到端（无需 root）
 make product-drill         # 部署 + 签发/续期/备份/恢复全链路
+make recovery-drill        # 一条命令重演恢复演练
+make release VERSION=v1.2.3 # 版本化产物 + SHA256SUMS + MANIFEST
 make prometheus-check      # promtool 规则校验（可选）
 make build                 # bin/warden-server、bin/warden-agent
 docker build --build-arg VERSION=$(git describe --tags --always) -t certwarden:$(git describe --tags --always) .
 
 # 生产升级（自动预备份、verify 门禁、失败自动回滚）
 sudo deploy/install.sh upgrade --binary bin/warden-server
+
+# 回滚
+sudo deploy/install.sh rollback
 ```
+
+发布包内容、校验、从发布包升级/回滚以及发布检查清单见 [`../docs/RELEASE.md`](../docs/RELEASE.md)；日常 on-call 命令见 [`../docs/RUNBOOK.md`](../docs/RUNBOOK.md)。

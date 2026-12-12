@@ -15,16 +15,20 @@
 | `warden-server migrate` | 已实现 | 创建/升级 SQLite schema |
 | `warden-server backup` | 已实现 | 一致性快照 + 证书/ACME/token 文件 + 校验清单 |
 | `warden-server restore` | 已实现 | 真实恢复并自动执行完整性校验 |
-| `warden-server restore-drill` | 已实现 | 恢复到临时目录并验证证书可用，结束后清理 |
+| `warden-server restore-drill` | 已实现 | 恢复到临时目录并验证证书可用；自动临时目录结束后清理 |
 | `warden-server verify` | 已实现 | 校验 DB、证书文件、私钥解密、SAN、链、有效期 |
 | `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB/证书、配置、备份时效、磁盘 |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成告警，验证 webhook 鉴权/网络/格式 |
 | `warden-server version` | 已实现 | 打印构建版本（`-ldflags -X main.version`） |
+| `warden-server help` | 已实现 | 打印命令列表；`-h`/`--help` 退出码 0 |
 | `warden-server serve` | 骨架 | 目标形态见本手册；上线前以 release notes 为准 |
-| `warden-agent run/enroll/...` | 骨架 | 同上 |
+| `warden-agent version/help` | 已实现 | 打印 agent 版本/命令列表 |
+| `warden-agent run/once/enroll/doctor/status/sync` | 骨架 | 目标形态见 `DESIGN.md` §7 |
 
-因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练、全链路 drill 和续期失败告警是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
+因此本文第 2～4 章描述的是**目标部署形态**；第 5～7 章的备份、恢复、恢复演练、全链路 drill、版本化发布和续期失败告警是**当前已经可以执行**的部分。任何“契约示例”命令都应在 staging 环境先验证，再用于生产。
+
+版本化产物与升级/回滚的完整说明见 [`RELEASE.md`](RELEASE.md)，一页式 on-call 速查见 [`RUNBOOK.md`](RUNBOOK.md)。
 
 ---
 
@@ -54,6 +58,8 @@ make check          # gofmt + vet + go test
 make build          # 输出 bin/warden-server、bin/warden-agent
 make install-test   # 安装器 staging 端到端（无需 root）
 make product-drill  # 一键部署 + 签发/续期/备份/恢复全链路演练
+make recovery-drill # 一条命令重演恢复演练
+make release VERSION=v1.2.3  # 版本化产物 + SHA256SUMS + MANIFEST
 # 或直接：
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-server ./cmd/warden-server
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=local" -o bin/warden-agent  ./cmd/warden-agent
@@ -849,7 +855,7 @@ curl -fsS https://warden.example.com/readyz
 - 默认剩余 30 天触发续期；
 - 失败退避 `15m → 1h → 6h → 24h`；
 - 连续失败/临近过期触发 webhook 告警；
-- 手工强制续期、证书列表、订单查询等管理命令按 `warden-server --help` 和 release notes 使用；
+- 手工强制续期、证书列表、订单查询等管理命令尚未实现；`warden-server help` 的 reserved 列表会列出占位命令，不要在生产自动化中依赖；
 - 续期成功后 agent 按 ETag 重新拉取，无需手工通知所有节点。
 
 ### 6.3 看板与监控
@@ -885,7 +891,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 
 ### 6.5 一键升级与回滚
 
-`deploy/install.sh` 使用不可变版本目录 + 符号链接，升级与回滚都是一条命令，并带自动保护：
+版本化产物的生成、校验和包内安装步骤见 [`RELEASE.md`](RELEASE.md)。`deploy/install.sh` 使用不可变版本目录 + 符号链接，升级与回滚都是一条命令，并带自动保护：
 
 ```bash
 # 升级：自动预备份 -> 安装新版本 -> 切换链接 -> restart -> verify 门禁
@@ -897,6 +903,9 @@ sudo deploy/install.sh upgrade --binary /tmp/warden-server \
 
 # 当前 serve 仍为骨架、unit 无法常驻时，可跳过 active 检查（verify 门禁仍生效）
 sudo deploy/install.sh upgrade --binary /tmp/warden-server --skip-service-check
+
+# 从解包后的发布包升级（版本号来自二进制 -X main.version）
+sudo deploy/install.sh upgrade --binary /path/to/certwarden-vX.Y.Z/bin/warden-server
 
 # 回滚到上一个版本
 sudo deploy/install.sh rollback
@@ -953,6 +962,32 @@ sudo warden-server drill --work-dir /var/tmp/cw-drill --keep
 - 显式 `--work-dir` 永不自动删除；
 - 不要把 drill 证书导入生产信任链；它只用于验证产品链路；
 - 真实 ACME/DNS 链路仍需在 staging 用真实域名和凭据验证。
+
+### 6.7 版本化发布包与恢复演练脚本
+
+发布包：
+
+```bash
+make release VERSION=v1.2.3
+cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
+tar -xzf certwarden-v1.2.3-linux-amd64.tar.gz
+cd certwarden-v1.2.3-linux-amd64
+sudo deploy/install.sh install --domain warden.example.com --binary bin/warden-server
+```
+
+产物包含两个二进制、`deploy/`、`docs/`、`dashboard/`、`VERSION`、`MANIFEST.json` 和根 `SHA256SUMS`；干净工作树额外生成源码归档。完整步骤、升级/回滚边界和发布检查清单见 [`RELEASE.md`](RELEASE.md)。
+
+恢复演练：
+
+```bash
+# 从零重演 p3-recovery-drill：种子数据 -> 备份 -> 恢复 -> 校验
+deploy/recovery-drill.sh --json
+
+# 保留现场
+deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
+```
+
+脚本先用本地 CA 生成隔离数据和真实备份，再用 `restore-drill` 恢复到第二目录，最后独立 `verify` 数据库、私钥、SAN、链和有效期。生产环境从最新备份自动演练仍使用 `deploy/scripts/certwarden-restore-drill.sh`（§4.3）。
 
 ---
 
@@ -1022,6 +1057,12 @@ sudo deploy/install.sh doctor
 warden-server drill
 deploy/drill.sh --stage /var/tmp/cw-drill
 
+# 恢复演练（种子 -> 备份 -> 恢复 -> 校验）
+deploy/recovery-drill.sh --json
+
+# 版本化发布包
+make release VERSION=v1.2.3
+
 # 查看 Prometheus 规则
 less deploy/prometheus/certwarden.rules.yaml
 
@@ -1035,7 +1076,7 @@ warden-server version
 warden-agent version
 ```
 
-完整命令、flag、退出码和 JSON 输出见 [`CLI.md`](CLI.md)。
+完整命令、flag、退出码和 JSON 输出见 [`CLI.md`](CLI.md)；发布包与升级/回滚见 [`RELEASE.md`](RELEASE.md)。
 
 ---
 
@@ -1073,7 +1114,11 @@ warden-agent version
 - `deploy/install.sh`：一键安装/升级/回滚/doctor
 - `deploy/caddy/certwarden.caddy`：反代片段
 - `deploy/drill.sh`：一键部署 + 全链路演练
+- `deploy/recovery-drill.sh`：一条命令重演恢复演练
+- `deploy/release.sh`：版本化发布包构建
 - `deploy/prometheus/certwarden.rules.yaml`：Prometheus 告警规则
+- `docs/RELEASE.md`：版本化产物、升级/回滚、发布清单
+- `docs/RUNBOOK.md`：on-call 运维速查
 - `docs/CLI.md`：CLI 完整使用手册
 - `internal/drill`：离线签发/续期/恢复演练实现
 - `internal/recovery` 恢复/校验实现与测试

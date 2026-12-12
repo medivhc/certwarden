@@ -73,7 +73,7 @@ func runDoctor(args []string) error {
 	allowExpired := fs.Bool("allow-expired", false, "treat expired certificates as warnings")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 
 	report := collectDoctor(doctorOptions{

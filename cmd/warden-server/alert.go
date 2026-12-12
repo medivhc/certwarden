@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -38,16 +37,16 @@ func runAlertTest(args []string) error {
 	fs.Var(headers, "header", "additional HTTP header in 'Name: value' form (repeatable)")
 
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	if *url == "" && !*dryRun {
-		return errors.New("alert-test: --url is required unless --dry-run is set")
+		return usageErr("alert-test: --url is required unless --dry-run is set")
 	}
 	if *maxRetries < 0 {
-		return errors.New("alert-test: --max-retries must not be negative")
+		return usageErr("alert-test: --max-retries must not be negative")
 	}
 	if *retryDelay <= 0 {
-		return errors.New("alert-test: --retry-delay must be positive")
+		return usageErr("alert-test: --retry-delay must be positive")
 	}
 
 	now := time.Now().UTC()

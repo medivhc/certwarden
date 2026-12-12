@@ -21,7 +21,7 @@ func runVerify(args []string) error {
 	allowExpired := fs.Bool("allow-expired", false, "treat expired or not-yet-valid certificates as warnings")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	opts := recovery.VerifyOptions{
 		AllowMissingMasterKey: *skipKeyCheck,
@@ -59,13 +59,13 @@ func runRestore(args []string) error {
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	verifyRestored := fs.Bool("verify", true, "run the recovery checks after restoring")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	if *backupPath == "" {
-		return errors.New("restore: --backup is required")
+		return usageErr("restore: --backup is required")
 	}
 	if *dataDir == "" {
-		return errors.New("restore: --data-dir is required")
+		return usageErr("restore: --data-dir is required")
 	}
 	result, err := recovery.Restore(context.Background(), *backupPath, *dataDir, recovery.RestoreOptions{
 		Force:           *force,
@@ -126,10 +126,10 @@ func runRestoreDrill(args []string) error {
 	maxBytes := fs.Int64("max-bytes", 0, "maximum uncompressed archive size in bytes")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return wrapUsage(err)
 	}
 	if *backupPath == "" {
-		return errors.New("restore-drill: --backup is required")
+		return usageErr("restore-drill: --backup is required")
 	}
 	opts := recovery.VerifyOptions{
 		AllowMissingMasterKey: *skipKeyCheck,
