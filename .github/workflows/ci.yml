@@ -32,6 +32,19 @@ jobs:
         run: make recovery-drill
       - name: P8 acceptance
         run: make p8-acceptance
+      - name: Prometheus metrics and alert rules
+        run: make prometheus-verify
+      - name: P10 end-to-end acceptance
+        run: make e2e-acceptance
+      - name: Upload E2E acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-acceptance-report
+          path: dist/e2e-*/
+          if-no-files-found: warn
+      - name: Clean environment install smoke
+        run: make clean-install-smoke
       - name: Release bundle
         run: |
           version="ci-${GITHUB_SHA::12}"

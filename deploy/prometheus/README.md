@@ -51,6 +51,7 @@ rule_files:
 校验：
 
 ```bash
+make prometheus-verify      # 指标/规则契约测试必跑；有 promtool 时追加语法校验
 promtool check rules deploy/prometheus/certwarden.rules.yaml
 curl -fsS http://127.0.0.1:8443/metrics | head
 ```

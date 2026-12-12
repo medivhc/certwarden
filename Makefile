@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: all build server agent test race vet fmt fmt-check check install-test cli-ux-smoke product-drill recovery-drill release p8-acceptance prometheus-check docker clean
+.PHONY: all build server agent test race vet fmt fmt-check check install-test cli-ux-smoke product-drill recovery-drill release p8-acceptance e2e-acceptance prometheus-verify prometheus-check clean-install-smoke docker clean
 
 all: check build
 
@@ -56,6 +56,26 @@ recovery-drill:
 p8-acceptance:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/p8-acceptance.sh $(P8_ACCEPTANCE_FLAGS)
 
+# P10 one-command end-to-end acceptance: install -> issue -> renew -> backup ->
+# recovery drill -> verify, with JSON/Markdown report.
+E2E_REPORT_DIR ?=
+E2E_ACCEPTANCE_FLAGS ?=
+e2e-acceptance:
+	@GO="$(GO)" VERSION="$(VERSION)" E2E_REPORT_DIR="$(E2E_REPORT_DIR)" \
+		bash deploy/e2e-acceptance.sh $(E2E_ACCEPTANCE_FLAGS)
+
+# Final Prometheus metrics/alert-rule validation (contract tests + promtool).
+prometheus-verify:
+	@GO="$(GO)" bash deploy/tests/prometheus-verify.sh
+
+prometheus-check: prometheus-verify
+
+# Install the release bundle in a sanitized env -i environment.
+CLEAN_INSTALL_KEEP ?= 0
+clean-install-smoke:
+	@GO="$(GO)" VERSION="$(VERSION)" CLEAN_INSTALL_KEEP="$(CLEAN_INSTALL_KEEP)" \
+		bash deploy/tests/clean-install-smoke.sh
+
 RELEASE_OUT ?= dist
 RELEASE_TARGETS ?= linux/amd64 linux/arm64
 RELEASE_FLAGS ?=
@@ -63,13 +83,6 @@ RELEASE_FLAGS ?=
 release:
 	@GO="$(GO)" bash deploy/release.sh --version "$(VERSION)" --out "$(RELEASE_OUT)" \
 		--targets "$(RELEASE_TARGETS)" $(RELEASE_FLAGS)
-
-prometheus-check:
-	@if command -v promtool >/dev/null 2>&1; then \
-		promtool check rules deploy/prometheus/certwarden.rules.yaml; \
-	else \
-		echo "promtool not found; skipping promtool check"; \
-	fi
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t certwarden:$(VERSION) .

@@ -234,7 +234,7 @@ warden-server alert-test \
 promtool check rules deploy/prometheus/certwarden.rules.yaml
 ```
 
-抓取 `/metrics`、blackbox `/readyz`、指标清单、告警说明和 Alertmanager 路由示例见 [`prometheus/README.md`](prometheus/README.md)。`make prometheus-check` 会在本机有 `promtool` 时校验规则。
+抓取 `/metrics`、blackbox `/readyz`、指标清单、告警说明和 Alertmanager 路由示例见 [`prometheus/README.md`](prometheus/README.md)。`make prometheus-verify` 会先跑指标/规则契约测试，再在本机有 `promtool` 时校验规则语法。
 
 ## 5. 升级检查与发布
 
@@ -244,8 +244,10 @@ make install-test          # 安装器 staging 端到端（无需 root）
 make product-drill         # 部署 + 签发/续期/备份/恢复全链路
 make recovery-drill        # 一条命令重演恢复演练
 make p8-acceptance         # P8 验收：版本/演练/告警/发布包/staging 安装
+make e2e-acceptance        # P10 一键端到端验收 + JSON/Markdown 报告
+make prometheus-verify     # 指标/规则契约测试 + promtool 语法校验
+make clean-install-smoke   # 发布包在 env -i 干净环境安装冒烟
 make release               # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
-make prometheus-check      # promtool 规则校验（可选）
 make build                 # bin/warden-server、bin/warden-agent
 docker build --build-arg VERSION=$(cat VERSION) -t certwarden:$(cat VERSION) .
 
@@ -256,6 +258,7 @@ sudo deploy/install.sh upgrade --binary bin/warden-server
 sudo deploy/install.sh rollback
 ```
 
-版本号唯一来源是根目录 `VERSION`，变更记录见 [`../CHANGELOG.md`](../CHANGELOG.md)；新手上线按
-[`../docs/DEPLOY.md` §7](../docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的 P8 检查单执行。
+版本号唯一来源是根目录 `VERSION`（当前 1.0 候选 `v1.0.0-rc.1`），变更记录见 [`../CHANGELOG.md`](../CHANGELOG.md)；新手上线按
+[`../docs/DEPLOY.md` §7](../docs/DEPLOY.md#7-端到端上线验收演练p8-检查单) 的 P8 检查单执行，
+一键回归见 [`../docs/E2E-ACCEPTANCE.md`](../docs/E2E-ACCEPTANCE.md)。
 发布包内容、校验、从发布包升级/回滚以及发布检查清单见 [`../docs/RELEASE.md`](../docs/RELEASE.md)；日常 on-call 命令见 [`../docs/RUNBOOK.md`](../docs/RUNBOOK.md)。
