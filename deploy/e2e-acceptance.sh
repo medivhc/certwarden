@@ -241,7 +241,7 @@ mkdir -p "$work/bin"
 if ! (
 	cd "$repo"
 	CGO_ENABLED=0 "$go" build -trimpath -ldflags "-s -w -X main.version=$version" \
-		-o "$server_bin" ./cmd/warden-server
+		-o "$server_bin" ./cmd/warden-server &&
 	CGO_ENABLED=0 "$go" build -trimpath -ldflags "-s -w -X main.version=$version" \
 		-o "$agent_bin" ./cmd/warden-agent
 ) >"$work/build.log" 2>&1; then
