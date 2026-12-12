@@ -8,6 +8,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `warden-server doctor` 的磁盘阈值改为可配置：新增 `--disk-min-free`（默认 `512MiB`）
+  与 `--disk-warn-free`（默认 `2GiB`），支持 `KiB/MiB/GiB/TiB`、`KB/MB/GB/TB`
+  或裸字节数；小磁盘 CI 不再必须触发磁盘 FAIL。
+- Doctor 系列测试不再依赖宿主磁盘余量与 `/tmp` 目录权限：测试显式 `chmod`
+  临时目录，并通过 `doctorOptions` 注入磁盘阈值；仅默认阈值用例在磁盘不足时
+  `t.Skip`，避免把环境问题当成代码回归。
+
 ### 计划中
 
 - `serve` 的 ACME 签发/续期调度与 dashboard 发布接入真实业务。

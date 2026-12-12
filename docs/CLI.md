@@ -326,6 +326,7 @@ warden-server restore-drill --backup /backup/certwarden.tar.gz \
 ```text
 warden-server doctor [--data-dir DIR] [--master-key FILE] [--config FILE]
                      [--backup-dir DIR] [--allow-expired] [--json]
+                     [--disk-min-free SIZE] [--disk-warn-free SIZE]
 ```
 
 | Flag | 默认 | 说明 |
@@ -335,7 +336,12 @@ warden-server doctor [--data-dir DIR] [--master-key FILE] [--config FILE]
 | `--config` | 空 | 可选 `server.yaml` 静态检查 |
 | `--backup-dir` | `/var/backups/certwarden` | 备份时效；传空字符串禁用 |
 | `--allow-expired` | `false` | 过期证书降级为 WARN |
+| `--disk-min-free` | `512MiB` | 可用空间低于该值时 FAIL；支持 `KiB/MiB/GiB/TiB`、`KB/MB/GB/TB` 或裸字节数 |
+| `--disk-warn-free` | `2GiB` | 可用空间低于该值时 WARN；格式同上 |
 | `--json` | `false` | 输出检查明细 |
+
+小磁盘 CI 或临时环境可显式调低阈值，例如
+`--disk-min-free 128MiB --disk-warn-free 256MiB`；生产环境不建议低于默认值。
 
 ```bash
 sudo warden-server doctor \
@@ -354,7 +360,7 @@ sudo warden-server doctor \
 | 数据库/证书 | DB 缺失、integrity 失败、schema 不支持、证书/私钥不匹配、过期 | 无证书、无 token 签名密钥 |
 | 配置 | `--config` 不可读、内嵌私钥材料 | 未设置 `public_url`/`listen`、无 `webhook_url` |
 | 备份 | — | 目录无归档或最新归档超过 48h |
-| 磁盘 | 可用空间 < 512 MiB | 可用空间 < 2 GiB |
+| 磁盘 | 可用空间 < `--disk-min-free`（默认 512 MiB） | 可用空间 < `--disk-warn-free`（默认 2 GiB） |
 
 `deploy/install.sh doctor` 还会检查二进制版本指针、systemd unit、安装脚本、Caddy 导入和磁盘，并调用本命令。两者均以非零退出码表示失败。
 

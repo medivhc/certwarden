@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,14 @@ const (
 	doctorPass = "pass"
 	doctorWarn = "warn"
 	doctorFail = "fail"
+)
+
+// Default disk thresholds. The fail threshold is intentionally conservative
+// for production installs; tests and small CI hosts can override them via
+// doctorOptions or --disk-min-free/--disk-warn-free.
+const (
+	defaultDiskMinFree  uint64 = 512 << 20 // 512 MiB
+	defaultDiskWarnFree uint64 = 2 << 30   // 2 GiB
 )
 
 type doctorCheck struct {
@@ -39,6 +48,10 @@ type doctorOptions struct {
 	BackupDir    string
 	AllowExpired bool
 	Now          func() time.Time
+	// DiskMinFree and DiskWarnFree override the default 512 MiB / 2 GiB
+	// thresholds. Zero values fall back to the defaults.
+	DiskMinFree  uint64
+	DiskWarnFree uint64
 }
 
 func (r *doctorReport) add(name, status, detail string) {
@@ -75,12 +88,22 @@ func runDoctorUI(ui *cliui.UI, args []string) error {
 	configPath := fs.String("config", "", "optional server.yaml to inspect")
 	backupDir := fs.String("backup-dir", "/var/backups/certwarden", "backup directory to inspect (empty string disables the check)")
 	allowExpired := fs.Bool("allow-expired", false, "treat expired certificates as warnings")
+	diskMinFree := fs.String("disk-min-free", "512MiB", "free disk space below this size causes FAIL (e.g. 512MiB)")
+	diskWarnFree := fs.String("disk-warn-free", "2GiB", "free disk space below this size causes WARN (e.g. 2GiB)")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := cliui.Parse(fs, args); err != nil {
 		return commandParseError("doctor", err)
 	}
 	if fs.NArg() > 0 {
 		return unexpectedArgs("doctor", fs.Args())
+	}
+	minFree, err := parseByteSize(*diskMinFree)
+	if err != nil {
+		return usageErrHint("use sizes like 512MiB or 2GiB", "doctor: invalid --disk-min-free %q: %v", *diskMinFree, err)
+	}
+	warnFree, err := parseByteSize(*diskWarnFree)
+	if err != nil {
+		return usageErrHint("use sizes like 512MiB or 2GiB", "doctor: invalid --disk-warn-free %q: %v", *diskWarnFree, err)
 	}
 
 	if !*jsonOut {
@@ -92,6 +115,8 @@ func runDoctorUI(ui *cliui.UI, args []string) error {
 		Config:       *configPath,
 		BackupDir:    *backupDir,
 		AllowExpired: *allowExpired,
+		DiskMinFree:  minFree,
+		DiskWarnFree: warnFree,
 	})
 	if *jsonOut {
 		if err := writeJSON(ui.Out, report); err != nil {
@@ -172,12 +197,20 @@ func collectDoctor(opts doctorOptions) *doctorReport {
 		checkBackups(report, opts.BackupDir, now)
 	}
 
+	minFree := opts.DiskMinFree
+	if minFree == 0 {
+		minFree = defaultDiskMinFree
+	}
+	warnFree := opts.DiskWarnFree
+	if warnFree == 0 {
+		warnFree = defaultDiskWarnFree
+	}
 	if free, err := freeDisk(opts.DataDir); err == nil {
 		switch {
-		case free < 512<<20:
-			report.fail("disk", "可用空间仅 %s，低于 512 MiB", humanBytes(free))
-		case free < 2<<30:
-			report.warn("disk", "可用空间 %s，建议至少 2 GiB", humanBytes(free))
+		case free < minFree:
+			report.fail("disk", "可用空间仅 %s，低于 %s", humanBytes(free), humanBytes(minFree))
+		case free < warnFree:
+			report.warn("disk", "可用空间 %s，建议至少 %s", humanBytes(free), humanBytes(warnFree))
 		default:
 			report.pass("disk", "可用空间 %s", humanBytes(free))
 		}
@@ -325,6 +358,51 @@ func humanBytes(n uint64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// parseByteSize accepts a positive integer with an optional binary (KiB/MiB/
+// GiB/TiB) or decimal (KB/MB/GB/TB) suffix, plus a bare byte count. It is used
+// by doctor's disk thresholds so operators can write --disk-min-free 512MiB
+// instead of a raw byte count.
+func parseByteSize(raw string) (uint64, error) {
+	s := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+	if s == "" {
+		return 0, errors.New("empty size")
+	}
+	units := []struct {
+		suffix string
+		size   uint64
+	}{
+		{"TIB", 1 << 40},
+		{"GIB", 1 << 30},
+		{"MIB", 1 << 20},
+		{"KIB", 1 << 10},
+		{"TB", 1_000_000_000_000},
+		{"GB", 1_000_000_000},
+		{"MB", 1_000_000},
+		{"KB", 1_000},
+		{"B", 1},
+	}
+	multiplier := uint64(1)
+	number := s
+	for _, unit := range units {
+		if strings.HasSuffix(s, unit.suffix) {
+			multiplier = unit.size
+			number = strings.TrimSuffix(s, unit.suffix)
+			break
+		}
+	}
+	n, err := strconv.ParseUint(number, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse %q: %w", number, err)
+	}
+	if n == 0 {
+		return 0, errors.New("size must be greater than zero")
+	}
+	if n > ^uint64(0)/multiplier {
+		return 0, errors.New("size is too large")
+	}
+	return n * multiplier, nil
 }
 
 func firstOr(values []string, fallback string) string {
