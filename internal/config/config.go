@@ -106,7 +106,9 @@ type RenewalConfig struct {
 	Before        string   `yaml:"before"`
 	CheckInterval string   `yaml:"check_interval"`
 	RetryBackoff  []string `yaml:"retry_backoff"`
-	ARI           bool     `yaml:"ari"`
+	// Concurrency bounds parallel renewals inside one ProcessDue batch.
+	Concurrency int  `yaml:"concurrency"`
+	ARI         bool `yaml:"ari"`
 }
 
 // DistributionConfig controls token lifetimes and bundle encryption.

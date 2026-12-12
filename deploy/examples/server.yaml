@@ -88,6 +88,7 @@ renewal:
   before: "720h"
   check_interval: "5m"
   retry_backoff: ["15m", "1h", "6h", "24h"]
+  concurrency: 8
   ari: true
 
 distribution:

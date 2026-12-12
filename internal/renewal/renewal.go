@@ -39,6 +39,8 @@ const (
 	defaultKeyType         = protocol.KeyTypeECDSAP256
 	defaultChallenge       = protocol.ChallengeDNS01
 	maxRenewalError        = 2000
+	defaultConcurrency     = 8
+	maxConcurrency         = 64
 )
 
 var (
@@ -112,6 +114,10 @@ type Options struct {
 	AlertMinInterval time.Duration
 	// ARI optionally supplies RFC 9773 suggested windows.
 	ARI ARIProvider
+	// Concurrency bounds how many due renewals ProcessDue executes at once.
+	// Defaults to 8. Parallelism overlaps certificate fsyncs and ACME round
+	// trips while keeping the batch well below CA rate limits.
+	Concurrency int
 	// Logger receives scheduler diagnostics. Nil uses slog.Default().
 	Logger *slog.Logger
 	// Now is injectable for deterministic tests.
@@ -136,6 +142,7 @@ type Scheduler struct {
 	alerts           alerts.Notifier
 	alertRules       []alerts.Rule
 	alertMinInterval time.Duration
+	concurrency      int
 	expiryMu         sync.Mutex
 	expirySent       map[string]string
 	traceMu          sync.Mutex
@@ -184,6 +191,13 @@ func NewSchedulerWithOptions(s store.Store, issuer acme.Issuer, opts Options) *S
 	if logger == nil {
 		logger = slog.Default()
 	}
+	concurrency := opts.Concurrency
+	if concurrency <= 0 {
+		concurrency = defaultConcurrency
+	}
+	if concurrency > maxConcurrency {
+		concurrency = maxConcurrency
+	}
 	return &Scheduler{
 		store:            s,
 		issuer:           issuer,
@@ -201,6 +215,7 @@ func NewSchedulerWithOptions(s store.Store, issuer acme.Issuer, opts Options) *S
 		alerts:           opts.Alerts,
 		alertRules:       append([]alerts.Rule(nil), opts.AlertRules...),
 		alertMinInterval: opts.AlertMinInterval,
+		concurrency:      concurrency,
 		expirySent:       make(map[string]string),
 		traceLast:        make(map[string]time.Time),
 		ari:              opts.ARI,
@@ -552,14 +567,85 @@ func (s *Scheduler) ProcessDue(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("renewal: list due renewals: %w", err)
 	}
-	var errs []error
-	for _, r := range due {
-		if err := s.Execute(ctx, r.ID); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return err
+	return s.processDue(ctx, due)
+}
+
+// processDue executes one due batch. Each row targets a distinct certificate
+// (the partial unique index allows one active renewal per certificate), so a
+// bounded worker pool can overlap certificate issuance and the fsync-heavy
+// persistence step without creating duplicate versions. The serial path is
+// kept for single-row batches and Concurrency <= 1.
+func (s *Scheduler) processDue(ctx context.Context, due []*model.Renewal) error {
+	if len(due) == 0 {
+		return nil
+	}
+	if len(due) == 1 || s.concurrency <= 1 {
+		var errs []error
+		for _, r := range due {
+			if err := s.Execute(ctx, r.ID); err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
+				errs = append(errs, err)
 			}
-			errs = append(errs, err)
 		}
+		return errors.Join(errs...)
+	}
+
+	workers := s.concurrency
+	if workers > len(due) {
+		workers = len(due)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan *model.Renewal)
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		errs   []error
+		stopAt error
+	)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for r := range jobs {
+				if runCtx.Err() != nil {
+					return
+				}
+				err := s.Execute(runCtx, r.ID)
+				if err == nil {
+					continue
+				}
+				mu.Lock()
+				errs = append(errs, err)
+				// A canceled context means shutdown, not a certificate
+				// failure. Stop the batch and surface that cause, matching the
+				// historical serial behaviour.
+				if stopAt == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+					stopAt = err
+					cancel()
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+feed:
+	for _, r := range due {
+		select {
+		case jobs <- r:
+		case <-runCtx.Done():
+			break feed
+		}
+	}
+	close(jobs)
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if stopAt != nil {
+		return stopAt
 	}
 	return errors.Join(errs...)
 }

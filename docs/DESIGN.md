@@ -367,6 +367,7 @@ renewal:
   before: "720h"                  # 30d
   check_interval: "5m"
   retry_backoff: ["15m", "1h", "6h", "24h"]
+  concurrency: 8                  # 单轮 ProcessDue 并发续期数（1–64）
   ari: true
 
 distribution:
@@ -536,6 +537,8 @@ func (p *manualProvider) Present(domain, token, keyAuth string) error {
   3. 生命周期比例兜底：剩余 <= 1/3 总寿命（防止 90d 证书在 30d 前被漏掉）；
   4. agent 的 `renew-request`（限流 1 次/24h/证书）。
 - 去重：`renewals` 部分唯一索引 `WHERE status IN ('scheduled','running')`；插入冲突即跳过。
+- 批量执行：每轮最多取 100 条到期记录，默认 `renewal.concurrency: 8` 并发执行（1–64）；
+  并发只跨证书，单证书仍由唯一索引保证最多一个 active renewal。
 - 退避：失败后 `15m → 1h → 6h → 24h`；连续 3 次失败告警；剩余 <7d 升级为 critical。
 - 抖动：每个证书按 ID 哈希加 0–10% 抖动，避免整点尖峰。
 - 成功后：写入新 version、清 current 标记、更新 `certificates.current_version`、审计、看板刷新。

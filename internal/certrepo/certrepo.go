@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
@@ -405,11 +406,12 @@ type versionMeta struct {
 func (s *Service) writeVersion(certID string, version int, files versionFiles) (string, error) {
 	certsRoot := filepath.Join(s.dataDir, "certs")
 	parent := filepath.Join(certsRoot, certID)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
+	parentCreated, err := ensureDir(parent)
+	if err != nil {
 		return "", fmt.Errorf("certrepo: create certificate directory: %w", err)
 	}
 	tmpRoot := filepath.Join(s.dataDir, "tmp")
-	if err := os.MkdirAll(tmpRoot, 0o700); err != nil {
+	if _, err := ensureDir(tmpRoot); err != nil {
 		return "", fmt.Errorf("certrepo: create tmp directory: %w", err)
 	}
 	tmpDir, err := os.MkdirTemp(tmpRoot, "build-")
@@ -439,10 +441,25 @@ func (s *Service) writeVersion(certID string, version int, files versionFiles) (
 		{"privkey.pem.enc", files.privKeyEnc, 0o600},
 		{"meta.json", metaJSON, 0o644},
 	}
+	// Write the files concurrently so their fsyncs can share one journal
+	// commit. Each file is still individually fsynced before the directory is
+	// published, preserving crash consistency.
+	var wg sync.WaitGroup
+	writeErrs := make(chan error, len(entries))
 	for _, entry := range entries {
-		if err := writeFileSync(filepath.Join(tmpDir, entry.name), entry.data, entry.mode); err != nil {
-			return "", err
-		}
+		entry := entry
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := writeFileSync(filepath.Join(tmpDir, entry.name), entry.data, entry.mode); err != nil {
+				writeErrs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(writeErrs)
+	if err := <-writeErrs; err != nil {
+		return "", err
 	}
 	if err := syncDir(tmpDir); err != nil {
 		return "", err
@@ -461,10 +478,42 @@ func (s *Service) writeVersion(certID string, version int, files versionFiles) (
 	if err := syncDir(parent); err != nil {
 		return "", err
 	}
-	if err := syncDir(certsRoot); err != nil {
-		return "", err
+	// The certs root only changes when a certificate directory is created.
+	// Skipping the redundant fsync on renewals removes one journal commit from
+	// the hot path.
+	if parentCreated {
+		if err := syncDir(certsRoot); err != nil {
+			return "", err
+		}
 	}
 	return finalDir, nil
+}
+
+// ensureDir creates path when missing and reports whether it did. Unlike
+// MkdirAll, the steady-state path is a single mkdir syscall that returns
+// EEXIST, so renewals do not repeatedly walk and re-create the same parents.
+func ensureDir(path string) (bool, error) {
+	err := os.Mkdir(path, 0o700)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return false, err
+	}
+	err = os.Mkdir(path, 0o700)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func writeFileSync(path string, data []byte, mode os.FileMode) error {
