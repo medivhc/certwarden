@@ -53,6 +53,9 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 	if !strings.Contains(makefile, "\nbench-storm:\n") {
 		t.Error("Makefile has no bench-storm target")
 	}
+	if !strings.Contains(makefile, "\nbench-multica:\n") {
+		t.Error("Makefile has no bench-multica target")
+	}
 	for _, pkg := range []string{"./internal/store", "./internal/certrepo", "./internal/renewal"} {
 		if !strings.Contains(doc, pkg) {
 			t.Errorf("docs/benchmarks.md does not document benchmark package %s", pkg)
@@ -93,6 +96,7 @@ func TestBenchmarkDocNamesExistInSource(t *testing.T) {
 		"internal/renewal/storm_benchmark_test.go",
 		"internal/drill/benchmark_test.go",
 		"internal/drill/storm_benchmark_test.go",
+		"internal/drill/iter_benchmark_test.go",
 	} {
 		source.WriteString(readFile(t, name))
 		source.WriteByte('\n')
