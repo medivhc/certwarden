@@ -44,6 +44,10 @@ type IssueResult struct {
 	NotBefore     time.Time
 	NotAfter      time.Time
 	ACMEOrderURL  string
+	// CAName and AccountID identify the authority and account that produced
+	// this result, including when fallback was used.
+	CAName    string
+	AccountID string
 }
 
 // Issuer is the certificate lifecycle boundary used by orders and renewal.

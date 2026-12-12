@@ -323,7 +323,8 @@ acme:
   dns_propagation_timeout: "120s"
   dns_propagation_interval: "2s"
   skip_dns_propagation_check: false
-  ca_file: ""                     # 私有/测试 CA 的 PEM；公共 CA 留空
+  ca_file: ""                     # 私有/测试 CA 的 PEM；公共 CA 留空。设置后追加系统根
+  default_ca: "letsencrypt"       # 未指定账户时的 CA；默认 cas[0]
   cas:
     - name: "letsencrypt"
       directory_url: "https://acme-v02.api.letsencrypt.org/directory"
@@ -331,6 +332,18 @@ acme:
       directory_url: "https://acme.zerossl.com/v2/DV90"
       eab_kid: "..."              # 从环境/文件注入，不写明文
       eab_hmac_file: "/etc/certwarden/secrets/zerossl-eab.hmac"
+    - name: "internal"
+      directory_url: "https://ca.internal.example.com/acme/directory"
+  retry:
+    max_attempts: 3
+    initial_backoff: "2s"
+    max_backoff: "30s"
+    multiplier: 2
+    jitter: 0.2
+  failover:
+    fallback_cas: ["internal"]
+    failure_threshold: 3
+    cooldown: "5m"
 
 dns:
   default_provider: "manual"
@@ -502,6 +515,17 @@ func (p *manualProvider) Present(domain, token, keyAuth string) error {
 - 默认：间隔 2s，超时 120s（可配置）；对 Cloudflare/RFC2136 可放宽。
 - 检查 TXT 值精确匹配；CNAME 场景先解析 `_acme-challenge` 的 CNAME 目标。
 - 连续失败：订单失败并记录 provider 响应（脱敏）。
+
+#### 4.4.3 多 CA、重试与降级
+
+`internal/acme` 以账户为锚点选择 CA：每个 `(ca_name, email)` 一个账户，订单/续期可通过 `account_id` 显式指定；未指定时使用 `default_ca` 对应的账户。多 CA 的价值在于**发行通道降级**，而不只是并存配置。
+
+- **同 CA 重试**：仅对瞬时错误重试——ACME `badNonce`、HTTP 5xx、网络错误；`rateLimited`、`rejectedIdentifier`、`unauthorized` 等策略错误立即停止，避免放大限流。退避为指数加对称抖动，默认 `2s → 30s`，最多 3 次。
+- **跨 CA 切换**：`failover.fallback_cas` 是主 CA 失败后的有序候选。每次尝试使用该 CA 自己的账户（启动时已注册），因此切换不会复用错误的 KID/EAB。策略类错误不触发切换。
+- **熔断**：同一 CA 连续 `failure_threshold` 次失败后在 `cooldown` 内标记为不可用，后续请求直接走备用通道；冷却结束后允许一个半开探测，成功即恢复。
+- **可观测性**：`certwarden_acme_attempts_total{ca,result}` 记录 `success/retryable_error/permanent_error/circuit_open`，`certwarden_acme_fallbacks_total{from,to}` 记录切换；`IssueResult.CAName/AccountID` 回传最终发行方，日志 `acme.issue.done` 带 `ca`。
+- **信任根**：`ca_file` 用于私有 CA 的目录 TLS 与签发链校验；加载时会追加系统根，保证公网 CA 与内部 CA 双通道同时可用。
+- **降级失败语义**：所有候选都失败时返回 `errors.Join` 的聚合错误；熔断跳过记为 `ErrCAUnavailable`，调用方可以据此区分“暂时不可用”与配置错误。
 
 ### 4.5 续期调度
 

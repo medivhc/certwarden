@@ -177,6 +177,19 @@ func (m *Metrics) ObserveOrder(status, challenge string) {
 		metricCounter, map[string]string{"status": status, "challenge": challenge}, 1)
 }
 
+// ObserveACMEAttempt records one issuance attempt against a CA. result is
+// success, retryable_error, permanent_error, or circuit_open.
+func (m *Metrics) ObserveACMEAttempt(ca, result string) {
+	m.add("certwarden_acme_attempts_total", "ACME issuance attempts by CA and result.",
+		metricCounter, map[string]string{"ca": ca, "result": result}, 1)
+}
+
+// ObserveACMFallback records an ordered transition from one CA to another.
+func (m *Metrics) ObserveACMFallback(from, to string) {
+	m.add("certwarden_acme_fallbacks_total", "ACME fallback transitions between CAs.",
+		metricCounter, map[string]string{"from": from, "to": to}, 1)
+}
+
 // ObserveDistributionRequest records an agent API response code.
 func (m *Metrics) ObserveDistributionRequest(code string) {
 	m.add("certwarden_distribution_requests_total", "Agent distribution API requests by response code.",

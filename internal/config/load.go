@@ -97,6 +97,27 @@ func (c *ServerConfig) applyDefaults() {
 	if c.ACME.DNSPropagationInterval == "" {
 		c.ACME.DNSPropagationInterval = "2s"
 	}
+	if c.ACME.Retry.MaxAttempts == 0 {
+		c.ACME.Retry.MaxAttempts = 3
+	}
+	if c.ACME.Retry.InitialBackoff == "" {
+		c.ACME.Retry.InitialBackoff = "2s"
+	}
+	if c.ACME.Retry.MaxBackoff == "" {
+		c.ACME.Retry.MaxBackoff = "30s"
+	}
+	if c.ACME.Retry.Multiplier == 0 {
+		c.ACME.Retry.Multiplier = 2
+	}
+	if c.ACME.Retry.Jitter == 0 {
+		c.ACME.Retry.Jitter = 0.2
+	}
+	if c.ACME.Failover.FailureThreshold == 0 {
+		c.ACME.Failover.FailureThreshold = 3
+	}
+	if c.ACME.Failover.Cooldown == "" {
+		c.ACME.Failover.Cooldown = "5m"
+	}
 	if c.Renewal.Before == "" {
 		c.Renewal.Before = "720h"
 	}
@@ -251,6 +272,45 @@ func (c *ServerConfig) Validate() error {
 		if (ca.EABKID == "") != (ca.EABHMACFile == "") {
 			return fmt.Errorf("acme.cas[%s]: eab_kid and eab_hmac_file must be set together", ca.Name)
 		}
+	}
+	if c.ACME.DefaultCA != "" && !seenCA[c.ACME.DefaultCA] {
+		return fmt.Errorf("acme.default_ca %q is not configured", c.ACME.DefaultCA)
+	}
+	seenFallback := map[string]bool{}
+	for _, name := range c.ACME.Failover.FallbackCAs {
+		if name == "" {
+			return fmt.Errorf("acme.failover.fallback_cas: empty name")
+		}
+		if !seenCA[name] {
+			return fmt.Errorf("acme.failover.fallback_cas: %q is not configured", name)
+		}
+		if seenFallback[name] {
+			return fmt.Errorf("acme.failover.fallback_cas: duplicate %q", name)
+		}
+		seenFallback[name] = true
+	}
+	if c.ACME.Retry.MaxAttempts < 1 {
+		return fmt.Errorf("acme.retry.max_attempts must be at least 1")
+	}
+	for field, value := range map[string]string{
+		"acme.retry.initial_backoff": c.ACME.Retry.InitialBackoff,
+		"acme.retry.max_backoff":     c.ACME.Retry.MaxBackoff,
+		"acme.failover.cooldown":     c.ACME.Failover.Cooldown,
+	} {
+		if value != "" {
+			if err := positiveDuration(value, field); err != nil {
+				return err
+			}
+		}
+	}
+	if c.ACME.Retry.Multiplier < 1 {
+		return fmt.Errorf("acme.retry.multiplier must be at least 1")
+	}
+	if c.ACME.Retry.Jitter < 0 || c.ACME.Retry.Jitter > 1 {
+		return fmt.Errorf("acme.retry.jitter must be between 0 and 1")
+	}
+	if c.ACME.Failover.FailureThreshold < 0 {
+		return fmt.Errorf("acme.failover.failure_threshold must not be negative")
 	}
 	for name, provider := range c.DNS.Providers {
 		if name == "" {

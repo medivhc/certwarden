@@ -232,7 +232,8 @@ acme:
   http01_port: "80"
   dns_propagation_timeout: "120s"
   dns_propagation_interval: "2s"
-  ca_file: ""                     # 私有/测试 CA 的 PEM；公共 CA 留空
+  ca_file: ""                     # 私有/测试 CA 的 PEM；公共 CA 留空。设置后会自动追加系统根，公网+内部双通道可共存
+  default_ca: "letsencrypt"       # 未指定账户时使用的 CA；默认 cas[0]
   cas:
     - name: "letsencrypt"
       directory_url: "https://acme-v02.api.letsencrypt.org/directory"
@@ -240,6 +241,21 @@ acme:
       directory_url: "https://acme.zerossl.com/v2/DV90"
       eab_kid: "kid-from-zerossl"
       eab_hmac_file: "/etc/certwarden/secrets/zerossl-eab.hmac"
+    - name: "internal"
+      directory_url: "https://ca.internal.example.com/acme/directory"
+  # 同一 CA 内的瞬时错误重试（bad nonce、5xx、网络故障）。
+  retry:
+    max_attempts: 3
+    initial_backoff: "2s"
+    max_backoff: "30s"
+    multiplier: 2
+    jitter: 0.2
+  # 失败切换：按顺序尝试 fallback_cas。同一 CA 连续失败 failure_threshold 次后
+  # 在 cooldown 内跳过，续期继续走备用通道。
+  failover:
+    fallback_cas: ["internal"]
+    failure_threshold: 3
+    cooldown: "5m"
 
 dns:
   default_provider: "cloudflare"  # dns-01 需要可无人值守写 TXT 的 provider
@@ -287,6 +303,15 @@ alerts:
   queue_size: 128
   headers: {}
 ```
+
+ACME 多 CA 与降级：
+
+- `acme.cas` 中的每个 CA 启动时都会注册独立账户；订单/续期按账户的 CA 签发，`default_ca` 只影响未指定账户的请求。
+- `acme.retry` 只重试同一 CA 的瞬时错误（bad nonce、5xx、网络抖动），不会重试速率限制、标识符被拒或授权失败。
+- `acme.failover.fallback_cas` 构成第二发行通道。主 CA 的瞬时/服务端错误会按顺序切换；策略类错误（域名不允许、授权失败）不会切换，避免在错误的 CA 上重复失败。
+- 同一 CA 连续失败达到 `failure_threshold` 后进入 `cooldown`，期间直接使用备用 CA；冷却结束后放行一次半开探测。
+- 指标：`certwarden_acme_attempts_total{ca,result}` 与 `certwarden_acme_fallbacks_total{from,to}`；日志中的 `acme.issue.done` 会记录最终使用的 `ca`。
+- 内部 CA 场景把其根证书放进 `ca_file`；服务端会自动追加系统根，因此公网与内部 CA 可以在同一实例共存。
 
 权限：
 
