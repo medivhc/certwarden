@@ -56,6 +56,10 @@
 
 ### Fixed
 
+- 到期告警投递失败时仍写入 `alert.certificate.expiring` trace 事件，仅跳过
+  `expirySent` 标记以便下轮重试，与其他告警先写 trace、后投递的语义一致。
+- `alert.renewal.failed` trace 事件复用 `alerts.min_interval` 的
+  `type + certificate_id` 冷却窗口，避免续期重试风暴放大 trace 流量。
 - `serve` 的 ACME 启动配置错误附带可执行 `hint:`；admin API 在未配置 `acme.cas` 时
   返回说明如何启用的错误，而不是只有 “not configured”。
 - `warden-server doctor` 的磁盘阈值改为可配置：新增 `--disk-min-free`（默认 `512MiB`）

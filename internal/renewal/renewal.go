@@ -104,6 +104,12 @@ type Options struct {
 	// AlertRules is the expiry ladder evaluated by ExpiryTick. An empty list
 	// disables expiry warnings.
 	AlertRules []alerts.Rule
+	// AlertMinInterval mirrors alerts.min_interval. It suppresses repeated
+	// alert.renewal.failed trace events for the same certificate so renewal
+	// retries cannot amplify trace traffic. Zero disables suppression, matching
+	// Webhook.MinInterval; cmd/warden-server passes the effective config value
+	// (default 1h).
+	AlertMinInterval time.Duration
 	// ARI optionally supplies RFC 9773 suggested windows.
 	ARI ARIProvider
 	// Logger receives scheduler diagnostics. Nil uses slog.Default().
@@ -114,26 +120,29 @@ type Options struct {
 
 // Scheduler scans certificates and executes due renewal work.
 type Scheduler struct {
-	store           store.Store
-	issuer          acme.Issuer
-	before          time.Duration
-	checkInterval   time.Duration
-	retryBackoff    []time.Duration
-	requestCooldown time.Duration
-	keyType         protocol.KeyType
-	challenge       protocol.ChallengeType
-	dnsProvider     string
-	accountID       string
-	saver           CertificateSaver
-	gc              CertificateGC
-	metrics         Metrics
-	alerts          alerts.Notifier
-	alertRules      []alerts.Rule
-	expiryMu        sync.Mutex
-	expirySent      map[string]string
-	ari             ARIProvider
-	logger          *slog.Logger
-	now             func() time.Time
+	store            store.Store
+	issuer           acme.Issuer
+	before           time.Duration
+	checkInterval    time.Duration
+	retryBackoff     []time.Duration
+	requestCooldown  time.Duration
+	keyType          protocol.KeyType
+	challenge        protocol.ChallengeType
+	dnsProvider      string
+	accountID        string
+	saver            CertificateSaver
+	gc               CertificateGC
+	metrics          Metrics
+	alerts           alerts.Notifier
+	alertRules       []alerts.Rule
+	alertMinInterval time.Duration
+	expiryMu         sync.Mutex
+	expirySent       map[string]string
+	traceMu          sync.Mutex
+	traceLast        map[string]time.Time
+	ari              ARIProvider
+	logger           *slog.Logger
+	now              func() time.Time
 }
 
 // NewScheduler constructs a renewal scheduler with the historical signature.
@@ -176,25 +185,27 @@ func NewSchedulerWithOptions(s store.Store, issuer acme.Issuer, opts Options) *S
 		logger = slog.Default()
 	}
 	return &Scheduler{
-		store:           s,
-		issuer:          issuer,
-		before:          before,
-		checkInterval:   interval,
-		retryBackoff:    backoff,
-		requestCooldown: cooldown,
-		keyType:         keyType,
-		challenge:       challenge,
-		dnsProvider:     opts.DNSProvider,
-		accountID:       opts.AccountID,
-		saver:           opts.Saver,
-		gc:              opts.GC,
-		metrics:         opts.Metrics,
-		alerts:          opts.Alerts,
-		alertRules:      append([]alerts.Rule(nil), opts.AlertRules...),
-		expirySent:      make(map[string]string),
-		ari:             opts.ARI,
-		logger:          logger,
-		now:             now,
+		store:            s,
+		issuer:           issuer,
+		before:           before,
+		checkInterval:    interval,
+		retryBackoff:     backoff,
+		requestCooldown:  cooldown,
+		keyType:          keyType,
+		challenge:        challenge,
+		dnsProvider:      opts.DNSProvider,
+		accountID:        opts.AccountID,
+		saver:            opts.Saver,
+		gc:               opts.GC,
+		metrics:          opts.Metrics,
+		alerts:           opts.Alerts,
+		alertRules:       append([]alerts.Rule(nil), opts.AlertRules...),
+		alertMinInterval: opts.AlertMinInterval,
+		expirySent:       make(map[string]string),
+		traceLast:        make(map[string]time.Time),
+		ari:              opts.ARI,
+		logger:           logger,
+		now:              now,
 	}
 }
 
@@ -312,17 +323,17 @@ func (s *Scheduler) ExpiryTick(ctx context.Context, now time.Time) error {
 			NotAfter:      &notAfter,
 			DaysLeft:      &daysLeft,
 		}
+		// Publish the attempt before delivery so a failed webhook still leaves a
+		// trace event operators can correlate with the retry. Only the
+		// last-sent rule state is gated on delivery: a failure retries the same
+		// tier on the next tick instead of silently marking it delivered.
+		alerts.Trace(ctx, event)
 		if s.alerts != nil {
 			if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
 				s.logger.Warn("renewal: expiry alert notification failed", "cert_id", cert.ID, "rule", rule.Name, "error", err)
 				continue
 			}
 		}
-		// Record the accepted alert in tracekit. Emitting after delivery keeps
-		// the trace stream aligned with the last-sent rule state: a transient
-		// webhook failure retries on the next tick instead of silently marking
-		// the tier as delivered.
-		alerts.Trace(ctx, event)
 		s.expirySent[cert.ID] = rule.Name
 	}
 	for certID := range s.expirySent {
@@ -734,14 +745,44 @@ func (s *Scheduler) notifyFailure(ctx context.Context, r *model.Renewal, cert *m
 	}
 	// Publish the failure to tracekit even when no notification channel is
 	// configured, so operators always have an event to correlate with the
-	// renewal row and metrics.
-	alerts.Trace(ctx, event)
+	// renewal row and metrics. Reuse the webhook's min_interval so a retry
+	// storm cannot multiply trace traffic as well.
+	s.traceRenewalFailure(ctx, event, now)
 	if s.alerts == nil {
 		return
 	}
 	if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
 		s.logger.Warn("renewal: alert notification failed", "cert_id", cert.ID, "error", err)
 	}
+}
+
+// traceRenewalFailure emits one alert.renewal.failed trace event per
+// type+certificate inside the configured alert interval. It mirrors
+// Webhook.Notify's dedupe key and boundary semantics: a zero interval disables
+// suppression, and an event exactly on the boundary is allowed.
+func (s *Scheduler) traceRenewalFailure(ctx context.Context, event alerts.Event, now time.Time) {
+	if s == nil {
+		return
+	}
+	if s.alertMinInterval > 0 {
+		if now.IsZero() {
+			now = s.now()
+		}
+		now = now.UTC()
+		key := event.Type + "\x00" + event.CertificateID
+		s.traceMu.Lock()
+		if s.traceLast == nil {
+			s.traceLast = make(map[string]time.Time)
+		}
+		last, ok := s.traceLast[key]
+		if ok && now.Sub(last) < s.alertMinInterval {
+			s.traceMu.Unlock()
+			return
+		}
+		s.traceLast[key] = now
+		s.traceMu.Unlock()
+	}
+	alerts.Trace(ctx, event)
 }
 
 func (s *Scheduler) retryDelay(ctx context.Context, certID string) time.Duration {

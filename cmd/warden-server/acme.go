@@ -235,20 +235,25 @@ func buildACMERuntime(
 	if err != nil {
 		return nil, err
 	}
+	alertMinInterval, err := cfg.Alerts.MinIntervalDuration()
+	if err != nil {
+		return nil, err
+	}
 	scheduler := renewal.NewSchedulerWithOptions(st, issuer, renewal.Options{
-		Before:        before,
-		CheckInterval: checkInterval,
-		RetryBackoff:  backoff,
-		KeyType:       keyType,
-		Challenge:     challenge,
-		DNSProvider:   defaultProvider,
-		AccountID:     defaultAccount,
-		Saver:         repo,
-		GC:            repo,
-		Metrics:       metrics,
-		Alerts:        notifier,
-		AlertRules:    alertRules,
-		Logger:        logger,
+		Before:           before,
+		CheckInterval:    checkInterval,
+		RetryBackoff:     backoff,
+		KeyType:          keyType,
+		Challenge:        challenge,
+		DNSProvider:      defaultProvider,
+		AccountID:        defaultAccount,
+		Saver:            repo,
+		GC:               repo,
+		Metrics:          metrics,
+		Alerts:           notifier,
+		AlertRules:       alertRules,
+		AlertMinInterval: alertMinInterval,
+		Logger:           logger,
 	})
 	worker := orders.NewWorkerWithOptions(st, issuer, factory, orders.Options{
 		AccountID:     defaultAccount,

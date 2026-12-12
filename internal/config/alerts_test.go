@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/medivhc/certwarden/internal/alerts"
 )
@@ -17,6 +18,28 @@ func TestAlertRulesDefaultsToLadder(t *testing.T) {
 	}
 	if len(rules) != len(alerts.DefaultRules()) {
 		t.Fatalf("rules = %d, want %d", len(rules), len(alerts.DefaultRules()))
+	}
+}
+
+func TestAlertsMinIntervalDuration(t *testing.T) {
+	got, err := (AlertsConfig{}).MinIntervalDuration()
+	if err != nil {
+		t.Fatalf("default MinIntervalDuration: %v", err)
+	}
+	if got != time.Hour {
+		t.Fatalf("default MinIntervalDuration = %s, want 1h", got)
+	}
+
+	got, err = (AlertsConfig{MinInterval: "0s"}).MinIntervalDuration()
+	if err != nil {
+		t.Fatalf("zero MinIntervalDuration: %v", err)
+	}
+	if got != 0 {
+		t.Fatalf("zero MinIntervalDuration = %s, want 0", got)
+	}
+
+	if _, err := (AlertsConfig{MinInterval: "soon"}).MinIntervalDuration(); err == nil {
+		t.Fatal("invalid min_interval accepted")
 	}
 }
 
