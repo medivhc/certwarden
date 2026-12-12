@@ -8,6 +8,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- `warden-server drill` 新增 `--renewals N`：每轮通过真实 renewal scheduler 强制续期，
+  用于多轮证书轮换演练；`drill` 报告新增 `renewals` 字段。
+- 新增 `deploy/rotation-drill.sh` 与 `make rotation-drill`：并行 worker 执行
+  `issue -> rotate x N`，断言版本递增、加密私钥和续期计数，产出 JSON/Markdown 报告。
+- 新增 `deploy/monitoring/` 参考监控栈：Prometheus 抓取/规则接线、按 `tier` 路由的
+  Alertmanager 配置、blackbox exporter、compose 文件与可独立运行的 webhook receiver。
+- 新增 `deploy/tests/monitoring-integration.sh` 与 `make monitoring-integration`：
+  配置契约、info/warning/critical 真实投递、Alertmanager webhook v4 payload 校验。
+- 新增 `deploy/verify-deployment.sh` 与 `make verify-deployment`：隔离安装后启动 `serve`，
+  验证健康/就绪/指标/admin API、agent 注册与拉取、告警投递与优雅退出，并生成报告。
+- 新增 `make ga-acceptance` 与 `docs/GA-ITERATION.md`，串联轮换、监控与部署三项 GA 门禁。
+
+### Changed
+
+- CI 增加轮换演练、监控接入、部署验证步骤，并上传轮换/部署报告 artifact。
+- 清理误提交的 `deploy/tests/out/` 测试产物，并将该目录与 `deploy/monitoring/received/`
+  加入 `.gitignore`。
+- `deploy/README.md`、`README.md`、`docs/MONITORING.md`、`docs/QUICKSTART.md` 同步新门禁与监控栈。
+
 ### Fixed
 
 - `warden-server doctor` 的磁盘阈值改为可配置：新增 `--disk-min-free`（默认 `512MiB`）

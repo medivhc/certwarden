@@ -1,4 +1,0 @@
-{"v":1,"ts":"2026-12-12T04:30:32.528084329Z","ts_ns":1797049832528084329,"level":"info","trace":"0xd591dce05281de56","span":"0xd591dce05281de57","parent":"0","event":"span.start","kv":{"name":"process"}}
-{"v":1,"ts":"2026-12-12T04:30:32.528092438Z","ts_ns":1797049832528092438,"level":"info","trace":"0xd591dce05281de56","span":"0xd591dce05281de57","parent":"0","event":"process.start","kv":{"role":"warden-agent","pid":3076143}}
-{"v":1,"ts":"2026-12-12T04:30:32.528431535Z","ts_ns":1797049832528431535,"level":"info","trace":"0xd591dce05281de56","span":"0xd591dce05281de57","parent":"0","event":"process.stop","kv":{"role":"warden-agent"}}
-{"v":1,"ts":"2026-12-12T04:30:32.528432032Z","ts_ns":1797049832528432032,"level":"info","trace":"0xd591dce05281de56","span":"0xd591dce05281de57","parent":"0","event":"span.end","kv":{"dur":352365}}

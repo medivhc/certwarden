@@ -161,3 +161,7 @@ receivers:
 ```
 
 certwarden 自身的续期失败 webhook（`server.yaml` 的 `alerts` 段）与 Prometheus/Alertmanager 是两条独立通道：前者由服务端直接推送，后者依赖指标抓取。生产建议同时启用。
+
+可直接启动的 Prometheus + Alertmanager + receiver 参考栈见
+[`../monitoring/README.md`](../monitoring/README.md)；`make monitoring-integration` 会校验路由、
+三种严重度投递和 Alertmanager v4 payload。

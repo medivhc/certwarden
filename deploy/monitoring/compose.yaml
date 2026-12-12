@@ -1,0 +1,65 @@
+# Sample certwarden monitoring stack: Prometheus + Alertmanager + receiver.
+#
+#   docker compose -f deploy/monitoring/compose.yaml up -d --build
+#   curl -fsS http://127.0.0.1:9090/-/ready
+#   curl -fsS http://127.0.0.1:9093/-/ready
+#   curl -fsS http://127.0.0.1:19090/healthz
+#
+# The receiver stores every routed notification under deploy/monitoring/received/
+# so a drill can assert delivery. Point prometheus.yml at the certwarden listen
+# address for your host before using this outside a lab.
+name: certwarden-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus/certwarden.rules.yaml:/etc/prometheus/rules/certwarden.rules.yaml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    depends_on:
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    depends_on:
+      - receiver
+
+  receiver:
+    build:
+      context: ../..
+      dockerfile: deploy/monitoring/receiver/Dockerfile
+    command:
+      - -listen
+      - :19090
+      - -out
+      - /data
+    volumes:
+      - ./received:/data
+    ports:
+      - "127.0.0.1:19090:19090"
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.27.0
+    ports:
+      - "127.0.0.1:9115:9115"
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
