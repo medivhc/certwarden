@@ -25,8 +25,9 @@ var serverCommandSpecs = map[string]commandSpec{
 		description: []string{
 			"Start the central API server: agent enrollment and certificate distribution",
 			"over the network, plus the admin API on a local Unix socket.",
-			"ACME issuance and renewal scheduling are not wired into serve yet; use",
-			"'warden-server drill' for the offline certificate lifecycle.",
+			"When acme.cas is configured, serve also registers ACME accounts, runs",
+			"the order worker, and schedules renewals. Without acme.cas it serves",
+			"pre-issued certificates only.",
 		},
 		examples: []cliui.Example{{
 			Comment: "start with the packaged configuration",

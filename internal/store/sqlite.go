@@ -255,9 +255,40 @@ func (s *SQLiteStore) CreateAccount(ctx context.Context, a *model.ACMEAccount) e
 // GetAccount implements Store.
 func (s *SQLiteStore) GetAccount(ctx context.Context, id string) (*model.ACMEAccount, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id, ca_name, directory_url, email, account_key_enc_path, kid, status, created_at FROM acme_accounts WHERE id = ?`, id)
+	return scanAccount(row)
+}
+
+// FindAccountByCAEmail implements Store. ACME accounts are unique per
+// (CA, email) pair, matching the issuer's account-reuse rule.
+func (s *SQLiteStore) FindAccountByCAEmail(ctx context.Context, caName, email string) (*model.ACMEAccount, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT id, ca_name, directory_url, email, account_key_enc_path, kid, status, created_at
+		FROM acme_accounts WHERE ca_name = ? AND email = ? ORDER BY created_at LIMIT 1`, caName, email)
+	return scanAccount(row)
+}
+
+// UpdateAccount implements Store. It rewrites the mutable account material
+// (key path, KID, status) while keeping the primary key stable.
+func (s *SQLiteStore) UpdateAccount(ctx context.Context, a *model.ACMEAccount) error {
+	if a == nil || a.ID == "" {
+		return invalidf("store: account requires an id")
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE acme_accounts SET
+		ca_name = ?, directory_url = ?, email = ?, account_key_enc_path = ?, kid = ?, status = ?
+		WHERE id = ?`,
+		a.CAName, a.DirectoryURL, a.Email, a.AccountKeyEncPath, a.KID, a.Status, a.ID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func scanAccount(scanner interface{ Scan(...any) error }) (*model.ACMEAccount, error) {
 	var a model.ACMEAccount
 	var created string
-	if err := row.Scan(&a.ID, &a.CAName, &a.DirectoryURL, &a.Email, &a.AccountKeyEncPath, &a.KID, &a.Status, &created); err != nil {
+	if err := scanner.Scan(&a.ID, &a.CAName, &a.DirectoryURL, &a.Email, &a.AccountKeyEncPath, &a.KID, &a.Status, &created); err != nil {
 		return nil, mapErr(err)
 	}
 	t, err := parseTime(created)

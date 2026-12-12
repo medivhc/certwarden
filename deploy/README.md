@@ -2,7 +2,7 @@
 
 本目录提供一键安装器、systemd、容器、备份/演练脚本和示例配置。完整部署步骤与故障排查见 [`../docs/DEPLOY.md`](../docs/DEPLOY.md)。
 
-> **实现状态**：`serve` 已实现 agent 注册/分发 API 与本地 admin socket；`warden-agent` 的 `run/once/enroll/doctor/status/sync` 已接通分发链路；ACME 自动签发/续期调度尚未接线。`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个二进制的 `version`/`help` 已实现。请以 release notes 为准，先在 staging 跑通。
+> **实现状态**：`serve` 已实现 agent 注册/分发 API 与本地 admin socket；配置 `acme.cas` 后同时注册 ACME 账户并运行订单 worker 与续期调度（真实 HTTP-01/DNS-01）。`warden-agent` 的 `run/once/enroll/doctor/status/sync` 已接通分发链路。`migrate`、`backup`、`restore`、`restore-drill`、`verify`、`doctor`、`drill`、`alert-test` 以及两个二进制的 `version`/`help` 已实现。`make pebble-integration` 可用本地 Pebble 验证真实 ACME 链路；请以 release notes 为准，先在 staging 跑通。
 
 ```text
 deploy/

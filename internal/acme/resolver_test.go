@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/medivhc/certwarden/internal/dns"
-	"github.com/medivhc/certwarden/internal/errs"
 )
 
 var _ DNSProviderResolver = (*dns.Factory)(nil)
@@ -17,8 +16,8 @@ func TestDNSFactorySatisfiesResolver(t *testing.T) {
 		t.Fatalf("register: %v", err)
 	}
 	provider, err := factory.Resolve(context.Background(), "manual")
-	if !errors.Is(err, errs.ErrNotImplemented) || provider != nil {
-		t.Fatalf("registered provider = (%T, %v), want (nil, ErrNotImplemented)", provider, err)
+	if err != nil || provider == nil {
+		t.Fatalf("registered provider = (%T, %v), want a Manual provider", provider, err)
 	}
 	if _, err := factory.Resolve(context.Background(), "missing"); !errors.Is(err, dns.ErrProviderNotFound) {
 		t.Fatalf("missing provider error = %v, want ErrProviderNotFound", err)

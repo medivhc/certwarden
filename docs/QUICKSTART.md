@@ -313,6 +313,8 @@ rm -rf /tmp/cw-quick
 
 | 想做 | 去哪里 |
 |---|---|
+| 用本地 Pebble 验证真实 ACME 签发/续期（需要 Docker） | `make pebble-integration` |
+| 接入真实 Let's Encrypt（HTTP-01 或 DNS-01） | [`DEPLOY.md`](DEPLOY.md) §7 + `deploy/examples/server.yaml` |
 | 生产安装、systemd、Caddy、升级/回滚 | [`DEPLOY.md`](DEPLOY.md) |
 | 一条命令验证已安装的 serve + agent + 指标 + 告警 | `make verify-deployment`，见 [`GA-ITERATION.md`](GA-ITERATION.md) |
 | 命令、flag、退出码、JSON 字段 | [`CLI.md`](CLI.md) |

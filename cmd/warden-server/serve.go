@@ -25,9 +25,8 @@ import (
 	"github.com/medivhc/certwarden/internal/telemetry"
 )
 
-// runServe starts the network distribution plane and the local admin socket.
-// ACME issuance/renewal orchestration is intentionally not started here yet;
-// the offline `drill` command exercises those code paths today.
+// runServe starts the network distribution plane, the local admin socket, and
+// (when acme.cas is configured) the real ACME order and renewal workers.
 func runServeWithConfig(configPath, masterKeyPath string) error {
 	cfg, err := config.LoadServer(configPath)
 	if err != nil {
@@ -87,6 +86,26 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 		EncryptBundles: cfg.Distribution.EncryptBundles,
 	})
 	metrics := telemetry.NewMetrics()
+	notifier, err := cfg.Alerts.Webhook()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if notifier == nil {
+			return
+		}
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = notifier.Close(closeCtx)
+	}()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	acmeRuntime, err := buildACMERuntime(ctx, cfg, st, repo, master, logger, metrics, notifier)
+	if err != nil {
+		return err
+	}
 	checker := health.NewChecker(
 		health.StorePing(st),
 		health.FileReadable("master_key", path, os.ReadFile),
@@ -108,9 +127,11 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 	adminAPI.SetTokens(tokens, enrollTTL)
 	adminAPI.Version = version
 	adminAPI.Started = time.Now().UTC()
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	if acmeRuntime != nil {
+		adminAPI.Orders = acmeRuntime.orders
+		adminAPI.Renewals = acmeRuntime.renewals
+		adminAPI.Issuer = acmeRuntime.issuer
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.Listen,
@@ -134,7 +155,7 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 		_ = os.Remove(cfg.AdminSocket)
 	}()
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 4)
 	go func() {
 		logger.Info("agent API listening", "addr", cfg.Listen, "tls", cfg.TLS.CertFile != "", "data_dir", cfg.DataDir)
 		var err error
@@ -153,6 +174,27 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 			errCh <- err
 		}
 	}()
+	if acmeRuntime != nil {
+		go func() {
+			logger.Info("renewal scheduler started",
+				"check_interval", cfg.Renewal.CheckInterval,
+				"challenge", cfg.ACME.Challenge,
+				"account_id", acmeRuntime.defaultAccountID,
+			)
+			if err := acmeRuntime.renewals.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				errCh <- err
+			}
+		}()
+		go func() {
+			logger.Info("ACME order worker started",
+				"check_interval", cfg.Renewal.CheckInterval,
+				"challenge", cfg.ACME.Challenge,
+			)
+			if err := acmeRuntime.orders.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				errCh <- err
+			}
+		}()
+	}
 
 	select {
 	case err := <-errCh:

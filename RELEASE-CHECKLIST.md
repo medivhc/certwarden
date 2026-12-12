@@ -35,8 +35,8 @@
 - [ ] `VERSION` 使用 `vMAJOR.MINOR.PATCH`（预发布可带 `-rc.N`），且与 `CHANGELOG.md` 的
       `## [<version>]` 段一致。
 - [ ] 已确认本次是否包含 schema 迁移、配置变更、systemd/Caddy 资产变更或 CLI 行为变更。
-- [ ] 已知限制已记录：当前 `serve`、`warden-agent` 业务命令仍为骨架；真实公网 ACME/DNS 是否已在
-      staging 完成验收。
+- [ ] 已知限制已记录：`serve` 已接入真实 ACME 订单/续期调度，`warden-agent` 业务命令可用；
+      dashboard 发布与真实公网 ACME/DNS 的 staging 验收状态已注明。
 - [ ] 发布窗口、值守人和回滚决策人已确定；发布期间冻结无关合并。
 - [ ] 工作树干净：`git status --porcelain` 无输出，`git rev-parse HEAD` 与目标 commit 一致。
 

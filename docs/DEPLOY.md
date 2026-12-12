@@ -25,12 +25,13 @@
 | `warden-server alert-test` | 已实现 | 同步发送一条合成告警，验证 webhook 鉴权/网络/格式 |
 | `warden-server version` | 已实现 | 打印构建版本（`-ldflags -X main.version`） |
 | `warden-server help` | 已实现 | 打印命令列表；`-h`/`--help` 退出码 0 |
-| `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；ACME 调度仍待接线 |
+| `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；配置 `acme.cas` 后同时运行订单 worker 与续期调度 |
 | `warden-agent version/help` | 已实现 | 打印 agent 版本/命令列表 |
 | `warden-agent run/once/enroll/doctor/status/sync` | 已实现 | 注册、同步、原子安装、状态与预检 |
 
 因此本文第 2～4 章描述的是**目标部署形态**：分发面（注册、令牌刷新、证书拉取、报告、续期请求）与
-节点 agent 已可用，ACME 签发/续期调度、dashboard 发布等仍待接线。第 5～7 章的备份、恢复、恢复演练、
+节点 agent 已可用；配置 `acme.cas` 后，`serve` 会在启动时注册 ACME 账户并运行订单与续期 worker，
+dashboard 发布等其余子系统仍按各自状态标记。第 5～7 章的备份、恢复、恢复演练、
 全链路 drill、版本化发布、续期失败告警和 P8 端到端验收检查单是**当前已经可以执行**的部分。任何
 “契约示例”命令都应在 staging 环境先验证，再用于生产。
 
@@ -227,6 +228,11 @@ acme:
   challenge: "dns-01"             # dns-01 | http-01
   key_type: "ecdsa-p256"
   accept_tos: true
+  http01_interface: "0.0.0.0"     # http-01 临时监听；容器内不要用 loopback
+  http01_port: "80"
+  dns_propagation_timeout: "120s"
+  dns_propagation_interval: "2s"
+  ca_file: ""                     # 私有/测试 CA 的 PEM；公共 CA 留空
   cas:
     - name: "letsencrypt"
       directory_url: "https://acme-v02.api.letsencrypt.org/directory"
@@ -236,7 +242,7 @@ acme:
       eab_hmac_file: "/etc/certwarden/secrets/zerossl-eab.hmac"
 
 dns:
-  default_provider: "cloudflare"
+  default_provider: "cloudflare"  # dns-01 需要可无人值守写 TXT 的 provider
   providers:
     manual:
       type: "manual"
@@ -245,6 +251,10 @@ dns:
       type: "cloudflare"
       zone: "example.com"
       credentials_file: "/etc/certwarden/secrets/cloudflare.env"
+    hook:
+      type: "exec"                # present/cleanup 命令，见 dns-hook.json
+      credentials_file: "/etc/certwarden/secrets/dns-hook.json"
+      timeout: "30s"
 
 renewal:
   before: "720h"                  # 30d
@@ -286,6 +296,9 @@ sudo chmod 0640 /etc/certwarden/server.yaml
 ```
 
 密钥和凭据只通过文件或 systemd `LoadCredential` 注入；配置文件本身不要写明文 token、DNS key、EAB HMAC。
+`cloudflare` 的凭据文件使用 `CF_API_TOKEN=...`；`acmedns` 使用客户端导出的 JSON；
+`exec` 使用 `{"present":[...],"cleanup":[...],"timeout":"30s"}`，命令末尾会追加 FQDN 与 TXT 值。
+`manual` provider 仅用于人工介入场景，自动续期应使用 `exec`、Cloudflare 或 acme-dns。
 
 ### 2.5 初始化数据库
 
@@ -914,7 +927,7 @@ make alert-selftest
 
 规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败。证书到期、续期失败、服务不可用三条主线均按 L1/L2/L3 三级升级；`make alert-selftest` 会校验三级矩阵、指标/标签契约和三种严重度的投递路径。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。
 
-当前 `serve` 已提供注册/分发 API 和健康/指标端点，但 ACME 签发/续期调度、dashboard 发布等部分业务指标尚未接到调度器；规则可安全加载，待对应子系统接线后自动生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
+当前 `serve` 已提供注册/分发 API 和健康/指标端点，并在配置 `acme.cas` 后由真实订单/续期 worker 更新 ACME、续期与告警指标；dashboard 发布等其余业务指标仍随对应子系统接线生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
 
 ### 6.4 日志与审计
 
@@ -1074,9 +1087,9 @@ deploy/recovery-drill.sh --work-dir /var/tmp/cw-recovery --keep
 >
 > - **轨道 A（必做，离线、可重复）**：本地 CA + 隔离目录，覆盖真实 `certrepo`、`renewal`、
 >   `backup`、`recovery`、`alerts` 代码路径。CI 同款命令，不需要域名、DNS 凭据或公网。
-> - **轨道 B（上线前必做一次）**：真实公网 ACME + DNS-01，使用 staging 域名和真实凭据。
->   分发面与 agent 已可用，但 `serve` 尚未接线 ACME 签发/续期调度；请以 release notes 为准，
->   并在验收记录里单独标注“真实 ACME 待接线/已通过”，不要把轨道 A 的本地 CA 结果当成公网证书已签发。
+> - **轨道 B（上线前必做一次）**：真实公网 ACME + DNS-01（或 HTTP-01），使用 staging 域名和真实凭据。
+>   `serve` 在配置 `acme.cas` 后会注册账户并启动订单/续期 worker；验收时请记录实际 CA、域名和
+>   `not_after`，不要把轨道 A 的本地 CA 结果当成公网证书已签发。
 
 ### 7.1 准备
 
@@ -1192,13 +1205,16 @@ PY
 
 轨道 B（真实 ACME/DNS，staging）：
 
-1. 在 staging 配置 `acme.email`、`acme.challenge: dns-01`、真实 DNS provider 凭据文件；
-2. 用 staging 域名（不要直接用生产主域）发起一次申请；当前 `serve` 尚未接线 ACME 调度，记录“待接线”；
-3. 确认签发结果写入 `certrepo`，且 `privkey.pem.enc` 不是明文；
-4. 记录 CA、域名、签发时间、证书序列号和 `not_after`。
+1. 在 staging 配置 `acme.email`、`acme.challenge: dns-01`（或 `http-01`）、真实 DNS provider
+   凭据文件；先用 Let's Encrypt staging directory；
+2. 启动 `serve`，确认日志出现 “ACME account ready” 与 worker started；
+3. 通过 admin socket `POST /v1/admin/orders` 用 staging 域名发起一次申请（不要直接用生产主域）；
+4. 确认签发结果写入 `certrepo`，且 `privkey.pem.enc` 不是明文；
+5. 记录 CA、域名、签发时间、证书序列号和 `not_after`；可用 `make pebble-integration` 在本地
+   Docker + Pebble 先验证同一链路。
 
 - [ ] 轨道 A `drill` 的 `ok` 为 true，`issue`→`renew` 版本号递增
-- [ ] 轨道 B 真实 ACME 结果已记录（通过或明确标注“待接线”）
+- [ ] 轨道 B 真实 ACME 结果已记录（通过，或明确记录失败原因与跟踪项）
 - [ ] DNS 凭据只放在 `deploy/secrets/` 或 systemd credential，未写进 YAML
 
 ### 7.5 步骤 3：加密存储验证
@@ -1384,7 +1400,7 @@ CERTWARDEN_ROOT=$tmp/usr/local/bin/warden-server version
 | 版本统一 | `cat VERSION` + `warden-server version` | 两者一致 | | |
 | 安装自检 | `install.sh doctor` | 退出码 0 | | |
 | 本地 CA 申请 | `warden-server drill` | `ok: true`，`issue=ok` | | |
-| 真实 ACME（轨道 B） | staging 真实域名 + DNS-01 | 签发成功或标注待接线 | | |
+| 真实 ACME（轨道 B） | staging 真实域名 + DNS-01/HTTP-01 | 签发成功并记录 CA/序列号 | | |
 | 加密存储 | `find ... privkey.pem.enc` + `verify` | 无明文，`ok: true` | | |
 | 轮换 | `drill` 版本递增 + staging 续期 | `vN → vN+1` | | |
 | 告警 payload | `alert-test --dry-run` | 字段完整、无敏感材料 | | |
@@ -1400,7 +1416,7 @@ CERTWARDEN_ROOT=$tmp/usr/local/bin/warden-server version
 
 - [ ] `make check` 与 `make p8-acceptance` 通过；
 - [ ] 轨道 A 的 `drill`、`verify`、`restore-drill`、`alert-test` 全部通过；
-- [ ] 轨道 B 的真实 ACME/DNS 已通过，或在发布说明中明确标注“待接线”且有跟踪项；
+- [ ] 轨道 B 的真实 ACME/DNS 已通过；若因外部 CA 限制未通过，发布说明中明确记录原因与跟踪项；
 - [ ] 加密存储无明文私钥，master key 双份离线备份；
 - [ ] 续期轮换有版本递增和指标证据；
 - [ ] 告警真实投递成功，失败路径非零退出；

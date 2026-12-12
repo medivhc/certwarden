@@ -318,6 +318,12 @@ acme:
   challenge: "dns-01"             # dns-01 | http-01
   key_type: "ecdsa-p256"          # ecdsa-p256 | rsa-2048 | rsa-4096
   accept_tos: true
+  http01_interface: "0.0.0.0"     # http-01 临时监听；容器内需非 loopback
+  http01_port: "80"
+  dns_propagation_timeout: "120s"
+  dns_propagation_interval: "2s"
+  skip_dns_propagation_check: false
+  ca_file: ""                     # 私有/测试 CA 的 PEM；公共 CA 留空
   cas:
     - name: "letsencrypt"
       directory_url: "https://acme-v02.api.letsencrypt.org/directory"
@@ -339,6 +345,10 @@ dns:
     acmedns:
       type: "acmedns"
       credentials_file: "/etc/certwarden/secrets/acmedns.json"
+    exec:
+      type: "exec"
+      credentials_file: "/etc/certwarden/secrets/dns-hook.json"
+      timeout: "30s"
 
 renewal:
   before: "720h"                  # 30d

@@ -2,7 +2,7 @@
 
 > 一页式 on-call 速查与可复现故障演练。命令以当前仓库 CLI 为准；部署细节见 [`DEPLOY.md`](DEPLOY.md)，发布包与升级回滚见 [`RELEASE.md`](RELEASE.md)，完整 flag 见 [`CLI.md`](CLI.md)，监控信号见 [`MONITORING.md`](MONITORING.md)。
 >
-> `serve` 已实现 agent 注册/分发 API 与本地 admin socket，但 ACME 自动签发/续期调度尚未接线；生产入口相关章节仍带 **staging/接线后** 标记。`drill`、`alert-test`、`verify`、`restore-drill` 和本文的测试命令现在就可以离线或在本机执行。
+> `serve` 已实现 agent 注册/分发 API 与本地 admin socket；配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker。生产入口相关章节仍带 **staging/接线后** 标记。`drill`、`alert-test`、`verify`、`restore-drill`、`make pebble-integration` 和本文的测试命令现在就可以离线或在本机执行。
 
 ## 0. 先确认版本与状态
 
@@ -13,7 +13,7 @@ systemctl status certwarden-server --no-pager
 journalctl -u certwarden-server -n 200 --no-pager
 ```
 
-`warden-agent run/once/enroll/doctor/status/sync` 已接通注册/分发链路；`serve` 已提供注册、令牌、分发与 admin socket，但 ACME 自动签发/续期调度尚未接线。生产上线仍以 release notes 与 staging 验收为准。
+`warden-agent run/once/enroll/doctor/status/sync` 已接通注册/分发链路；`serve` 已提供注册、令牌、分发与 admin socket，并在配置 `acme.cas` 后运行 ACME 订单与续期调度。生产上线仍以 release notes 与 staging 验收为准。
 
 ## 1. 发布、安装、升级、回滚
 

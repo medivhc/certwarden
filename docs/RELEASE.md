@@ -4,7 +4,8 @@
 
 > 当前状态：**正式版 `v1.0.0`**。`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；
 > `warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路。
-> 已知限制：ACME 签发/续期调度与 dashboard 发布仍待接线；真实 ACME/DNS 必须在 staging 单独验收。
+> 已知限制：dashboard 发布仍待接线；真实公网 ACME/DNS 必须在 staging 单独验收。配置 `acme.cas` 后
+> `serve` 会运行真实的订单与续期 worker；本地可用 `make pebble-integration` 验证同一链路。
 
 ## 1. 版本与产物
 
@@ -21,7 +22,7 @@
 - 1.0 发布必须通过 `make e2e-acceptance`、`make post-install-acceptance`、`make prometheus-verify`、
   `make clean-install-smoke` 和完整发布清单。
 - 发布包、`SHA256SUMS`、`MANIFEST.json`、release notes 与验收报告应一起归档。
-- 已知限制：ACME 签发/续期调度与 dashboard 发布仍待接线；真实公网 ACME/DNS 须在 staging 用真实域名和凭据完成验收。
+- 已知限制：dashboard 发布仍待接线；`serve` 已接入真实 ACME 订单/续期调度，真实公网 ACME/DNS 须在 staging 用真实域名和凭据完成验收。
 
 ### 1.2 Tag 与 GitHub Release
 
@@ -258,4 +259,4 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] 用发布包执行一次 `install.sh upgrade` 和 `install.sh rollback`；
 - [ ] 按 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单) 完成上线验收记录表；
 - [ ] 按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 完成安全、可观测性、回滚准备与签字；
-- [ ] 归档发布说明，记录已知限制（ACME 自动签发/续期调度、dashboard 发布与真实公网 DNS 待接线）。
+- [ ] 归档发布说明，记录已知限制（dashboard 发布与真实公网 DNS 验收待完成；ACME 调度已接线）。
