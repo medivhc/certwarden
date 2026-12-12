@@ -37,7 +37,11 @@
 - Doctor 系列测试不再依赖宿主磁盘余量与 `/tmp` 目录权限：测试显式 `chmod`
   临时目录，并通过 `doctorOptions` 注入磁盘阈值；仅默认阈值用例在磁盘不足时
   `t.Skip`，避免把环境问题当成代码回归。
-
+- `docs/benchmarks.md` 更新为 v1.0.0 复测数据：Store 扫描、到期查询、单次落盘、
+  并发续期与调度 Tick 全部换用 2026-12-12 的实测值，并记录 fsync 中位数/P95、
+  首轮离群值与 P5 基线对比；README 文档表与 DEPLOY 容量建议新增入口。
+- 新增 `make bench`：一条命令复现四组控制面基准，支持 `BENCH_COUNT` 与各组
+  `benchtime` 覆盖；基准不进入 CI，避免共享磁盘抖动造成假失败。
 ### 计划中
 
 - `serve` 的 ACME 签发/续期调度与 dashboard 发布接入真实业务。

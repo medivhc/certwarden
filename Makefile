@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench build check clean clean-install-smoke cli-ux-smoke deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -36,6 +36,21 @@ fmt-check:
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 check: fmt-check vet test
+
+# Control-plane benchmarks. These are intentionally not part of CI: absolute
+# numbers depend on the host disk (fsync latency), so run them on an idle
+# machine and compare like-for-like. Override BENCH_COUNT=3 for stability.
+BENCH_COUNT ?= 1
+BENCH_STORE_TIME ?= 20x
+BENCH_SAVE_TIME ?= 20x
+BENCH_RENEW_TIME ?= 60x
+BENCH_TICK_TIME ?= 10x
+
+bench:
+	$(GO) test ./internal/store    -run '^$$' -bench . -benchtime=$(BENCH_STORE_TIME) -count=$(BENCH_COUNT)
+	$(GO) test ./internal/certrepo -run '^$$' -bench . -benchtime=$(BENCH_SAVE_TIME) -count=$(BENCH_COUNT)
+	$(GO) test ./internal/renewal  -run '^$$' -bench 'BenchmarkConcurrentRenewal' -benchtime=$(BENCH_RENEW_TIME) -count=$(BENCH_COUNT)
+	$(GO) test ./internal/renewal  -run '^$$' -bench 'BenchmarkSchedulerTick'     -benchtime=$(BENCH_TICK_TIME) -count=$(BENCH_COUNT)
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.
@@ -85,26 +100,6 @@ POST_INSTALL_ACCEPTANCE_FLAGS ?=
 post-install-acceptance:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/tests/post-install-acceptance.sh $(POST_INSTALL_ACCEPTANCE_FLAGS)
 
-# Parallel certificate rotation drill: N workers x R forced renewal rounds.
-ROTATION_DRILL_FLAGS ?=
-rotation-drill:
-	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/rotation-drill.sh $(ROTATION_DRILL_FLAGS)
-
-# Monitoring/alerting integration: config contract, reference receiver, real
-# alert delivery, optional Alertmanager/promtool/compose checks.
-MONITORING_INTEGRATION_FLAGS ?=
-monitoring-integration:
-	@GO="$(GO)" bash deploy/tests/monitoring-integration.sh $(MONITORING_INTEGRATION_FLAGS)
-
-# One-command deployment verification: installer -> serve -> metrics -> agent
-# -> alert delivery, with a JSON/Markdown report.
-VERIFY_DEPLOYMENT_FLAGS ?=
-verify-deployment:
-	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/verify-deployment.sh $(VERIFY_DEPLOYMENT_FLAGS)
-
-# GA iteration gate: rotation, monitoring wiring, and deployed product checks.
-ga-acceptance: rotation-drill monitoring-integration verify-deployment
-
 RELEASE_OUT ?= dist
 RELEASE_TARGETS ?= linux/amd64 linux/arm64
 RELEASE_FLAGS ?=
@@ -129,3 +124,14 @@ docker:
 
 clean:
 	rm -rf $(BIN_DIR)
+
+ga-acceptance: rotation-drill monitoring-integration verify-deployment
+
+monitoring-integration:
+	@GO="$(GO)" bash deploy/tests/monitoring-integration.sh $(MONITORING_INTEGRATION_FLAGS)
+
+rotation-drill:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/rotation-drill.sh $(ROTATION_DRILL_FLAGS)
+
+verify-deployment:
+	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/verify-deployment.sh $(VERIFY_DEPLOYMENT_FLAGS)
