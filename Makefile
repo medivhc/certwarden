@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-rotation build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-rotation build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration p8-acceptance pebble-integration post-install-acceptance product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -70,6 +70,9 @@ BENCH_TICK_TIME ?= 10x
 # seconds; run with BENCH_COUNT=3 and compare medians.
 BENCH_ROTATION_TIME ?= 1x
 BENCH_ROTATION_COUNT ?= 3
+# Issuance/batch benchmarks are one full 100-certificate batch per iteration.
+BENCH_ISSUE_TIME ?= 1x
+BENCH_ISSUE_COUNT ?= 3
 
 bench:
 	$(GO) test ./internal/store    -run '^$$' -bench . -benchtime=$(BENCH_STORE_TIME) -count=$(BENCH_COUNT)
@@ -81,6 +84,13 @@ bench:
 # because it is deliberately I/O heavy and not part of the release smoke run.
 bench-rotation:
 	$(GO) test ./internal/drill -run '^$$' -bench 'BenchmarkMultiCARotationScale' -benchtime=$(BENCH_ROTATION_TIME) -count=$(BENCH_ROTATION_COUNT)
+
+# Issuance throughput at 100-way concurrency plus one 100-cert renewal batch.
+# Run on an idle machine: both are fsync-bound and the absolute numbers depend on
+# the host disk.
+bench-issue:
+	$(GO) test ./internal/certrepo -run '^$$' -bench 'BenchmarkConcurrentIssuance100' -benchtime=$(BENCH_ISSUE_TIME) -count=$(BENCH_ISSUE_COUNT)
+	$(GO) test ./internal/renewal  -run '^$$' -bench 'BenchmarkBatchRenewal100'      -benchtime=$(BENCH_ISSUE_TIME) -count=$(BENCH_ISSUE_COUNT)
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.

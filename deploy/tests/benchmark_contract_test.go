@@ -32,6 +32,7 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 		"Store 规模基准",
 		"单次续期落盘基准",
 		"多证书并发续期",
+		"签发吞吐与批量续期",
 		"调度扫描",
 		"容量建议",
 		"已知偏差",
@@ -44,6 +45,9 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 	}
 	if !strings.Contains(makefile, "\nbench:\n") {
 		t.Error("Makefile has no bench target")
+	}
+	if !strings.Contains(makefile, "\nbench-issue:\n") {
+		t.Error("Makefile has no bench-issue target")
 	}
 	for _, pkg := range []string{"./internal/store", "./internal/certrepo", "./internal/renewal"} {
 		if !strings.Contains(doc, pkg) {

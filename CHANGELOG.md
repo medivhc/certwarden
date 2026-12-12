@@ -20,6 +20,9 @@
 - [`docs/RUNBOOK.md`](docs/RUNBOOK.md) 新增“容量与规模”章节：p20 容量基线、巡检查询、
   升级/扩容前检查单、分片路径和基准复测命令；[`docs/benchmarks.md`](docs/benchmarks.md)、
   [`docs/DEPLOY.md`](docs/DEPLOY.md)、[`docs/FAQ.md`](docs/FAQ.md) 与告警文档同步交叉链接。
+- p22 性能基准新增 `BenchmarkConcurrentIssuance100`（100 并发签发）与
+  `BenchmarkBatchRenewal100`（100 张批量续期），并新增 `make bench-issue`；实测的
+  耗时、吞吐与内存占用写入 [`docs/benchmarks.md`](docs/benchmarks.md)。
 - `serve` 接入真实 ACME：配置 `acme.cas` 后启动时注册账户、运行订单 worker 与续期调度，
   自动处理签发、版本化入库、失败重试和告警/trace 事件；未配置 `acme.cas` 时保持纯分发模式。
 - 新增 SQLite 持久化 ACME 账户（私钥经 master key 加密，落盘为 `data/acme/accounts/*.key`）。

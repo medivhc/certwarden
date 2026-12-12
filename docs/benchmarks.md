@@ -4,15 +4,19 @@
 基准代码位于：
 
 - `internal/store/benchmark_test.go`：大规模 store 扫描、到期续期查询、点查、版本写入
-- `internal/certrepo/benchmark_test.go`：单次续期落盘（校验 + 私钥封装 + fsync + SQLite）
+- `internal/certrepo/benchmark_test.go`：单次续期落盘（校验 + 私钥封装 + fsync + SQLite）、
+  100 并发签发吞吐（`BenchmarkConcurrentIssuance100`）
 - `internal/certrepo/validation_benchmark_test.go`：100/500/1000 张签发结果的校验路径
   （PEM 解析、私钥匹配、SAN 匹配、有效期、链签名）
-- `internal/renewal/benchmark_test.go`：多证书并发续期端到端吞吐、调度扫描
+- `internal/renewal/benchmark_test.go`：多证书并发续期端到端吞吐、100 张批量续期
+  （`BenchmarkBatchRenewal100`）、调度扫描
 - `internal/drill/benchmark_test.go`：100/500/1000 张证书的多 CA 轮换规模与时延
 
 > 适用版本：`v1.0.0`（以仓库根目录 [`VERSION`](../VERSION) 为准）。
 > 最近复测：2026-12-13（UTC 2026-12-12 16:28 起）。多 CA 轮换/校验规模基准基于
 > `origin/main` @ `9d3edd7`（已含 p19 轮换迭代）；v1.0.0 基线基于 `3b074e3`。
+> p22 签发/批量续期复测：2026-12-13（UTC 2026-12-12 18:28 起），基于
+> `origin/main` @ `d232006`。
 > 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
 
@@ -38,8 +42,8 @@
 | 项目 | 值 |
 |---|---|
 | CPU | 12th Gen Intel(R) Core(TM) i7-12700（12 核 / 20 线程） |
-| 内存 | 31 GiB，共享开发机，未隔离；v1.0.0 复测时 load average 约 1–3，p20 轮换基准期间同机有其他负载，峰值约 25 |
-| 磁盘 | ext4 + NVMe，使用率 99%，可用约 3.3 GiB，共享 I/O |
+| 内存 | 31 GiB，共享开发机，未隔离；v1.0.0 复测时 load average 约 1–3，p20 轮换基准期间同机有其他负载，峰值约 25；p22 批量基准时约 1.4 |
+| 磁盘 | ext4 + NVMe，共享 I/O；v1.0.0/p20 复测使用率 99%、可用约 3.3 GiB，p22 复测使用率 100%、可用约 1.1 GiB |
 | OS | Linux amd64 |
 | Go | go1.25.5 |
 | SQLite | `modernc.org/sqlite`，WAL，`synchronous=NORMAL`，`MaxOpenConns(1)` |
@@ -68,6 +72,12 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkSchedulerTick'     -bench
 make bench-rotation
 # 等价（单批可能耗时数十秒，1x 是刻意的）
 go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCARotationScale' -benchtime=1x -count=3
+
+# 100 并发签发 + 100 张批量续期；一批算一次迭代，默认 -count=3
+make bench-issue
+# 等价
+go test ./internal/certrepo -run '^$' -bench 'BenchmarkConcurrentIssuance100' -benchtime=1x -count=3 -benchmem
+go test ./internal/renewal  -run '^$' -bench 'BenchmarkBatchRenewal100'      -benchtime=1x -count=3 -benchmem
 ```
 
 > `make bench` 的 certrepo 部分会同时运行 `BenchmarkValidateIssuedScale`
@@ -150,6 +160,51 @@ go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCARotationScale' -bench
 - 本地控制面吞吐上限约 **90–110 renewals/s**；继续加 worker 收益递减，建议
   `ProcessDue` 并发不超过 8–16。
 
+## 签发吞吐与批量续期（p22 复测）
+
+p22 新增两个面向发布和扩容检查的批量基准，均使用 `-benchtime=1x -count=3`，
+一次迭代就是一批 100 张证书：
+
+- `BenchmarkConcurrentIssuance100`：100 个 goroutine 同时签发新证书。每张执行
+  in-process 密钥/证书生成 → 校验 → AES-GCM 私钥封装 → 5 个文件与目录 `fsync` →
+  SQLite 插入证书/版本行。不含 ACME 网络、CA 等待和 DNS。
+- `BenchmarkBatchRenewal100`：准备 100 张已到期证书，逐张 `Schedule` 后由生产
+  `ProcessDue` 串行执行 100 条续期，覆盖调度、签发、落盘、版本切换和 renewal 历史。
+
+测试环境同上；共享磁盘在复测期间仍有抖动，以下优先看中位数和区间。
+
+### 签发与批量续期耗时
+
+| 场景 | 3 次批次耗时 | 中位数 | 单证书 | 吞吐 |
+|---|---|---:|---:|---:|
+| 100 并发签发 | 277.5 / 279.9 / 293.0 ms | 279.9 ms | 2.80 ms | 341–360 certs/s（中位 357.3/s） |
+| 100 张批量续期（串行 `ProcessDue`） | 5.29 / 5.51 / 8.84 s | 5.51 s | 55.1 ms | 18.2 renewals/s（区间 11.3–18.9/s） |
+
+结论：
+
+- **并发签发能重叠 fsync 等待**。100 路并发达到约 **357 certs/s**（另一次单轮验证
+  306.9 ms / 325.9 certs/s，量级一致），相比单次落盘约 48 ms（≈20/s）提升约 18 倍；
+  但仍受 SQLite 单写连接和磁盘队列限制，不能线性外推。
+  该数字只代表本地控制面，生产签发的上限仍是 ACME/CA 限流与 DNS 传播。
+- **批量续期按生产串行路径约 5.3–5.5 秒/100 张**（≈18/s），与本仓库既有
+  “16 并发续期 89–91/s”“单并发约 5 秒/100 张”一致。`ProcessDue` 当前逐条执行；
+  要缩短批次耗时，应增加受控 worker pool 或按批合并 fsync，而不是提高单库并发。
+- 3 次批量采样中出现 8.84 s 离群值，另一次单轮验证为 7.41 s，均符合共享磁盘 fsync
+  抖动的历史观察；容量评估应使用中位数并记录磁盘 p99，而不是单次均值。
+
+### 内存占用
+
+`-benchmem` 的 `B/op` 是一批 100 张的累计分配；峰值 RSS 用 `/usr/bin/time -v`
+直接运行编译后的测试二进制测得，包含 Go runtime、SQLite 和测试夹具，不是长期常驻内存。
+
+| 场景 | 每批累计分配 | 每证书累计分配 | allocs/批 | 峰值 RSS |
+|---|---:|---:|---:|---:|
+| 100 并发签发 | 5.74–6.42 MB | 57–64 KB | 89.7 k–90.7 k | 25.7 MB |
+| 100 张批量续期 | 6.66–6.71 MB | 66.6–67.1 KB | 127 k | 24.5 MB |
+
+两条批量路径的瞬时峰值都在 **25 MB 左右**，明显低于 50k 证书一次续期扫描的
+约 61 MB 分配；批量续期的主要成本仍是逐张 fsync，而不是堆内存。
+
 ## 调度扫描
 
 `BenchmarkSchedulerTick` 在稳态下（每证书已有 active renewal，`Schedule`
@@ -225,8 +280,9 @@ make bench-rotation   # = go test ./internal/drill -run '^$' \
 batching/durability 策略。若暂不改持久化语义，可复用现有 `ProcessDue` worker
 pool 以 8–16 并发重叠 fsync 等待（并发续期基准约 5×）。
 
-> 以上为串行轮换基准；生产 `ProcessDue` 已支持并发，真实批量吞吐应结合
-> 《多证书并发续期》一节和磁盘 fsync p99 一起评估。
+> 以上为串行轮换基准；生产 `ProcessDue` 当前逐条串行执行（p22 实测 100 张约
+> 5.3–5.5 s），如需并发需在调用层增加受控 worker pool。真实批量吞吐应结合
+> 《多证书并发续期》和《签发吞吐与批量续期》两节与磁盘 fsync p99 一起评估。
 
 ## 容量建议
 
@@ -243,8 +299,9 @@ pool 以 8–16 并发重叠 fsync 等待（并发续期基准约 5×）。
 
 1. **50k 以内保持单实例**。稳态续期速率比本地吞吐上限低 4 个数量级，
    真正的限制是 ACME/CA 限流与 DNS 传播，而不是本地持久化。
-2. **控制突发**。`ProcessDue` 每轮最多 100 条；16 并发下约 1 秒处理完，
-   单并发约 5 秒。默认行为足以平滑 CA 限流，无需再放大并发。
+2. **控制突发**。`ProcessDue` 每轮最多 100 条，当前逐条串行执行；p22 实测
+   100 张约 5.3–5.5 秒。若外部用 16 并发 worker pool 执行同一批续期，基准吞吐
+   约 1 秒/100 张。默认串行行为足以平滑 CA 限流，无需再放大并发。
 3. **磁盘优先**。续期落盘是 fsync 密集型。生产应使用 fsync p99 低的本地
    SSD；网络盘/高延迟云盘会把单次续期从几十毫秒推到数百毫秒。
 4. **监控扫描耗时与内存**。50k 证书一次扫描分配约 61 MB；若 Tick 超过
