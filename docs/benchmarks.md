@@ -128,6 +128,10 @@ go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCertRotationScale'    -
 > （100/500/1000 张的校验路径）；轮换基准单独放在 `make bench-rotation`，
 > 避免每次发布检查都触发 1000 张证书的 fsync 密集写入。
 
+> 日常只验证“能跑”用 `make ops-drill`（[`RUNBOOK.md` §6.7](RUNBOOK.md#67-演练-sop一键)）：
+> 它跑小规模的 `BenchmarkRotationStorm` smoke，不用于容量结论；容量数字仍以本页的
+> `make bench-storm` 中位数和区间为准。
+
 > `-run '^$'` 跳过普通测试，只跑 benchmark。基准会创建临时 SQLite 库和证书文件，
 > 建议在接近生产数据盘的本地 SSD 上执行，并避免与其他 I/O 密集任务并发。
 > 这些基准不进入 CI（绝对耗时依赖宿主磁盘），只用于容量评估和发布前的人工检查。
@@ -579,7 +583,6 @@ p26 在 p23 的受控并发与既有规模扫描基础上，把压力推到配�
   `Execute`，绕过 `ProcessDue` 的 100 条批次，因此吞吐高于真实调度路径。
   共享盘上单批仍有数秒级离群值（如 500 张 / 16 worker 的 6.73 s），容量评估应使用
   中位数和区间，不要按最好成绩承诺。
-=======
 ## P25 规模基准复跑（低延迟盘对照）
 
 > 同一 P25 周期的并发/轮换规模迭代（fsync P95 521.85 ms）见上节；本节是低延迟盘
