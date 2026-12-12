@@ -6,7 +6,7 @@
 - [`../../docs/MONITORING.md`](../../docs/MONITORING.md)：按故障场景组织的指标、查询、处置与测试矩阵；
 - 指标定义见 `internal/telemetry/telemetry.go`，HTTP 端点见 `internal/api`。
 
-> **当前状态**：`/metrics` 由 `serve` 的 API 和后台 ACME 订单/续期 worker 共同更新；未配置 `acme.cas` 时只暴露分发面指标，规则仍可安全加载。抓取地址需从容器可达（不要只绑定 `127.0.0.1`）。
+> **当前状态**：`/metrics` 由 `serve` 的 API 和后台 ACME 订单/续期 worker 共同更新；证书总数与调度扫描耗时由 `serve` 直接刷新，未配置 `acme.cas` 时也能产生。未配置 `acme.cas` 时只有分发/健康/容量指标，规则仍可安全加载。抓取地址需从容器可达（不要只绑定 `127.0.0.1`）。
 
 ## 1. 抓取 `/metrics`
 
@@ -62,6 +62,7 @@ curl -fsS http://127.0.0.1:8443/metrics | head
 |---|---|---|---|---|
 | `certwarden_certificate_expiry_seconds` | gauge | `domain` | 当前证书剩余秒数 | 待 `serve` 刷新 |
 | `certwarden_renewals_total` | counter | `result` | 续期尝试次数（`succeeded` / `failed`） | 是（续期调度器） |
+| `certwarden_scheduler_tick_seconds` | gauge | — | 最近一次续期扫描耗时（秒） | 是（续期调度器） |
 | `certwarden_orders_total` | counter | `status`、`challenge` | ACME 订单状态 | 待订单 worker 接线 |
 | `certwarden_acme_attempts_total` | counter | `ca`、`result` | 每次 CA 签发尝试（含重试/熔断） | 是（ACME 签发器） |
 | `certwarden_acme_fallbacks_total` | counter | `from`、`to` | 主 CA 到备用 CA 的切换 | 是（ACME 签发器） |
@@ -69,7 +70,7 @@ curl -fsS http://127.0.0.1:8443/metrics | head
 | `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 present 结果 | 待 DNS 接线 |
 | `certwarden_dns_present_seconds` | gauge | `provider`、`result` | 最近一次 DNS-01 耗时 | 待 DNS 接线 |
 | `certwarden_dashboard_publish_total` | counter | `result` | 看板发布结果 | 待看板接线 |
-| `certwarden_certificates_total` | gauge | `status` | 按生命周期统计的证书数 | 待 `serve` 刷新 |
+| `certwarden_certificates_total` | gauge | `status` | 按生命周期统计的证书数 | 是（`serve` 每分钟统计） |
 | `certwarden_agent_last_seen_seconds` | gauge | `agent` | agent 最后上报 Unix 时间 | 待分发 API 接线 |
 | `certwarden_health_checks_total` | counter | `status` | `/readyz` 聚合结果 | 待 `serve` 接线 |
 | `certwarden_http_requests_total` | counter | `method`、`code` | HTTP 请求数 | 是（API 中间件） |
@@ -115,6 +116,13 @@ warden-server drill --json | grep -E '"metrics"|"status"'
 | `CertwardenDistributionErrors` | L3 | critical | distribution | 10m 内分发 5xx | 数据库/密钥/磁盘 |
 | `CertwardenAgentStale` | L2 | warning | agent | agent 15m 未上报 | 节点网络/token |
 | `CertwardenDashboardPublishFailed` | L2 | warning | dashboard | 1h 内发布失败 | 看板目标路径/权限 |
+| `CertwardenCertificateInventoryLarge` | L1 | info | capacity | 活跃证书 >= 50000 持续 1h | [`RUNBOOK.md` §7](../../docs/RUNBOOK.md#7-容量与规模) |
+| `CertwardenCertificateInventoryShard` | L2 | warning | capacity | 活跃证书 >= 100000 持续 1h | [`RUNBOOK.md` §7](../../docs/RUNBOOK.md#7-容量与规模) |
+| `CertwardenSchedulerTickSlow` | L2 | warning | capacity | 扫描耗时 > 30s 持续 10m | [`RUNBOOK.md` §7](../../docs/RUNBOOK.md#7-容量与规模) |
+
+`scenario=capacity` 的三条容量告警独立于三级主线：它们只在规模或扫描耗时越线时提示，
+不参与证书到期/续期失败/服务不可用的抑制链，阈值来自 p20 容量基准，
+处置与复测命令见 [`../../docs/RUNBOOK.md` §7](../../docs/RUNBOOK.md#7-容量与规模)。
 
 告警只负责发现问题；证书到期、续期失败和恢复演练的处置步骤见 [`../../docs/DEPLOY.md`](../../docs/DEPLOY.md)。
 

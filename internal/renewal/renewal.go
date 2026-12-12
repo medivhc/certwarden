@@ -351,6 +351,12 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 	if s == nil || s.store == nil {
 		return errors.New("renewal: store is not configured")
 	}
+	started := time.Now()
+	defer func() {
+		if observer, ok := s.metrics.(interface{ ObserveSchedulerTick(time.Duration) }); ok {
+			observer.ObserveSchedulerTick(time.Since(started))
+		}
+	}()
 	if now.IsZero() {
 		now = s.now().UTC()
 	}

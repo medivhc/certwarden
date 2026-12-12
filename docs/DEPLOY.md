@@ -50,7 +50,8 @@ dashboard 发布等其余子系统仍按各自状态标记。第 5～7 章的备
 - 时间同步（chrony/systemd-timesyncd）必须正常，ACME、token 和证书有效期都依赖准确时间。
 - 磁盘建议启用 LUKS 或云盘加密；备份归档必须再加密后异地保存。
 - 证书规模、续期吞吐与磁盘 fsync 对容量的影响见 [`benchmarks.md`](benchmarks.md)；
-  50k 证书以内通常单实例足够，超过 100k 建议分片。
+  50k 证书以内通常单实例足够，超过 100k 建议分片。巡检、告警与升级前检查单见
+  [`RUNBOOK.md` §7](RUNBOOK.md#7-容量与规模)。
 
 ### 1.2 节点 agent
 
@@ -953,7 +954,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 make alert-selftest
 ```
 
-规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败。证书到期、续期失败、服务不可用三条主线均按 L1/L2/L3 三级升级；`make alert-selftest` 会校验三级矩阵、指标/标签契约和三种严重度的投递路径。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。
+规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败，以及活跃证书规模/续期扫描耗时的容量告警。证书到期、续期失败、服务不可用三条主线均按 L1/L2/L3 三级升级；容量告警使用独立的 `scenario=capacity`，不参与该抑制链。`make alert-selftest` 会校验三级矩阵、指标/标签契约和三种严重度的投递路径。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。容量阈值、复测命令与分片路径见 [`RUNBOOK.md` §7](RUNBOOK.md#7-容量与规模)。
 
 当前 `serve` 已提供注册/分发 API 和健康/指标端点，并在配置 `acme.cas` 后由真实订单/续期 worker 更新 ACME、续期与告警指标；dashboard 发布等其余业务指标仍随对应子系统接线生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
 

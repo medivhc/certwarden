@@ -295,6 +295,50 @@ groups:
           description: "agent {{ $labels.agent }} 最后上报时间已超过 15 分钟；检查节点网络、token 轮换和 agent 日志。"
           runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#12-节点-agent"
 
+  - name: certwarden-capacity
+    rules:
+      - alert: CertwardenCertificateInventoryLarge
+        expr: sum(certwarden_certificates_total{status="active"}) >= 50000
+        for: 1h
+        labels:
+          severity: info
+          tier: L1
+          scenario: capacity
+          service: certwarden
+          component: capacity
+        annotations:
+          summary: "certwarden 活跃证书达到 5 万张"
+          description: "当前活跃证书 {{ $value | humanize }} 张。p20 基准认为 50k 以内单实例仍可用，但应开始季度复测扫描耗时、内存和磁盘 fsync；超过 100k 前规划分片。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/RUNBOOK.md#7-容量与规模"
+
+      - alert: CertwardenCertificateInventoryShard
+        expr: sum(certwarden_certificates_total{status="active"}) >= 100000
+        for: 1h
+        labels:
+          severity: warning
+          tier: L2
+          scenario: capacity
+          service: certwarden
+          component: capacity
+        annotations:
+          summary: "certwarden 活跃证书达到 10 万张，需要分片"
+          description: "当前活跃证书 {{ $value | humanize }} 张。p20 基准建议 100k 时按证书 ID/租户分片到 2+ 实例，并避免继续提高单库并发；先按 RUNBOOK §7 复测扫描与磁盘。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/RUNBOOK.md#7-容量与规模"
+
+      - alert: CertwardenSchedulerTickSlow
+        expr: max_over_time(certwarden_scheduler_tick_seconds[10m]) > 30
+        for: 10m
+        labels:
+          severity: warning
+          tier: L2
+          scenario: capacity
+          service: certwarden
+          component: renewal
+        annotations:
+          summary: "certwarden 续期扫描单次超过 30 秒"
+          description: "最近 10 分钟扫描耗时峰值 {{ $value | humanizeDuration }}，已超过默认 5 分钟周期的 10%。检查证书规模、SQLite/WAL 和磁盘延迟；持续超标时按 RUNBOOK §7 分片或改为分批游标。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/RUNBOOK.md#7-容量与规模"
+
   - name: certwarden-dashboard
     rules:
       - alert: CertwardenDashboardPublishFailed

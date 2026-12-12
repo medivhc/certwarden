@@ -39,6 +39,9 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 | agent 分发 5xx | `certwarden_distribution_requests_total{code=~"5.."}` | `CertwardenDistributionErrors` | 数据库、master key、磁盘 |
 | agent 失联 | `certwarden_agent_last_seen_seconds` | `CertwardenAgentStale` | 节点网络、token 轮换、agent 日志 |
 | 看板发布失败 | `certwarden_dashboard_publish_total{result=~"error\|failed"}` | `CertwardenDashboardPublishFailed` | 目标路径、权限、模板 |
+| 证书规模达到 5 万 | `certwarden_certificates_total{status="active"}` | `CertwardenCertificateInventoryLarge` | 按 RUNBOOK §7 复测扫描/磁盘并规划分片 |
+| 证书规模达到 10 万 | 同上 | `CertwardenCertificateInventoryShard` | 必须按证书 ID/租户分片到 2+ 实例 |
+| 续期扫描变慢 | `certwarden_scheduler_tick_seconds` | `CertwardenSchedulerTickSlow` | 证书规模、SQLite/WAL、磁盘 fsync 延迟 |
 
 ### 1.1 三级告警升级
 
@@ -56,12 +59,28 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 并强制三条主线都具备 L1/L2/L3。修改阈值或标签时同步更新本文档和
 `deploy/prometheus/README.md`。
 
+### 1.2 容量告警
+
+容量告警使用独立的 `scenario=capacity`，不参与上面三条主线的升级/抑制关系：
+
+| 告警 | 条件 | 含义与动作 |
+|---|---|---|
+| `CertwardenCertificateInventoryLarge` | `certwarden_certificates_total{status="active"} >= 50000` 持续 1h | 进入容量观察：季度复测 Tick/内存/fsync，准备 100k 前分片 |
+| `CertwardenCertificateInventoryShard` | 同上 `>= 100000` 持续 1h | p20 基准建议必须按证书 ID/租户分片到 2+ 实例 |
+| `CertwardenSchedulerTickSlow` | `max_over_time(certwarden_scheduler_tick_seconds[10m]) > 30` 持续 10m | 扫描超过默认 5m 周期的 10%；查 SQLite/WAL、磁盘延迟与证书规模 |
+
+阈值来自 p20 基准的容量建议：50k 以内单实例、100k 建议分片、Tick 超过扫描周期
+10%（默认 30s）需要优化。完整的复测命令、磁盘估算和分片处置见
+[`RUNBOOK.md`](RUNBOOK.md) §7。`certwarden_scheduler_tick_seconds` 由 `serve`
+的续期调度器在每次扫描后更新；`certwarden_certificates_total` 由 `serve` 每分钟
+从 SQLite 统计一次。
+
 指标与告警的字段契约由测试锁定：
 
 - `TestTelemetryMatchesRuleSchema`：`/metrics` 实际暴露的指标名、标签必须与规则契约一致；
 - `TestAlertRulesReferenceKnownMetricsAndLabels`：规则不能引用不存在的指标或标签；
 - `TestAlertRuleMetadataAndRunbooks`：告警名/组名唯一，`runbook_url` 指向的文档与标题必须真实存在；
-- `TestREADMEAlertTableCoversEveryRule`：运维文档表格与规则文件双向一致。
+- `TestREADMEScenarioDocCoversEveryRule`：`deploy/prometheus/README.md` 与本文档必须覆盖每条规则。
 
 ## 2. 常用排查查询
 
@@ -90,6 +109,16 @@ sum(rate(certwarden_http_requests_total{code=~"5.."}[5m]))
 
 # readiness 结果变化
 increase(certwarden_health_checks_total{status="not_ready"}[10m])
+
+# 活跃证书规模与生命周期分布
+sum by (status) (certwarden_certificates_total)
+
+# 续期扫描最近一次耗时与 1 小时峰值
+certwarden_scheduler_tick_seconds
+max_over_time(certwarden_scheduler_tick_seconds[1h])
+
+# 扫描耗时是否超过默认 5 分钟周期的 10%（30 秒）
+max_over_time(certwarden_scheduler_tick_seconds[10m]) > 30
 ```
 
 注意：`certwarden_renewals_total` 只按 `result` 分标签，**不包含证书 ID**。
@@ -265,8 +294,10 @@ L1/L2/L3 矩阵与 `tier`/`severity` 映射；`deploy/tests/alert-selftest.sh` �
 
 ## 7. 已知限制
 
-- `serve` 已提供注册/分发与健康指标，但订单、DNS、看板、证书总数等指标尚未全部由生产调度器产生；
-  规则可以安全加载，待对应子系统接线后自动生效。
+- `serve` 已提供注册/分发/健康、证书总数（每分钟统计）与调度扫描耗时指标；订单、DNS、
+  看板等指标尚未全部由生产调度器产生，规则可以安全加载，待对应子系统接线后自动生效。
+- `certwarden_certificate_expiry_seconds` 仍主要来自 `drill`/续期相关路径，`serve` 尚未按
+  证书逐条刷新；到期告警的覆盖范围以实际暴露的 `domain` 序列为准。
 - `certwarden_http_request_duration_seconds` 是**最近一次**请求的 gauge，不是直方图；
   延迟分位数需要后续引入 histogram。
 - 服务端 webhook 只覆盖续期失败；备份年龄、恢复演练结果等运维信号目前依赖

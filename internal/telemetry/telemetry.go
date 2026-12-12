@@ -171,6 +171,14 @@ func (m *Metrics) ObserveRenewal(result string) {
 		metricCounter, map[string]string{"result": result}, 1)
 }
 
+// ObserveSchedulerTick records how long the renewal scheduler's scan phase
+// took. It is a gauge because the alert only cares about the latest scan; the
+// p20 capacity guidance uses a 30s threshold (10% of the default 5m cadence).
+func (m *Metrics) ObserveSchedulerTick(d time.Duration) {
+	m.set("certwarden_scheduler_tick_seconds", "Duration of the last renewal scheduler scan in seconds.",
+		metricGauge, nil, d.Seconds())
+}
+
 // ObserveOrder records an order state transition.
 func (m *Metrics) ObserveOrder(status, challenge string) {
 	m.add("certwarden_orders_total", "ACME orders by status and challenge type.",

@@ -257,6 +257,11 @@ pool 以 8–16 并发重叠 fsync 等待（并发续期基准约 5×）。
 6. **扩展路径**。超过 100k 证书时，优先按 `cert_` 前缀/租户分片到多个
    独立实例（各自 SQLite），而不是提高单库并发；这与当前单写连接模型一致。
 
+容量巡检、升级前检查单和分片处置见 [`RUNBOOK.md` §7](RUNBOOK.md#7-容量与规模)；
+`certwarden_certificates_total` 与 `certwarden_scheduler_tick_seconds` 的告警阈值见
+[`MONITORING.md` §1.2](MONITORING.md#12-容量告警)。复测命令为 `make bench BENCH_COUNT=3`
+和 `make bench-rotation`，应在空闲机器上比较中位数。
+
 ## 已知偏差
 
 - in-process issuer 省去了 ACME 账户、订单轮询、CA 签名、DNS-01 传播与网络

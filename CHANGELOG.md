@@ -13,6 +13,13 @@
 - admin API 现在把成功的 agent/order/certificate 写操作追加到 SQLite `audit_log`
   （actor、action、target、detail、request id），新增 `GET /v1/admin/audit` 与
   `warden-server audit`（支持时间窗口、动作/actor/target 过滤和 `--json`）。
+- 容量监控与运维入口：`serve` 每分钟从 SQLite 刷新 `certwarden_certificates_total{status}`，
+  续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`；新增
+  `CertwardenCertificateInventoryLarge`（50k）、`CertwardenCertificateInventoryShard`（100k）
+  和 `CertwardenSchedulerTickSlow`（>30s）三条 `scenario=capacity` 告警。
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md) 新增“容量与规模”章节：p20 容量基线、巡检查询、
+  升级/扩容前检查单、分片路径和基准复测命令；[`docs/benchmarks.md`](docs/benchmarks.md)、
+  [`docs/DEPLOY.md`](docs/DEPLOY.md)、[`docs/FAQ.md`](docs/FAQ.md) 与告警文档同步交叉链接。
 - `serve` 接入真实 ACME：配置 `acme.cas` 后启动时注册账户、运行订单 worker 与续期调度，
   自动处理签发、版本化入库、失败重试和告警/trace 事件；未配置 `acme.cas` 时保持纯分发模式。
 - 新增 SQLite 持久化 ACME 账户（私钥经 master key 加密，落盘为 `data/acme/accounts/*.key`）。
@@ -47,6 +54,8 @@
 
 ### Changed
 
+- 监控契约扩展到 `certwarden_scheduler_tick_seconds`；`deploy/prometheus/README.md` 标注
+  `certwarden_certificates_total` 已由 `serve` 自动刷新，并补充容量告警清单与处置链接。
 - 修正监控 compose/prometheus 样例的监听地址说明：容器内抓取要求 certwarden 监听可达地址
   （如 `0.0.0.0:8443`），只绑定 `127.0.0.1` 时 `host.docker.internal` 无法访问。
 - 示例配置与 DEPLOY/QUICKSTART/RUNBOOK/CLI 文档同步真实 ACME、HTTP-01 与 DNS provider 用法。
