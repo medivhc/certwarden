@@ -86,7 +86,7 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 		EncryptBundles: cfg.Distribution.EncryptBundles,
 	})
 	metrics := telemetry.NewMetrics()
-	notifier, err := cfg.Alerts.Webhook()
+	notifier, err := cfg.Alerts.Notifier()
 	if err != nil {
 		return err
 	}

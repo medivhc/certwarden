@@ -1,0 +1,229 @@
+# 告警与通知
+
+本文说明 certwarden 服务端的到期分级告警规则、通知渠道抽象和运维自检方法。
+Prometheus/Alertmanager 侧的指标告警见 [`MONITORING.md`](MONITORING.md)，两者是独立通道，生产环境建议同时启用。
+
+## 1. 组成
+
+```
+server.yaml
+  └─ alerts
+       ├─ rules_file / rules   → 到期前 N 天分级规则（落盘 YAML）
+       ├─ webhook_url          → Webhook 渠道（JSON POST）
+       └─ smtp                 → SMTP 渠道（纯文本邮件）
+```
+
+一次事件会扇出到所有已启用渠道。任一渠道失败只记录日志并继续投递其他渠道，不会阻塞续期、ACME 或 HTTP 请求。
+
+## 2. 到期分级规则
+
+### 2.1 默认规则
+
+未配置 `rules_file` 或 `rules` 时使用内置阶梯：
+
+| 规则 | `days_before` | `severity` |
+|---|---|---|
+| `expiring-30d` | 30 | `info` |
+| `expiring-14d` | 14 | `warning` |
+| `expiring-7d` | 7 | `critical` |
+| `expiring-1d` | 1 | `critical` |
+
+### 2.2 规则文件格式
+
+推荐把规则作为受版本管理的 YAML 落盘，并在 `server.yaml` 中引用：
+
+```yaml
+# /etc/certwarden/alert-rules.yaml
+rules:
+  - name: expiring-30d
+    days_before: 30
+    severity: info
+  - name: expiring-14d
+    days_before: 14
+    severity: warning
+  - name: expiring-7d
+    days_before: 7
+    severity: critical
+  - name: expiring-1d
+    days_before: 1
+    severity: critical
+```
+
+```yaml
+# /etc/certwarden/server.yaml
+alerts:
+  rules_file: /etc/certwarden/alert-rules.yaml
+```
+
+约束：
+
+- `name` 必填且全局唯一；
+- `days_before` 必须是非负整数，且同一阶梯内不能重复；
+- `severity` 只能是 `info`、`warning`、`critical`；
+- `rules_file` 与内联 `rules` 互斥，避免文件被旧的内联值静默覆盖；
+- 空规则列表无效；需要关闭到期告警时不要配置任何通知渠道，或保留默认规则但不配置渠道。
+
+仓库内示例：[`deploy/examples/alert-rules.yaml`](../deploy/examples/alert-rules.yaml)。
+
+### 2.3 匹配语义
+
+调度器每轮扫描 `max(days_before)` 天内的活跃证书，按剩余时间向上取整计算 `days_left`，然后选择**最紧急**的匹配规则（即 `days_before` 最小的规则）：
+
+| 剩余时间 | 命中规则 | 事件严重度 |
+|---|---|---|
+| `<= 30d` 且 `> 14d` | `expiring-30d` | `info` |
+| `<= 14d` 且 `> 7d` | `expiring-14d` | `warning` |
+| `<= 7d` 且 `> 1d` | `expiring-7d` | `critical` |
+| `<= 1d` | `expiring-1d` | `critical` |
+
+同一证书只在**首次命中某条规则**时发送一次；跨到更紧急的规则会再次发送，实现升级提醒。状态保存在进程内存中：
+
+- 服务重启后每个证书可能重新发送一次当前规则告警，这是有意的兜底；
+- 证书续期成功或移出最宽窗口后，状态自动清理；
+- 已发送记录不会写入数据库，避免把告警状态和证书生命周期耦合。
+
+事件类型固定为 `certificate.expiring`，payload 中的 `rule` 字段给出命中的规则名。
+
+## 3. 配置参考
+
+```yaml
+alerts:
+  # Webhook 渠道；留空关闭。
+  webhook_url: "https://ntfy.example.com/certwarden"
+  headers:
+    Authorization: "Bearer <topic-token>"
+
+  # 规则来源：二选一。都留空则使用内置默认阶梯。
+  rules_file: /etc/certwarden/alert-rules.yaml
+  rules: []
+
+  # Webhook 去重与投递参数。
+  min_interval: "1h"
+  timeout: "10s"
+  max_retries: 3
+  queue_size: 128
+
+  # SMTP 渠道；enabled 为 true 时必须提供 host/from/to。
+  smtp:
+    enabled: true
+    host: "smtp.example.com"
+    port: 587
+    username: "certwarden"
+    password_file: /run/secrets/smtp-password
+    # password_env: CERTWARDEN_SMTP_PASSWORD
+    from: "certwarden@example.com"
+    to:
+      - "oncall@example.com"
+    tls: "starttls"          # starttls | implicit | none
+    subject_prefix: "[certwarden] "
+    timeout: "10s"
+    queue_size: 128
+```
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `webhook_url` | 空 | 留空关闭 Webhook；必须是 `http(s)://` |
+| `rules_file` | 空 | 规则 YAML 路径；与 `rules` 互斥 |
+| `rules` | 空 | 内联规则，适合测试；生产建议用文件 |
+| `min_interval` | `1h` | Webhook 同一 `type + certificate_id` 的去重窗口；`0` 关闭 |
+| `timeout` | `10s` | Webhook 单次 HTTP 或 SMTP 单次投递超时 |
+| `max_retries` | `3` | Webhook 首次失败后的额外重试次数，指数退避，单次上限 30s |
+| `queue_size` | `128` | Webhook 内存队列上限 |
+| `headers` | 空 | Webhook 静态请求头 |
+| `smtp.enabled` | `false` | 必须显式为 `true` 才启用 SMTP |
+| `smtp.port` | 按 TLS 推导 | `starttls`→587，`implicit`→465，`none`→25 |
+| `smtp.password_file` / `smtp.password_env` | 空 | 密码来源，二者互斥；禁止在 YAML 内写明文密码 |
+| `smtp.tls` | `starttls` | `starttls`、`implicit`（SMTPS）、`none`（仅限本机测试） |
+| `smtp.queue_size` | `128` | SMTP 异步队列上限 |
+
+`server.yaml` 中的 `password_file`、`password_env` 和 `webhook_url` 在 `MarshalServer`/诊断输出中会被脱敏。
+
+## 4. 渠道行为
+
+### 4.1 Webhook
+
+- 异步、非阻塞：续期路径只入队；
+- 队列满返回 `ErrQueueFull`，记录 warning，不阻塞调用方；
+- 2xx 视为成功，其他状态码触发重试；
+- 同一 `type + certificate_id` 在 `min_interval` 内去重；
+- 请求体是单个 JSON 对象，`Content-Type: application/json`。
+
+### 4.2 SMTP
+
+- 同步实现 + 异步队列包装，网络抖动不会卡住续期；
+- 支持 STARTTLS（默认）、隐式 TLS 和明文（仅本机测试）；
+- 纯文本 UTF-8 邮件，主题为 `subject_prefix + title`；
+- 使用 `smtp.PlainAuth`，仅在提供 `username` 时启用；
+- 密码只从文件或环境变量读取，并在读取后去掉行尾换行。
+
+### 4.3 Fan-out
+
+同时配置 Webhook 和 SMTP 时，两个渠道各自拥有独立队列。某个渠道失败不会影响另一个；`Fanout.Notify` 会聚合错误供日志记录，但不会把错误传播回续期主流程。
+
+## 5. Payload
+
+Webhook JSON 与邮件正文共享同一事件模型：
+
+```json
+{
+  "schema": "certwarden.alert/v1",
+  "type": "certificate.expiring",
+  "severity": "warning",
+  "title": "certificate expiring in 14 days: example.com",
+  "message": "certificate example.com (cert_...) has 14 day(s) left and matched rule expiring-14d",
+  "sent_at": "2026-12-12T01:02:03Z",
+  "certificate_id": "cert_0123456789abcdefghij",
+  "primary_domain": "example.com",
+  "rule": "expiring-14d",
+  "not_after": "2026-12-26T00:00:00Z",
+  "days_left": 14
+}
+```
+
+续期失败事件（`renewal.failed`）额外包含 `renewal_id`、`trigger` 和截断后的 `error`。payload 只包含证书元数据和错误摘要，不包含私钥、token 或 DNS 凭据。
+
+## 6. 自检
+
+```bash
+# 只打印到期告警 payload，不发请求
+warden-server alert-test --dry-run --scenario expiry --domain drill.example
+
+# 查看全部场景
+warden-server alert-test --list-scenarios
+
+# 验证 Webhook 连通性
+warden-server alert-test --url https://ntfy.example.com/certwarden \
+  --header 'Authorization: Bearer tk_...' --scenario expiry
+
+# 验证续期失败场景
+warden-server alert-test --url https://ntfy.example.com/certwarden \
+  --scenario ca-disconnect --days-left 5
+```
+
+`alert-test` 同步投递，失败会返回非零，适合上线前和修改接收端后验证。规则解析、匹配和渠道扇出由单元测试覆盖：
+
+```bash
+go test ./internal/alerts ./internal/config ./internal/renewal
+```
+
+## 7. 排查
+
+| 现象 | 检查 |
+|---|---|
+| 完全收不到 | 是否配置了任一渠道；`rules_file` 是否可读；启动日志是否报配置错误 |
+| 只收到一次到期告警 | 这是预期行为；同一规则只发一次，跨到更紧急规则才会再发 |
+| 服务重启后重复收到 | 进程内状态丢失，属于兜底设计；如需严格一次投递请用外部告警系统 |
+| Webhook 401/403 | `headers` 中的 token 和接收端权限 |
+| Webhook 429/5xx | 接收端限流；检查 `max_retries`、`timeout` 和队列日志 |
+| SMTP 认证失败 | `username`、密码文件/环境变量、TLS 模式与服务端端口是否匹配 |
+| SMTP `STARTTLS` 报错 | 服务端未广告 STARTTLS；改用 `implicit` 或修正端口 |
+| 告警风暴 | 调大 `min_interval`，检查规则阶梯是否过密 |
+| 队列满 | 优先修复接收端；日志包含 `alerts: channel delivery failed` |
+
+## 8. 安全注意
+
+- 不要把 SMTP 密码写进 `server.yaml`；使用 `password_file`（建议 `0600`）或 `password_env`；
+- `password_file` 应与服务运行用户可读、其他用户不可读；
+- Webhook 接收端应使用 HTTPS 和独立 token；
+- `smtp.tls: none` 只用于本机或隔离测试网络；
+- 告警内容不包含私钥和凭据，但仍可能包含域名和内部错误信息，接收端权限需按最小化原则配置。

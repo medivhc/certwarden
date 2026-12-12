@@ -84,12 +84,31 @@ dashboard:
     mode: "dir"
     dir: "/var/lib/certwarden/dashboard"
 
-# Leave webhook_url empty to disable alerts. The payload is documented in
-# docs/DEPLOY.md and internal/alerts.
+# Leave both channels disabled to turn alerting off. The payload contract and
+# the expiry rule ladder are documented in docs/alerting.md.
 alerts:
   webhook_url: ""
+  # Optional reviewed rule ladder. When omitted, the built-in 30/14/7/1 day
+  # defaults apply. Inline rules are supported for tests; production should
+  # use a file so changes are versioned.
+  rules_file: ""
+  rules: []
   min_interval: "1h"
   timeout: "10s"
   max_retries: 3
   queue_size: 128
   headers: {}
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    username: ""
+    # The password is read from a file or environment variable, never inline.
+    password_file: ""
+    password_env: ""
+    from: "certwarden@example.com"
+    to: []
+    tls: "starttls"
+    subject_prefix: "[certwarden] "
+    timeout: "10s"
+    queue_size: 128

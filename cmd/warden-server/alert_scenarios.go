@@ -11,8 +11,8 @@ import (
 
 // alertScenario is a named synthetic event used by `alert-test` to exercise
 // receiver formatting for the faults covered by docs/RUNBOOK.md. Production
-// currently emits only alerts.EventRenewalFailed; the scenario preset fills in
-// the human-readable metadata operators will see for each drill.
+// emits renewal failures and tiered expiry warnings; the scenario preset fills
+// in the human-readable metadata operators will see for each drill.
 type alertScenario struct {
 	Name        string
 	Description string
@@ -22,6 +22,7 @@ type alertScenario struct {
 	Message     string
 	Error       string
 	Trigger     string
+	Rule        string
 	DaysLeft    int // negative omits days_left from the payload
 }
 
@@ -32,6 +33,7 @@ const (
 
 var alertScenarioOrder = []string{
 	"renewal",
+	"expiry",
 	"ca-disconnect",
 	"disk-full",
 	"clock-skew",
@@ -39,6 +41,17 @@ var alertScenarioOrder = []string{
 }
 
 var alertScenarios = map[string]alertScenario{
+	"expiry": {
+		Name:        "expiry",
+		Description: "tiered expiry warning produced by the alert rule ladder",
+		Type:        alerts.EventExpiryWarning,
+		Severity:    alerts.SeverityWarning,
+		Title:       "certificate expiring in 14 days: example.com",
+		Message:     "certificate example.com has 14 day(s) left and matched rule expiring-14d",
+		Trigger:     "scheduler",
+		Rule:        "expiring-14d",
+		DaysLeft:    14,
+	},
 	"renewal": {
 		Name:        "renewal",
 		Description: "generic renewal failure for connectivity checks",
@@ -140,6 +153,7 @@ func (s alertScenario) event(now time.Time, domain, certID, renewalID string) al
 		PrimaryDomain: domain,
 		RenewalID:     renewalID,
 		Trigger:       s.Trigger,
+		Rule:          s.Rule,
 		Error:         s.Error,
 	}
 	if event.Title == "" {

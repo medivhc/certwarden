@@ -310,7 +310,7 @@ func (c *ServerConfig) Validate() error {
 			return fmt.Errorf("dashboard.publish.mode %q is not supported", c.Dashboard.Publish.Mode)
 		}
 	}
-	if _, err := c.Alerts.Webhook(); err != nil {
+	if err := c.Alerts.Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -445,6 +445,12 @@ func (c ServerConfig) Redact() ServerConfig {
 	out.DNS.Providers = providers
 	if out.Alerts.WebhookURL != "" {
 		out.Alerts.WebhookURL = "***"
+	}
+	if out.Alerts.SMTP.PasswordFile != "" {
+		out.Alerts.SMTP.PasswordFile = "***"
+	}
+	if out.Alerts.SMTP.PasswordEnv != "" {
+		out.Alerts.SMTP.PasswordEnv = "***"
 	}
 	return out
 }

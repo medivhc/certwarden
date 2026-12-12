@@ -28,6 +28,9 @@ const (
 	// EventRenewalFailed is emitted when a scheduled renewal exhausts an
 	// attempt and is marked failed.
 	EventRenewalFailed = "renewal.failed"
+	// EventExpiryWarning is emitted when a certificate crosses an expiry rule
+	// threshold configured in the alert rule ladder.
+	EventExpiryWarning = "certificate.expiring"
 )
 
 // Errors returned by the webhook notifier.
@@ -51,6 +54,7 @@ type Event struct {
 	PrimaryDomain string     `json:"primary_domain,omitempty"`
 	RenewalID     string     `json:"renewal_id,omitempty"`
 	Trigger       string     `json:"trigger,omitempty"`
+	Rule          string     `json:"rule,omitempty"`
 	Error         string     `json:"error,omitempty"`
 	NotAfter      *time.Time `json:"not_after,omitempty"`
 	DaysLeft      *int       `json:"days_left,omitempty"`

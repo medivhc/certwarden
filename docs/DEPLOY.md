@@ -747,6 +747,8 @@ sudo systemctl start certwarden-server
 
 ## 5. 续期失败告警
 
+> 到期分级规则、SMTP 渠道和完整配置参考见 [`alerting.md`](alerting.md)。本章保留 Webhook 的部署与排查要点。
+
 ### 5.1 配置
 
 ```yaml
