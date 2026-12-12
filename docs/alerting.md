@@ -259,6 +259,31 @@ warden-server alert-test --url https://ntfy.example.com/certwarden \
 go test ./internal/alerts ./internal/config ./internal/renewal
 ```
 
+### 7.1 Prometheus 续期异常与巡检联动
+
+服务端 webhook/SMTP 只在“已经到期”或“续期失败”时推送；如果调度器完全不尝试续期，或重试
+循环把尝试量放大，这两类异常不会产生续期失败事件。Prometheus 规则补充了对应信号，详见
+[`MONITORING.md`](MONITORING.md) §1 与 [`deploy/prometheus/README.md`](../deploy/prometheus/README.md)：
+
+| 告警 | 信号 | 处置 |
+|---|---|---|
+| `CertwardenRenewalStalled` | 有证书剩余 < 7 天，但 24h 内 `certwarden_renewals_total` 没有任何增量 | 检查 `serve` 是否停摆、续期任务是否卡住、扫描窗口是否触发 |
+| `CertwardenRenewalStorm` | 10m 内续期尝试 > 20 次且超过活跃证书数的 10% | 检查失败重试、重复调度和 CA rate limit，避免放大限流 |
+
+上线或故障恢复后，用只读巡检命令对齐服务端数据与告警结论：
+
+```bash
+# 数据库、到期分级、续期异常、agent 失联、磁盘
+sudo warden-server check --data-dir /var/lib/certwarden
+
+# 与 Prometheus 相同的 14d/3d 窗口；发布冻结前可收紧
+sudo warden-server check --warn-days 30 --critical-days 7 --json
+```
+
+`check` 不需要 master key 或运行中的 `serve`，[FAIL] 退出非零、[WARN] 仅提示；完整 flag、
+JSON 字段和阈值见 [`CLI.md`](CLI.md) §11。它不替代 Prometheus：`check` 是某个时间点的本地
+快照，Prometheus 负责持续计算和路由告警。
+
 ## 8. 排查
 
 | 现象 | 检查 |

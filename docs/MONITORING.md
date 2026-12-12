@@ -32,6 +32,8 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 | 近期失败但当前无新增 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailureRecent` | 确认恢复状态、观察下个窗口 |
 | 单次续期失败 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailure` | 服务日志 `renewal_id`、webhook payload |
 | 6 小时内多次失败 | 同上 | `CertwardenRenewalFailureRepeated` | ACME 账户、DNS provider、出站网络、rate limit |
+| 有临期证书但 24h 无续期尝试 | `certwarden_certificate_expiry_seconds`、`certwarden_renewals_total` | `CertwardenRenewalStalled` | 调度器是否停摆、续期任务是否卡住（`RUNBOOK.md` §4） |
+| 续期尝试异常放大 | `certwarden_renewals_total`、`certwarden_certificates_total{status="active"}` | `CertwardenRenewalStorm` | 重试风暴、重复调度、CA rate limit（`RUNBOOK.md` §6.4） |
 | ACME 订单失败 | `certwarden_orders_total{status=~"invalid\|failed\|error"}` | `CertwardenOrderFailures` | 订单状态、CA 响应、challenge 类型 |
 | 正在使用备用 CA | `certwarden_acme_fallbacks_total{from,to}` | `CertwardenACMFallback` | 主 CA 状态、出站网络、rate limit |
 | CA 被熔断跳过 | `certwarden_acme_attempts_total{result="circuit_open"}` | `CertwardenACMECircuitOpen` | 主 CA 恢复情况、`acme.failover` 阈值/冷却 |
@@ -52,8 +54,13 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 | 主线 (`scenario`) | L1 / info | L2 / warning | L3 / critical |
 |---|---|---|---|
 | `certificate-expiry` | `CertwardenCertificateExpiringInfo`（14–30 天） | `CertwardenCertificateExpiringSoon`（3–14 天） | `CertwardenCertificateExpiryCritical`（< 3 天/已过期） |
-| `renewal-failure` | `CertwardenRenewalFailureRecent`（6h 内失败、1h 内无新增） | `CertwardenRenewalFailure`（1h 内失败且 6h 内 < 3 次） | `CertwardenRenewalFailureRepeated`（6h 内 ≥ 3 次） |
+| `renewal-failure` | `CertwardenRenewalFailureRecent`（6h 内失败、1h 内无新增） | `CertwardenRenewalFailure`（1h 内失败且 6h 内 < 3 次）/`CertwardenRenewalStorm`（10m 内尝试量异常放大） | `CertwardenRenewalFailureRepeated`（6h 内 ≥ 3 次）/`CertwardenRenewalStalled`（临期证书但 24h 无尝试） |
 | `service-unavailable` | `CertwardenServiceDegraded`（5xx 1%–5%） | `CertwardenHTTP5xxRatio`（5xx > 5%）/`CertwardenMetricsAbsent` | `CertwardenServerDown`/`CertwardenReadinessFailing` |
+
+`CertwardenRenewalStalled` 与 `CertwardenRenewalStorm` 覆盖“续期没有失败、但行为异常”的情况：
+前者看调度器是否完全不尝试续期，后者看重试/重复调度是否放大尝试量。它们仍归属
+`scenario=renewal-failure`，与失败计数共享升级和抑制链，因此一次续期事故不会同时产生
+失败告警和异常告警两条独立的主线。
 
 `TestAlertTierMatrix` 会强制每条规则都有合法的 `tier`、`tier` 与 `severity` 匹配，
 并强制三条主线都具备 L1/L2/L3。修改阈值或标签时同步更新本文档和
@@ -90,6 +97,14 @@ topk(10, certwarden_certificate_expiry_seconds / 86400)
 
 # 最近 1 小时续期结果
 sum by (result) (increase(certwarden_renewals_total[1h]))
+
+# 续期是否停摆：临期证书数 + 24h 内续期尝试数
+count(certwarden_certificate_expiry_seconds < 7 * 24 * 3600)
+sum(increase(certwarden_renewals_total[24h]))
+
+# 续期尝试是否异常放大（10m 尝试数 / 活跃证书数）
+sum(increase(certwarden_renewals_total[10m]))
+  / clamp_min(sum(certwarden_certificates_total{status="active"}), 1)
 
 # 最近 1 小时失败订单（按 challenge 分）
 sum by (status, challenge) (increase(certwarden_orders_total{status=~"invalid|failed|error"}[1h]))

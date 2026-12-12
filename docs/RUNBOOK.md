@@ -52,6 +52,9 @@ sudo deploy/install.sh rollback --to v1.2.2-<sha256前12位>
 # 安装资产 + 数据层
 sudo deploy/install.sh doctor
 
+# 巡检第一屏：数据库、到期分级、续期异常、agent 失联、磁盘
+sudo warden-server check --data-dir /var/lib/certwarden
+
 # 数据库/证书/私钥/链/有效期
 sudo warden-server verify \
   --data-dir /var/lib/certwarden \
@@ -61,9 +64,14 @@ sudo warden-server verify \
 ls -lh /var/backups/certwarden | tail
 ```
 
+`check` 是只读的 on-call 巡检：不要求 master key 或运行中的 `serve`，[FAIL] 退出非零，
+[WARN] 仅提示。它使用与 Prometheus 规则一致的 14 天/3 天到期窗口和 15 分钟 agent 失联窗口；
+需要机器可读输出时加 `--json`，发布冻结前可用 `--warn-days 30 --critical-days 7` 收紧阈值。
+完整 flag 与 JSON 结构见 [`CLI.md`](CLI.md) §11。
+
 建议频率：
 
-- 每日：备份 timer 成功、`doctor` 无 FAIL、磁盘余量；
+- 每日：备份 timer 成功、`check` 无 FAIL、`doctor` 无 FAIL、磁盘余量；
 - 每周：`verify`、`/metrics` 关键序列、续期失败/到期告警、活跃证书规模与扫描耗时（§7）；
 - 每季度：真实备份的 `restore-drill`、发布包升级/回滚演练、容量基准复测（§7）。
 
@@ -535,6 +543,9 @@ go test ./internal/alerts \
 ### 7.1 巡检与告警对照
 
 ```bash
+# 本地巡检快照（到期分级、续期失败、agent 失联、磁盘）
+sudo warden-server check --data-dir /var/lib/certwarden
+
 # 当前活跃证书规模（>=50k 触发 L1，>=100k 触发 L2）
 curl -fsS http://127.0.0.1:8443/metrics | grep 'certwarden_certificates_total'
 
@@ -563,7 +574,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 - [ ] `certwarden_scheduler_tick_seconds` 基线 < 30 秒；升级后对比同规模下的峰值。
 - [ ] 数据盘为本地 SSD，`df -h` 与 inode 余量满足“证书数据 + SQLite/WAL + 备份 ×2”。
 - [ ] 备份 timer 与最新 `restore-drill` 成功，恢复临时空间充足。
-- [ ] `doctor`、`verify` 无 FAIL；Prometheus 已抓取 `certwarden_certificates_total` 与
+- [ ] `doctor`、`check`、`verify` 无 FAIL；Prometheus 已抓取 `certwarden_certificates_total` 与
       `certwarden_scheduler_tick_seconds`，容量告警能实际触发。
 - [ ] 扩容或分片在 staging 用接近生产的证书规模验证过扫描耗时与续期吞吐。
 

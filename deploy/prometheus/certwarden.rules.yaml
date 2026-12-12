@@ -207,6 +207,57 @@ groups:
           description: "6 小时内至少 3 次续期失败，可能影响多张证书。检查 ACME 账户、DNS provider、出站网络和 rate limit。"
           runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/DEPLOY.md#55-告警排查"
 
+      # Renewal anomaly: certificates are close to expiry but the scheduler is
+      # not even attempting renewals. This catches a stopped or wedged worker
+      # that the failure counters cannot see. `absent(...) or ...` covers both a
+      # process that restarted without any renewal samples and a metric series
+      # that exists but has not moved in the window.
+      - alert: CertwardenRenewalStalled
+        expr: |
+          count(certwarden_certificate_expiry_seconds < 7 * 24 * 3600) > 0
+          and on()
+          (
+            absent(certwarden_renewals_total)
+              or
+            sum(increase(certwarden_renewals_total[24h])) < 1
+          )
+        for: 30m
+        labels:
+          severity: critical
+          tier: L3
+          scenario: renewal-failure
+          service: certwarden
+          component: renewal
+        annotations:
+          summary: "certwarden 有临期证书但 24 小时没有续期尝试"
+          description: "至少 1 张证书剩余不足 7 天，但过去 24 小时没有任何续期尝试。调度器可能停摆、任务队列卡住或扫描窗口未触发；检查 serve 日志、scheduler_tick 指标和待执行续期。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/RUNBOOK.md#4-证书续期与监控"
+
+      # Renewal anomaly: a retry loop or mass re-scheduling produces far more
+      # attempts than the inventory justifies. The ratio guard keeps small
+      # installations (where 21 attempts is already a storm) and large ones
+      # (where a handful is noise) on the same rule.
+      - alert: CertwardenRenewalStorm
+        expr: |
+          sum(increase(certwarden_renewals_total[10m])) > 20
+          and on()
+          (
+            sum(increase(certwarden_renewals_total[10m]))
+              /
+            clamp_min(sum(certwarden_certificates_total{status="active"}), 1)
+          ) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          tier: L2
+          scenario: renewal-failure
+          service: certwarden
+          component: renewal
+        annotations:
+          summary: "certwarden 续期尝试异常放大"
+          description: "10 分钟内续期尝试超过 20 次，且超过活跃证书数的 10%（当前 {{ $value | humanize }} 次）。可能是失败重试风暴、重复调度或 rate limit；先查 renewal_id 与失败原因，避免继续放大 CA 限流。"
+          runbook_url: "https://github.com/medivhc/certwarden/blob/main/docs/RUNBOOK.md#64-并发续期风暴"
+
   - name: certwarden-acme
     rules:
       - alert: CertwardenOrderFailures

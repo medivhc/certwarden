@@ -10,6 +10,14 @@
 
 ### Added
 
+- 新增 `warden-server check` 只读巡检命令：直接读取 SQLite，输出数据库完整性、证书到期
+  分级、续期失败/超期、agent 失联与磁盘余量的健康报告，支持 `--json` 和可调阈值；
+  [FAIL] 退出非零、[WARN] 仅提示，不需要 master key 或运行中的 `serve`。
+- Prometheus 规则补充续期异常覆盖：`CertwardenRenewalStalled`（临期证书但 24h 无续期
+  尝试）和 `CertwardenRenewalStorm`（尝试量相对活跃证书数异常放大），与到期/失败规则
+  共享三级升级链；[`docs/MONITORING.md`](docs/MONITORING.md)、
+  [`docs/alerting.md`](docs/alerting.md)、[`docs/RUNBOOK.md`](docs/RUNBOOK.md) 与
+  [`docs/CLI.md`](docs/CLI.md) 同步更新巡检与告警对照。
 - admin API 现在把成功的 agent/order/certificate 写操作追加到 SQLite `audit_log`
   （actor、action、target、detail、request id），新增 `GET /v1/admin/audit` 与
   `warden-server audit`（支持时间窗口、动作/actor/target 过滤和 `--json`）。
