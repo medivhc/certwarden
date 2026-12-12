@@ -22,7 +22,9 @@ func readFile(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatalf("read %s: %v", name, err)
 	}
-	return string(data)
+	// Windows checkouts commonly use CRLF; contract assertions are written
+	// against LF fragments, so normalise before matching.
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
 func canonicalVersion(t *testing.T) string {

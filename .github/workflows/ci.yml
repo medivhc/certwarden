@@ -123,7 +123,7 @@ jobs:
             $output | ForEach-Object { Write-Host $_ }
             if ($code -ne 0) {
               $failed += $pkg
-              $detail = ($output | Select-String -Pattern '--- FAIL:|^FAIL|panic:' | Select-Object -First 8) -join ' | '
+              $detail = ($output | Select-String -Pattern '--- FAIL:|_test\.go:\d+:|^FAIL|panic:' | Select-Object -First 8) -join ' | '
               if ([string]::IsNullOrWhiteSpace($detail)) { $detail = 'go test failed' }
               Write-Host "::error title=Windows test failure::$pkg :: $detail"
             }
