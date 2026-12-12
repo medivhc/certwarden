@@ -1,6 +1,6 @@
 # certwarden 5 分钟快速上手
 
-> 适用版本：`v1.0.0-rc.1`（以仓库根目录 [`VERSION`](../VERSION) 为准）。
+> 适用版本：`v1.0.0`（以仓库根目录 [`VERSION`](../VERSION) 为准）。
 > 目标：**不装 systemd、不需要 root、不访问公网 ACME**，在本机 `/tmp` 下跑通
 > “签发 → 续期 → 备份 → 恢复 → 校验”，再启动分发 API 并把证书拉到节点 agent。
 >
@@ -11,7 +11,7 @@
 
 | 步骤 | 做什么 | 预计耗时 | 你会看到的证据 |
 |---|---|---|---|
-| 1 | 构建 `warden-server` / `warden-agent` | 约 60 秒（首次） | 两个 `v1.0.0-rc.1` 版本号 |
+| 1 | 构建 `warden-server` / `warden-agent` | 约 60 秒（首次） | 两个 `v1.0.0` 版本号 |
 | 2 | `warden-server drill` 跑完整证书生命周期 | 约 1–10 秒 | `certwarden drill: OK`，8/8 步成功 |
 | 3 | `verify` 校验演练产物 | 约 1 秒 | `recovery check: OK`，证书 89 days left |
 | 4 | 启动 `serve`，创建并注册一个节点 agent | 约 60 秒 | `enrolled agent ...` 与本地证书文件 |
@@ -48,8 +48,8 @@ make build
 ```
 
 ```text
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=v1.0.0-rc.1" -o bin/warden-server ./cmd/warden-server
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=v1.0.0-rc.1" -o bin/warden-agent ./cmd/warden-agent
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=v1.0.0" -o bin/warden-server ./cmd/warden-server
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=v1.0.0" -o bin/warden-agent ./cmd/warden-agent
 ```
 
 确认两个二进制可用：
@@ -60,8 +60,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=v1.0.0-rc.1" -o
 ```
 
 ```text
-warden-server v1.0.0-rc.1
-warden-agent v1.0.0-rc.1
+warden-server v1.0.0
+warden-agent v1.0.0
 ```
 
 > 构建版本来自仓库根目录 `VERSION`，`make build` 会自动注入；不需要手工改 `-ldflags`。
@@ -185,7 +185,7 @@ curl --unix-socket /tmp/cw-quick/admin.sock -sS http://localhost/v1/admin/status
 ```
 
 ```text
-{"version":"v1.0.0-rc.1","time":"2026-12-12T04:19:38.756916323Z","uptime_seconds":0,"agents":0,"certificates":1}
+{"version":"v1.0.0","time":"2026-12-12T04:19:38.756916323Z","uptime_seconds":0,"agents":0,"certificates":1}
 ```
 
 ### 5.3 创建节点与一次性注册令牌

@@ -1,0 +1,4 @@
+{"v":1,"ts":"2026-12-12T04:30:29.187306312Z","ts_ns":1797049829187306312,"level":"info","trace":"0x7db89dd2d4bc2096","span":"0x7db89dd2d4bc2097","parent":"0","event":"span.start","kv":{"name":"process"}}
+{"v":1,"ts":"2026-12-12T04:30:29.18730834Z","ts_ns":1797049829187308340,"level":"info","trace":"0x7db89dd2d4bc2096","span":"0x7db89dd2d4bc2097","parent":"0","event":"process.start","kv":{"role":"warden-server","pid":3075640}}
+{"v":1,"ts":"2026-12-12T04:30:29.187490331Z","ts_ns":1797049829187490331,"level":"info","trace":"0x7db89dd2d4bc2096","span":"0x7db89dd2d4bc2097","parent":"0","event":"process.stop","kv":{"role":"warden-server"}}
+{"v":1,"ts":"2026-12-12T04:30:29.187490583Z","ts_ns":1797049829187490583,"level":"info","trace":"0x7db89dd2d4bc2096","span":"0x7db89dd2d4bc2097","parent":"0","event":"span.end","kv":{"dur":186392}}
