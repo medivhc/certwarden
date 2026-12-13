@@ -26,10 +26,15 @@ deploy/rotation-drill.sh --dry-run
 
 # 告警链路 + 轮换风暴 + BenchmarkRotationStorm smoke 的一键演练
 make ops-drill
+
+# 可重复的桌面走查矩阵（quick / --skip-bench / bench-only / 失败路径）
+scripts/ops-drill-walkthrough.sh
 ```
 
 `make ops-drill` 的退出码/报告判据、`--skip-*` 语义、告警阈值与升级路径见
-[`RUNBOOK.md` §6.7](RUNBOOK.md#67-演练-sop一键)。
+[`RUNBOOK.md` §6.7](RUNBOOK.md#67-演练-sop一键)。`scripts/ops-drill-walkthrough.sh`
+将原先人工复跑的矩阵固定下来，执行记录写入
+[`acceptance/p30-ops-drill-walkthrough.md`](acceptance/p30-ops-drill-walkthrough.md)。
 
 首次运行会按 `VERSION` 构建 `warden-server`，之后复用同一构建方式。脚本退出码为 `0`
 表示全部 worker 和断言通过。
