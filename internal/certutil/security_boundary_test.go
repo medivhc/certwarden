@@ -85,7 +85,7 @@ func TestNormalizeNamesDeduplicatesCanonicalForms(t *testing.T) {
 	}
 }
 
-func TestValidateValidityBoundaries(t *testing.T) {
+func TestValidateValidityZeroAndSkewEdges(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	skew := 5 * time.Minute
 	cases := []struct {
@@ -365,7 +365,7 @@ func TestParseChainBoundaries(t *testing.T) {
 	if _, err := ParseChain(bytesRepeat(certPEM, maxChainCertificates+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized chain error = %v, want ErrInvalid", err)
 	}
-	if _, err := ParseChain(make([]byte, MaxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
+	if _, err := ParseChain(make([]byte, maxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized PEM error = %v, want ErrInvalid", err)
 	}
 
@@ -382,7 +382,7 @@ func TestParseLeafBoundaries(t *testing.T) {
 	if _, err := ParseLeaf(nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("empty leaf error = %v, want ErrInvalid", err)
 	}
-	if _, err := ParseLeaf(make([]byte, MaxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
+	if _, err := ParseLeaf(make([]byte, maxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized leaf error = %v, want ErrInvalid", err)
 	}
 	// cert.pem must be exactly one certificate; bundles go through ParseChain.
@@ -402,7 +402,7 @@ func TestParsePrivateKeyBoundaries(t *testing.T) {
 	if _, err := ParsePrivateKey([]byte("not pem")); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("garbage key error = %v, want ErrInvalid", err)
 	}
-	if _, err := ParsePrivateKey(make([]byte, MaxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
+	if _, err := ParsePrivateKey(make([]byte, maxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized key error = %v, want ErrInvalid", err)
 	}
 	encrypted := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: []byte("x")})

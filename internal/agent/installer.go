@@ -94,6 +94,8 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 	if err := certutil.ValidateValidity(leaf, now, 5*time.Minute); err != nil {
 		return nil, fmt.Errorf("agent: %w", err)
 	}
+	// parseFullchain already parsed and signature-checked every block; calling
+	// ParseLeaf on the full chain would reject valid leaf+issuer bundles.
 	if !i.hasKey {
 		return nil, fmt.Errorf("agent: bundle decryption key is not configured")
 	}

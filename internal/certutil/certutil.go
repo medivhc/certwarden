@@ -30,10 +30,13 @@ const (
 	// maxChainCertificates bounds the number of certificates accepted in one
 	// PEM chain. Real-world chains rarely exceed four certificates.
 	maxChainCertificates = 10
-
-	// MaxPEMInputSize bounds each PEM input accepted by the parsers. Real
-	// leaf, chain, and key files are a few KiB.
-	MaxPEMInputSize = 4 << 20
+	// maxPEMInputSize bounds any single PEM input before parsing. Leaf, chain,
+	// and key files are a few KiB; anything near this is abusive.
+	maxPEMInputSize = 4 << 20
+	// maxCertificateLifetime bounds the validity window accepted for a leaf.
+	// Public TLS certificates are far shorter; the cap only rejects wildly
+	// out-of-range material from a broken or hostile CA.
+	maxCertificateLifetime = 825 * 24 * time.Hour
 )
 
 // ErrInvalid marks malformed DNS names or certificate material. Callers can
@@ -181,9 +184,6 @@ func ParseLeaf(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) == 0 {
 		return nil, invalidf("leaf PEM is empty")
 	}
-	if len(certPEM) > MaxPEMInputSize {
-		return nil, invalidf("leaf PEM is larger than %d bytes", MaxPEMInputSize)
-	}
 	certs, err := decodeCertificatesPEM(certPEM)
 	if err != nil {
 		return nil, invalidf("parse leaf: %v", err)
@@ -198,9 +198,6 @@ func ParseLeaf(certPEM []byte) (*x509.Certificate, error) {
 // blocks, non-certificate blocks, and chains longer than maxChainCertificates
 // are rejected.
 func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
-	if len(chainPEM) > MaxPEMInputSize {
-		return nil, invalidf("chain PEM is larger than %d bytes", MaxPEMInputSize)
-	}
 	certs, err := decodeCertificatesPEM(chainPEM)
 	if err != nil {
 		return nil, invalidf("parse chain: %v", err)
@@ -215,6 +212,9 @@ func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
 // block must be whitespace, every block must be a CERTIFICATE, and the block
 // count is bounded.
 func decodeCertificatesPEM(data []byte) ([]*x509.Certificate, error) {
+	if len(data) > maxPEMInputSize {
+		return nil, fmt.Errorf("PEM input larger than %d bytes", maxPEMInputSize)
+	}
 	var certs []*x509.Certificate
 	rest := data
 	for {
@@ -247,8 +247,8 @@ func decodeCertificatesPEM(data []byte) ([]*x509.Certificate, error) {
 // ParsePrivateKey decodes a PEM-encoded PKCS#8, SEC1 EC, or PKCS#1 RSA private
 // key. Only a single recognised private-key block is accepted.
 func ParsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
-	if len(privateKeyPEM) > MaxPEMInputSize {
-		return nil, invalidf("private key PEM is larger than %d bytes", MaxPEMInputSize)
+	if len(privateKeyPEM) > maxPEMInputSize {
+		return nil, invalidf("private key PEM larger than %d bytes", maxPEMInputSize)
 	}
 	trimmed := bytes.TrimLeft(privateKeyPEM, " \t\r\n")
 	if len(trimmed) == 0 || !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
@@ -316,10 +316,11 @@ func ValidateLeafProfile(leaf *x509.Certificate) error {
 	return nil
 }
 
-// ValidateValidity checks that a leaf certificate has a sane validity window
-// and is usable at now. A positive skew tolerates clock drift for NotBefore,
-// but expired certificates are rejected immediately. Inverted or zero-length
-// windows are rejected even though crypto/x509 parses them without complaint.
+// ValidateValidity checks that a leaf has a sane validity window and is usable
+// at now. A small positive skew tolerates clock drift for NotBefore, but
+// expired certificates are rejected immediately. Inverted or zero-length
+// windows and lifetimes beyond maxCertificateLifetime are rejected even though
+// crypto/x509 parses them without complaint.
 func ValidateValidity(leaf *x509.Certificate, now time.Time, skew time.Duration) error {
 	if leaf == nil {
 		return invalidf("certificate is nil")
@@ -330,6 +331,9 @@ func ValidateValidity(leaf *x509.Certificate, now time.Time, skew time.Duration)
 	if !leaf.NotBefore.Before(leaf.NotAfter) {
 		return invalidf("certificate validity window is inverted: not before %s, not after %s",
 			leaf.NotBefore.UTC().Format(time.RFC3339), leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+	if lifetime := leaf.NotAfter.Sub(leaf.NotBefore); lifetime > maxCertificateLifetime {
+		return invalidf("certificate lifetime %s exceeds maximum %s", lifetime, maxCertificateLifetime)
 	}
 	if !leaf.NotAfter.After(now) {
 		return invalidf("certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
