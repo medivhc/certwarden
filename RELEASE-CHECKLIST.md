@@ -286,6 +286,9 @@ restore: ______________________________
       审计日期 / 空数组 OpenAPI 契约修正已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/acceptance/p38-ga-ops-e2e.md`：告警生命周期 ≥3 场景 e2e、on-call 升级决策树
       落地与门禁证据已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p46-post-merge-regression.md`：p42–p45 合并后的看板/telemetry、
+      轮换冷却与失败告警整合回归 ≥3 场景通过，GA 发布说明已刷新到 p46，并与本清单、
+      CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
