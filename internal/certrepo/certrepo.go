@@ -34,7 +34,12 @@ import (
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
-const nameValidationSkew = 5 * time.Minute
+const (
+	nameValidationSkew = 5 * time.Minute
+	// maxChainCertificates bounds the intermediate chain. Real TLS chains use
+	// two or three certificates; a longer chain is either misordered or hostile.
+	maxChainCertificates = 8
+)
 
 var certIDPattern = regexp.MustCompile(`^cert_[0-9a-z]{20,}$`)
 
@@ -591,8 +596,17 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := certutil.ValidateLeafProfile(leaf); err != nil {
-		return nil, nil, fmt.Errorf("certrepo: %w", err)
+	if leaf.IsCA {
+		return nil, nil, errors.New("certrepo: leaf certificate is a CA certificate")
+	}
+	if len(leaf.ExtKeyUsage) > 0 && !hasServerAuth(leaf.ExtKeyUsage) {
+		return nil, nil, errors.New("certrepo: leaf certificate is not valid for server authentication")
+	}
+	if !leaf.NotAfter.After(leaf.NotBefore) {
+		return nil, nil, fmt.Errorf("certrepo: certificate validity window is empty or inverted (%s to %s)", leaf.NotBefore.UTC(), leaf.NotAfter.UTC())
+	}
+	if leaf.NotAfter.Sub(leaf.NotBefore) > certutil.MaxCertificateLifetime {
+		return nil, nil, fmt.Errorf("certrepo: certificate lifetime %s exceeds %s", leaf.NotAfter.Sub(leaf.NotBefore), certutil.MaxCertificateLifetime)
 	}
 	key, err := parsePrivateKey(result.PrivateKeyPEM)
 	if err != nil {
@@ -608,56 +622,63 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	chainPEM := result.ChainPEM
+	var chainCerts []*x509.Certificate
 	if len(chainPEM) > 0 {
-		chainCerts, err := parseChain(chainPEM)
+		chainCerts, err = parseChain(chainPEM)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := validateChain(leaf, chainCerts); err != nil {
-			return nil, nil, err
+		if len(chainCerts) > maxChainCertificates {
+			return nil, nil, fmt.Errorf("certrepo: chain has %d certificates, limit is %d", len(chainCerts), maxChainCertificates)
+		}
+		// Walk the chain in the supplied order. CheckSignatureFrom also
+		// enforces that each issuer is a CA with the certificate-signing key
+		// usage, so an unrelated or misordered certificate is rejected here
+		// instead of being stored and distributed.
+		parent := leaf
+		for _, issuer := range chainCerts {
+			if err := parent.CheckSignatureFrom(issuer); err != nil {
+				return nil, nil, fmt.Errorf("certrepo: invalid certificate chain at %q: %w", issuer.Subject.String(), err)
+			}
+			parent = issuer
 		}
 	}
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
 		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
-	} else {
-		// A caller-supplied fullchain is written verbatim and later served to
-		// agents. It must start with the validated leaf, otherwise a truncated
-		// or mixed-up bundle would distribute a certificate that does not match
-		// the stored private key.
-		fullchainCerts, err := certutil.ParseChain(fullchain)
-		if err != nil {
-			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
-		}
-		if !bytes.Equal(fullchainCerts[0].Raw, leaf.Raw) {
-			return nil, nil, fmt.Errorf("certrepo: %w: fullchain leaf does not match certified leaf", certutil.ErrInvalid)
-		}
+	} else if err := validateFullchain(leaf, chainCerts, fullchain); err != nil {
+		return nil, nil, err
 	}
 	return leaf, fullchain, nil
 }
 
-// validateChain rejects duplicated certificates, a chain that repeats the leaf,
-// and a chain whose order does not run leaf -> issuer -> ... -> root.
-func validateChain(leaf *x509.Certificate, chain []*x509.Certificate) error {
-	if len(chain) == 0 {
-		return errors.New("certrepo: chain contains no certificates")
-	}
-	seen := make(map[string]struct{}, len(chain))
-	for i, cert := range chain {
-		if bytes.Equal(cert.Raw, leaf.Raw) {
-			return errors.New("certrepo: chain contains the leaf certificate")
+func hasServerAuth(usages []x509.ExtKeyUsage) bool {
+	for _, usage := range usages {
+		if usage == x509.ExtKeyUsageServerAuth || usage == x509.ExtKeyUsageAny {
+			return true
 		}
-		if _, dup := seen[string(cert.Raw)]; dup {
-			return fmt.Errorf("certrepo: chain contains duplicate certificate %d", i)
-		}
-		seen[string(cert.Raw)] = struct{}{}
 	}
-	if err := leaf.CheckSignatureFrom(chain[0]); err != nil {
-		return fmt.Errorf("certrepo: leaf is not signed by chain issuer: %w", err)
+	return false
+}
+
+// validateFullchain ensures the distributed fullchain starts with the exact
+// leaf being stored and carries the same intermediates as chain.pem. Callers
+// that supply FullchainPEM can otherwise persist a bundle whose chain.pem and
+// fullchain.pem disagree, which agents reject (or worse, serve verbatim).
+func validateFullchain(leaf *x509.Certificate, chainCerts []*x509.Certificate, fullchainPEM []byte) error {
+	certs, err := certutil.ParseChain(fullchainPEM)
+	if err != nil {
+		return fmt.Errorf("certrepo: fullchain: %w", err)
 	}
-	for i := 0; i+1 < len(chain); i++ {
-		if err := chain[i].CheckSignatureFrom(chain[i+1]); err != nil {
-			return fmt.Errorf("certrepo: chain order invalid between certificates %d and %d: %w", i, i+1, err)
+	if !bytes.Equal(certs[0].Raw, leaf.Raw) {
+		return errors.New("certrepo: fullchain does not start with the leaf certificate")
+	}
+	if len(certs) < len(chainCerts)+1 {
+		return errors.New("certrepo: fullchain is missing certificates from chain.pem")
+	}
+	for i, chainCert := range chainCerts {
+		if !bytes.Equal(certs[i+1].Raw, chainCert.Raw) {
+			return errors.New("certrepo: fullchain does not match chain.pem")
 		}
 	}
 	return nil

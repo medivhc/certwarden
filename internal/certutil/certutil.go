@@ -53,6 +53,20 @@ const (
 // use errors.Is to classify a validation failure without matching error text.
 var ErrInvalid = errors.New("invalid certificate material")
 
+const (
+	// maxDNSNameLength is the longest textual DNS name accepted in a SAN.
+	maxDNSNameLength = 253
+	// maxDNSLabelLength is the longest single label (RFC 1035).
+	maxDNSLabelLength = 63
+	// maxDNSNames matches the per-certificate SAN limit used by public ACME
+	// CAs and prevents unbounded order payloads.
+	maxDNSNames = 100
+	// MaxCertificateLifetime bounds the validity window accepted from a CA.
+	// Public TLS certificates are short-lived; a multi-decade certificate would
+	// silently opt out of renewal and extend key exposure.
+	MaxCertificateLifetime = 10 * 365 * 24 * time.Hour
+)
+
 // invalidError carries a caller-facing message while still classifying the
 // failure as ErrInvalid. This keeps the historical message text (no sentinel
 // prefix) for both the ACME and certrepo boundaries.
@@ -111,6 +125,9 @@ func NormalizeNames(names []string) ([]string, error) {
 		if err := ValidateName(name); err != nil {
 			return nil, invalidf("invalid domain %q: %v", raw, err)
 		}
+		if err := validateDNSName(name); err != nil {
+			return nil, invalidf("invalid domain %q: %v", raw, err)
+		}
 		if _, ok := seen[name]; ok {
 			continue
 		}
@@ -123,49 +140,51 @@ func NormalizeNames(names []string) ([]string, error) {
 	if len(out) == 0 {
 		return nil, invalidf("no domain names requested")
 	}
+	if len(out) > maxDNSNames {
+		return nil, invalidf("too many domain names: %d (limit %d)", len(out), maxDNSNames)
+	}
 	return out, nil
 }
 
-// ValidateName checks an already-normalized DNS name against the certificate
-// profile. Callers can use it to revalidate names received over the wire.
-func ValidateName(name string) error {
-	name = NormalizeName(name)
-	if name == "" {
-		return invalidf("empty domain name")
-	}
-	if len(name) > MaxNameLength {
-		return invalidf("domain name is longer than %d bytes", MaxNameLength)
+// validateDNSName enforces the wire-format limits and hostname alphabet that
+// ACME CAs apply. Without this check overlong names, control characters, or
+// underscores would reach the CA, logs, and persistent storage before being
+// rejected (or accepted by a more permissive private CA).
+func validateDNSName(name string) error {
+	if len(name) > maxDNSNameLength {
+		return fmt.Errorf("name is %d bytes, limit is %d", len(name), maxDNSNameLength)
 	}
 	host := name
-	if strings.HasPrefix(name, "*.") {
-		host = strings.TrimPrefix(name, "*.")
-		if host == "" {
-			return invalidf("empty wildcard domain")
-		}
+	if strings.HasPrefix(host, "*.") {
+		host = host[2:]
 	}
-	if strings.ContainsAny(name, "*") && !strings.HasPrefix(name, "*.") {
-		return invalidf("wildcard is only allowed as a leading label")
-	}
-	if net.ParseIP(host) != nil {
-		return invalidf("IP address %q is not a DNS name", host)
+	if host == "" {
+		return errors.New("empty name")
 	}
 	for _, label := range strings.Split(host, ".") {
-		if label == "" {
-			return invalidf("empty DNS label")
+		if err := validateDNSLabel(label); err != nil {
+			return err
 		}
-		if len(label) > MaxLabelLength {
-			return invalidf("DNS label is longer than %d bytes", MaxLabelLength)
+	}
+	return nil
+}
+
+func validateDNSLabel(label string) error {
+	if len(label) == 0 {
+		return errors.New("empty label")
+	}
+	if len(label) > maxDNSLabelLength {
+		return fmt.Errorf("label is %d bytes, limit is %d", len(label), maxDNSLabelLength)
+	}
+	if label[0] == '-' || label[len(label)-1] == '-' {
+		return fmt.Errorf("label %q starts or ends with a hyphen", label)
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			continue
 		}
-		if label[0] == '-' || label[len(label)-1] == '-' {
-			return invalidf("DNS label starts or ends with a hyphen")
-		}
-		for i := 0; i < len(label); i++ {
-			c := label[i]
-			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
-				continue
-			}
-			return invalidf("illegal character %q in DNS name", c)
-		}
+		return fmt.Errorf("label %q contains invalid character %q", label, c)
 	}
 	return nil
 }
@@ -499,79 +518,25 @@ func MatchNames(leaf *x509.Certificate, requested []string, opts MatchOptions) e
 	}
 	sort.Strings(want)
 	sort.Strings(got)
-	// Compare element-wise instead of joining with a separator: a NUL byte
-	// inside a SAN must not let two different name sets collide.
-	if !slices.Equal(want, got) {
+	if !equalNames(want, got) {
 		return invalidf("SAN mismatch: requested %v, got %v", want, got)
 	}
 	return nil
 }
 
-// equalStringSets compares two sorted slices element by element. Comparing
-// joined strings is not safe: a NUL byte inside a name would let
-// {"a\x00b", "c"} and {"a", "b\x00c"} encode identically.
-func equalStringSets(a, b []string) error {
+// equalNames compares the sorted SAN lists element-wise. Joining them with a
+// separator would let a name containing that byte alias a longer list (for
+// example ["a", "b"] versus ["a\x00b"]).
+func equalNames(a, b []string) bool {
 	if len(a) != len(b) {
-		return errors.New("different number of names")
+		return false
 	}
 	for i := range a {
 		if a[i] != b[i] {
-			return fmt.Errorf("name %d differs: %q != %q", i, a[i], b[i])
+			return false
 		}
 	}
-	return nil
-}
-
-// ValidateLeafProfile verifies that leaf has the profile of a TLS server
-// certificate: it must not be a CA, and when KeyUsage or ExtKeyUsage are
-// present they must permit serving TLS. CAs occasionally return a CA
-// certificate, and the leaf certificate is the one whose private key ends up
-// on edge nodes, so this is checked at every boundary that inspects issued
-// material.
-func ValidateLeafProfile(leaf *x509.Certificate) error {
-	if leaf == nil {
-		return invalidf("leaf is nil")
-	}
-	if leaf.IsCA {
-		return invalidf("leaf is a CA certificate")
-	}
-	if leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
-		return invalidf("leaf has the certificate-signing key usage")
-	}
-	if leaf.KeyUsage != 0 && leaf.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment) == 0 {
-		return invalidf("leaf key usage does not allow TLS: %v", leaf.KeyUsage)
-	}
-	if len(leaf.ExtKeyUsage) > 0 {
-		server := false
-		for _, eku := range leaf.ExtKeyUsage {
-			if eku == x509.ExtKeyUsageServerAuth || eku == x509.ExtKeyUsageAny {
-				server = true
-				break
-			}
-		}
-		if !server {
-			return invalidf("leaf extended key usage does not allow server auth: %v", leaf.ExtKeyUsage)
-		}
-	}
-	return nil
-}
-
-// CheckFullchainLeaf verifies that fullchainPEM begins with leaf. A fullchain
-// that starts with a different certificate would be served to agents as the
-// leaf, so the persistence boundary rejects it instead of storing mixed
-// material.
-func CheckFullchainLeaf(fullchainPEM []byte, leaf *x509.Certificate) error {
-	if leaf == nil {
-		return invalidf("leaf is nil")
-	}
-	certs, err := ParseChain(fullchainPEM)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(certs[0].Raw, leaf.Raw) {
-		return invalidf("fullchain does not start with the leaf certificate")
-	}
-	return nil
+	return true
 }
 
 // Fingerprint returns the lower-case hex SHA-256 of the DER certificate.

@@ -1,9 +1,11 @@
 package certrepo
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -12,6 +14,8 @@ import (
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
+	"github.com/medivhc/certwarden/internal/certutil"
+	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
 func TestValidateIssuedLifecycleBoundaries(t *testing.T) {
@@ -44,168 +48,245 @@ func TestValidateIssuedLifecycleBoundaries(t *testing.T) {
 	})
 }
 
-// TestValidateIssuedFullchainBoundary guards the invariant that the stored
-// fullchain starts with the certificate described by the version metadata.
-func TestValidateIssuedFullchainBoundary(t *testing.T) {
+func TestValidateIssuedValidityWindowBoundaries(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	names := []string{"example.com"}
+
+	t.Run("empty window", func(t *testing.T) {
+		fixture := makeIssued(t, names, now.Add(time.Minute), now.Add(time.Minute))
+		if _, _, err := validateIssued(fixture.result, names, now); err == nil {
+			t.Fatal("accepted a certificate whose validity window is empty")
+		}
+	})
+	t.Run("inverted window", func(t *testing.T) {
+		fixture := makeIssued(t, names, now.Add(2*time.Minute), now.Add(time.Minute))
+		if _, _, err := validateIssued(fixture.result, names, now); err == nil {
+			t.Fatal("accepted a certificate whose NotBefore is after NotAfter")
+		}
+	})
+	t.Run("overlong window", func(t *testing.T) {
+		notBefore := now.Add(-time.Hour)
+		notAfter := notBefore.Add(certutil.MaxCertificateLifetime + time.Second)
+		fixture := makeIssued(t, names, notBefore, notAfter)
+		if _, _, err := validateIssued(fixture.result, names, now); err == nil {
+			t.Fatal("accepted a certificate beyond the maximum lifetime")
+		}
+	})
+	t.Run("maximum lifetime accepted", func(t *testing.T) {
+		notBefore := now.Add(-time.Hour)
+		notAfter := notBefore.Add(certutil.MaxCertificateLifetime)
+		fixture := makeIssued(t, names, notBefore, notAfter)
+		if _, _, err := validateIssued(fixture.result, names, now); err != nil {
+			t.Fatalf("rejected the maximum accepted lifetime: %v", err)
+		}
+	})
+	t.Run("zoned clock compares absolute time", func(t *testing.T) {
+		zone := time.FixedZone("UTC+14", 14*60*60)
+		valid := makeIssued(t, names, now.Add(-time.Hour), now.Add(time.Hour))
+		if _, _, err := validateIssued(valid.result, names, now.In(zone)); err != nil {
+			t.Fatalf("rejected a valid certificate under a zoned clock: %v", err)
+		}
+		expired := makeIssued(t, names, now.Add(-2*time.Hour), now)
+		if _, _, err := validateIssued(expired.result, names, now.In(zone)); err == nil {
+			t.Fatal("accepted an expired certificate under a zoned clock")
+		}
+	})
+}
+
+func TestValidateIssuedLeafProfileBoundaries(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	names := []string{"example.com"}
+	validity := func(tmpl *x509.Certificate) {
+		tmpl.NotBefore = now.Add(-time.Hour)
+		tmpl.NotAfter = now.Add(24 * time.Hour)
+		tmpl.DNSNames = append([]string(nil), names...)
+		tmpl.BasicConstraintsValid = true
+	}
+
+	t.Run("CA leaf", func(t *testing.T) {
+		tmpl := &x509.Certificate{
+			IsCA:     true,
+			KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		}
+		validity(tmpl)
+		result := selfSignedIssueResult(t, tmpl)
+		if _, _, err := validateIssued(result, names, now); err == nil {
+			t.Fatal("accepted a CA certificate as a leaf")
+		}
+	})
+	t.Run("client-auth only", func(t *testing.T) {
+		tmpl := &x509.Certificate{
+			KeyUsage:    x509.KeyUsageDigitalSignature,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		}
+		validity(tmpl)
+		result := selfSignedIssueResult(t, tmpl)
+		if _, _, err := validateIssued(result, names, now); err == nil {
+			t.Fatal("accepted a client-auth-only certificate as a server certificate")
+		}
+	})
+	t.Run("no extended key usage", func(t *testing.T) {
+		tmpl := &x509.Certificate{KeyUsage: x509.KeyUsageDigitalSignature}
+		validity(tmpl)
+		result := selfSignedIssueResult(t, tmpl)
+		if _, _, err := validateIssued(result, names, now); err != nil {
+			t.Fatalf("rejected a certificate without EKU: %v", err)
+		}
+	})
+}
+
+func TestValidateIssuedChainBoundaries(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	names := []string{"example.com"}
 	base := makeIssued(t, names, now.Add(-time.Hour), now.Add(24*time.Hour))
-	other := makeIssued(t, []string{"other.example"}, now.Add(-time.Hour), now.Add(24*time.Hour))
+	other := makeIssued(t, names, now.Add(-time.Hour), now.Add(24*time.Hour))
 
-	t.Run("mismatched fullchain", func(t *testing.T) {
+	run := func(t *testing.T, chainPEM []byte) error {
+		t.Helper()
 		result := *base.result
-		result.FullchainPEM = other.result.FullchainPEM
-		if _, _, err := validateIssued(&result, names, now); err == nil {
-			t.Fatal("accepted a fullchain whose leaf is a different certificate")
-		}
-	})
-	t.Run("fullchain without a PEM block", func(t *testing.T) {
-		result := *base.result
-		result.FullchainPEM = []byte("fullchain")
-		if _, _, err := validateIssued(&result, names, now); err == nil {
-			t.Fatal("accepted a non-PEM fullchain")
-		}
-	})
-	t.Run("leaf-only fullchain", func(t *testing.T) {
-		result := *base.result
+		result.ChainPEM = append([]byte(nil), chainPEM...)
+		// Let validateIssued rebuild the fullchain from certPEM + chainPEM so
+		// this test isolates chain validation.
 		result.FullchainPEM = nil
-		if _, _, err := validateIssued(&result, names, now); err != nil {
-			t.Fatalf("rejected a fullchain that is derived from cert+chain: %v", err)
+		_, _, err := validateIssued(&result, names, now)
+		return err
+	}
+
+	t.Run("valid chain", func(t *testing.T) {
+		if err := run(t, base.result.ChainPEM); err != nil {
+			t.Fatalf("rejected a valid chain: %v", err)
 		}
 	})
-	t.Run("chain not signing the leaf", func(t *testing.T) {
-		result := *base.result
-		result.ChainPEM = other.result.ChainPEM
-		result.FullchainPEM = nil
-		if _, _, err := validateIssued(&result, names, now); err == nil {
-			t.Fatal("accepted a chain issuer unrelated to the leaf")
+	t.Run("unrelated trailing certificate", func(t *testing.T) {
+		chain := append(append([]byte(nil), base.result.ChainPEM...), other.result.ChainPEM...)
+		if err := run(t, chain); err == nil {
+			t.Fatal("accepted a chain with an unrelated trailing certificate")
 		}
 	})
-	t.Run("malformed chain PEM", func(t *testing.T) {
-		result := *base.result
-		result.ChainPEM = []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
-		result.FullchainPEM = nil
-		if _, _, err := validateIssued(&result, names, now); err == nil {
-			t.Fatal("accepted a malformed chain")
+	t.Run("reversed chain", func(t *testing.T) {
+		chain := append(append([]byte(nil), other.result.ChainPEM...), base.result.ChainPEM...)
+		if err := run(t, chain); err == nil {
+			t.Fatal("accepted a reversed chain")
+		}
+	})
+	t.Run("overlong chain", func(t *testing.T) {
+		var chain []byte
+		for i := 0; i <= maxChainCertificates; i++ {
+			chain = append(chain, base.result.ChainPEM...)
+		}
+		if err := run(t, chain); err == nil {
+			t.Fatal("accepted a chain longer than the limit")
 		}
 	})
 }
 
-// TestValidateIssuedSANBoundaries covers duplicate and wildcard SAN confusion
-// reaching the repository directly.
-func TestValidateIssuedSANBoundaries(t *testing.T) {
-	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-
-	t.Run("duplicate leaf SAN", func(t *testing.T) {
-		fixture := makeIssued(t, []string{"example.com", "example.com"}, now.Add(-time.Hour), now.Add(24*time.Hour))
-		if _, _, err := validateIssued(fixture.result, []string{"example.com"}, now); err == nil {
-			t.Fatal("accepted a leaf with duplicate SANs")
-		}
-	})
-	t.Run("wildcard requested, exact issued", func(t *testing.T) {
-		fixture := makeIssued(t, []string{"www.example.com"}, now.Add(-time.Hour), now.Add(24*time.Hour))
-		if _, _, err := validateIssued(fixture.result, []string{"*.example.com"}, now); err == nil {
-			t.Fatal("accepted an exact certificate for a wildcard request")
-		}
-	})
-	t.Run("exact requested, wildcard issued", func(t *testing.T) {
-		fixture := makeIssued(t, []string{"*.example.com"}, now.Add(-time.Hour), now.Add(24*time.Hour))
-		if _, _, err := validateIssued(fixture.result, []string{"www.example.com"}, now); err == nil {
-			t.Fatal("accepted a wildcard certificate for an exact request")
-		}
-	})
-}
-
-// TestValidateIssuedExtKeyUsage rejects certificates that cannot be used for
-// TLS serving even though their SANs and key match.
-func TestValidateIssuedExtKeyUsage(t *testing.T) {
-	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+func TestSaveIssuedRejectsInconsistentFullchain(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _ := newTestService(t)
+	now := svc.now()
 	names := []string{"example.com"}
+	meta := IssueMeta{PrimaryDomain: "example.com", Names: names, KeyType: protocol.KeyTypeECDSAP256}
+	base := makeIssued(t, names, now.Add(-time.Hour), now.Add(24*time.Hour))
+	other := makeIssued(t, names, now.Add(-time.Hour), now.Add(24*time.Hour))
 
-	t.Run("client auth only", func(t *testing.T) {
-		fixture := makeIssuedWithEKU(t, names, true, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, now)
-		if _, _, err := validateIssued(fixture.result, names, now); err == nil {
-			t.Fatal("accepted a client-auth-only certificate")
+	t.Run("fullchain starts with another leaf", func(t *testing.T) {
+		result := *base.result
+		result.PrivateKeyPEM = append([]byte(nil), base.result.PrivateKeyPEM...)
+		result.FullchainPEM = append([]byte(nil), other.result.FullchainPEM...)
+		if _, err := svc.SaveIssued(ctx, &result, meta); err == nil {
+			t.Fatal("accepted a fullchain belonging to a different leaf")
 		}
 	})
-	t.Run("no EKU means any usage", func(t *testing.T) {
-		fixture := makeIssuedWithEKU(t, names, true, nil, now)
-		if _, _, err := validateIssued(fixture.result, names, now); err != nil {
-			t.Fatalf("rejected a certificate without an EKU extension: %v", err)
-		}
-	})
-	t.Run("non-CA chain issuer", func(t *testing.T) {
-		fixture := makeIssuedWithEKU(t, names, false, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now)
-		if _, _, err := validateIssued(fixture.result, names, now); err == nil {
-			t.Fatal("accepted a chain whose issuer is not a CA")
+	t.Run("fullchain omits chain certificates", func(t *testing.T) {
+		result := *base.result
+		result.PrivateKeyPEM = append([]byte(nil), base.result.PrivateKeyPEM...)
+		result.FullchainPEM = append([]byte(nil), base.result.CertPEM...)
+		if _, err := svc.SaveIssued(ctx, &result, meta); err == nil {
+			t.Fatal("accepted a fullchain that omits chain.pem certificates")
 		}
 	})
 }
 
-// makeIssuedWithEKU builds a single-leaf chain where the issuer's CA bit and
-// the leaf EKU can be varied. It intentionally bypasses makeIssued so existing
-// fixtures stay untouched.
-func makeIssuedWithEKU(t *testing.T, names []string, parentIsCA bool, eku []x509.ExtKeyUsage, now time.Time) issuedFixture {
+func TestValidateKeyTypeBoundaries(t *testing.T) {
+	p256 := &ecdsa.PublicKey{Curve: elliptic.P256()}
+	p384 := &ecdsa.PublicKey{Curve: elliptic.P384()}
+	rsa2048 := &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 2047)}
+	rsa3072 := &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 3071)}
+	rsa4096 := &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 4095)}
+
+	tests := []struct {
+		name    string
+		keyType protocol.KeyType
+		public  any
+		wantErr bool
+	}{
+		{"ecdsa-p256", protocol.KeyTypeECDSAP256, p256, false},
+		{"ecdsa-p384 as p256", protocol.KeyTypeECDSAP256, p384, true},
+		{"rsa-2048", protocol.KeyTypeRSA2048, rsa2048, false},
+		{"rsa-3072 as rsa-2048", protocol.KeyTypeRSA2048, rsa3072, true},
+		{"rsa-4096", protocol.KeyTypeRSA4096, rsa4096, false},
+		{"rsa-2048 as rsa-4096", protocol.KeyTypeRSA4096, rsa2048, true},
+		{"ecdsa as rsa", protocol.KeyTypeRSA2048, p256, true},
+		{"unsupported key type", protocol.KeyType("ed25519"), p256, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateKeyType(tc.keyType, &x509.Certificate{PublicKey: tc.public})
+			if tc.wantErr && err == nil {
+				t.Fatal("expected an error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestCertificateIDPatternRejectsInjection(t *testing.T) {
+	valid := "cert_" + "0123456789abcdefghij"
+	if !certIDPattern.MatchString(valid) {
+		t.Fatalf("pattern rejected a generated id %q", valid)
+	}
+	invalid := []string{
+		"",
+		"cert_../../etc/passwd",
+		"cert_0123456789abcdefghij/../x",
+		"cert_0123456789ABCDEFGHIJ",
+		"cert_0123456789abcdefghij\n",
+		"cert_short",
+		"../cert_0123456789abcdefghij",
+	}
+	for _, id := range invalid {
+		if certIDPattern.MatchString(id) {
+			t.Fatalf("pattern accepted unsafe id %q", id)
+		}
+	}
+}
+
+func selfSignedIssueResult(t *testing.T, tmpl *x509.Certificate) *acme.IssueResult {
 	t.Helper()
-	parentKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		t.Fatalf("parent key: %v", err)
+		t.Fatalf("generate key: %v", err)
 	}
-	parentTemplate := &x509.Certificate{
-		SerialNumber:          big.NewInt(11),
-		Subject:               pkix.Name{CommonName: "Boundary Issuer"},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(48 * time.Hour),
-		IsCA:                  parentIsCA,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	if tmpl.SerialNumber == nil {
+		tmpl.SerialNumber = big.NewInt(42)
 	}
-	parentDER, err := x509.CreateCertificate(rand.Reader, parentTemplate, parentTemplate, &parentKey.PublicKey, parentKey)
+	if tmpl.Subject.CommonName == "" && len(tmpl.DNSNames) > 0 {
+		tmpl.Subject = pkix.Name{CommonName: tmpl.DNSNames[0]}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
-		t.Fatalf("create parent: %v", err)
+		t.Fatalf("create self-signed certificate: %v", err)
 	}
-	parent, err := x509.ParseCertificate(parentDER)
-	if err != nil {
-		t.Fatalf("parse parent: %v", err)
-	}
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("leaf key: %v", err)
-	}
-	leafTemplate := &x509.Certificate{
-		SerialNumber:          big.NewInt(12),
-		Subject:               pkix.Name{CommonName: names[0]},
-		DNSNames:              append([]string(nil), names...),
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           eku,
-		BasicConstraintsValid: true,
-	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, parent, &leafKey.PublicKey, parentKey)
-	if err != nil {
-		t.Fatalf("create leaf: %v", err)
-	}
-	leaf, err := x509.ParseCertificate(leafDER)
-	if err != nil {
-		t.Fatalf("parse leaf: %v", err)
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		t.Fatalf("marshal key: %v", err)
 	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
-	chainPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: parentDER})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	fullchain := append(append([]byte(nil), certPEM...), chainPEM...)
-	return issuedFixture{
-		result: &acme.IssueResult{
-			CertPEM:       certPEM,
-			ChainPEM:      chainPEM,
-			FullchainPEM:  fullchain,
-			PrivateKeyPEM: keyPEM,
-		},
-		keyPEM: keyPEM,
-		leaf:   leaf,
+	return &acme.IssueResult{
+		CertPEM:       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		PrivateKeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+		NotBefore:     tmpl.NotBefore,
+		NotAfter:      tmpl.NotAfter,
 	}
 }

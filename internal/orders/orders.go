@@ -476,11 +476,18 @@ func newOrderID() string {
 // certificate repository would later reject: doing so burns ACME rate limits
 // and retry attempts on input that can never succeed.
 func normalizeNames(names []string) ([]string, error) {
-	out, err := certutil.NormalizeNames(names)
+	// Preserve the historical behaviour of skipping blank entries, but route
+	// the remaining names through the shared validator so an order cannot be
+	// queued with a name the issuer or repository would reject later.
+	cleaned := make([]string, 0, len(names))
+	for _, name := range names {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		cleaned = append(cleaned, name)
+	}
+	out, err := certutil.NormalizeNames(cleaned)
 	if err != nil {
-		// Orders are created from operator JSON; reuse the shared certificate
-		// name rules so an order cannot persist a SAN that issuance will later
-		// reject (or that reaches the ACME client unvalidated).
 		return nil, fmt.Errorf("%w: %w", ErrInvalidOrder, err)
 	}
 	return out, nil
