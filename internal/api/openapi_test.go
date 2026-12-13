@@ -266,6 +266,8 @@ func TestOpenAPIOperationIDsAreUnique(t *testing.T) {
 // 409 the handler never returns, or omit the 410/429 path clients must handle,
 // so every endpoint gets an explicit response-set assertion here.
 func TestOpenAPIResponseContract(t *testing.T) {
+	// The order and renewal handlers map every service error to 400/409 and
+	// never call writeServiceError, so a documented 500 would be unreachable.
 	expected := map[string][]string{
 		"GET /v1/admin/status":                               {"200", "500"},
 		"GET /v1/admin/agents":                               {"200", "500"},
@@ -275,9 +277,9 @@ func TestOpenAPIResponseContract(t *testing.T) {
 		"POST /v1/admin/agents":                              {"201", "400", "409", "500", "503"},
 		"POST /v1/admin/agents/{id}/grants":                  {"200", "400", "404", "500"},
 		"POST /v1/admin/agents/{id}/revoke":                  {"204", "404", "500"},
-		"POST /v1/admin/orders":                              {"202", "400", "409", "500", "503"},
-		"POST /v1/admin/orders/{id}/continue":                {"204", "400", "409", "500", "503"},
-		"POST /v1/admin/certificates/{id}/renew":             {"202", "404", "409", "500", "503"},
+		"POST /v1/admin/orders":                              {"202", "400", "409", "503"},
+		"POST /v1/admin/orders/{id}/continue":                {"204", "400", "409", "503"},
+		"POST /v1/admin/certificates/{id}/renew":             {"202", "404", "409", "503"},
 		"POST /v1/admin/certificates/{id}/revoke":            {"204", "400", "404", "500", "502", "503"},
 		"POST /v1/admin/dashboard/publish":                   {"501"},
 		"POST /v1/admin/backup":                              {"501"},
