@@ -57,11 +57,20 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 	if !strings.Contains(makefile, "\nbench-multica:\n") {
 		t.Error("Makefile has no bench-multica target")
 	}
+	if !strings.Contains(makefile, "\nbench-alerts:\n") {
+		t.Error("Makefile has no bench-alerts target")
+	}
 	if !strings.Contains(makefile, "BenchmarkMultiCertRotationTiers") {
 		t.Error("Makefile bench-multica does not run BenchmarkMultiCertRotationTiers")
 	}
+	if !strings.Contains(makefile, "BenchmarkAlertLifecycleSQLite") {
+		t.Error("Makefile bench-alerts does not run BenchmarkAlertLifecycleSQLite")
+	}
 	if !strings.Contains(doc, "BenchmarkMultiCertRotationTiers") {
 		t.Error("docs/benchmarks.md does not document BenchmarkMultiCertRotationTiers")
+	}
+	if !strings.Contains(doc, "BenchmarkAlertLifecycleSQLite") {
+		t.Error("docs/benchmarks.md does not document BenchmarkAlertLifecycleSQLite")
 	}
 	if !strings.Contains(doc, "100/500/1000") {
 		t.Error("docs/benchmarks.md does not document the 100/500/1000 rotation tiers")
@@ -100,6 +109,7 @@ func TestBenchmarkDocNamesExistInSource(t *testing.T) {
 	var source strings.Builder
 	for _, name := range []string{
 		"internal/store/benchmark_test.go",
+		"internal/store/alert_lifecycle_benchmark_test.go",
 		"internal/certrepo/benchmark_test.go",
 		"internal/certrepo/validation_benchmark_test.go",
 		"internal/renewal/benchmark_test.go",
