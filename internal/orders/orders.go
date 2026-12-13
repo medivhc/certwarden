@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/certrepo"
+	"github.com/medivhc/certwarden/internal/certutil"
 	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
@@ -91,6 +93,8 @@ type Worker struct {
 	metrics      Metrics
 	logger       *slog.Logger
 	now          func() time.Time
+	createMu     sync.Mutex
+	creating     map[string]struct{}
 }
 
 // NewWorker constructs an order worker.
@@ -197,6 +201,11 @@ func (w *Worker) Create(ctx context.Context, req CreateRequest) (*model.Order, e
 	if provider != w.dnsProvider {
 		return nil, fmt.Errorf("%w: per-order DNS provider %q is not supported", ErrInvalidOrder, provider)
 	}
+	createKey := orderCreateKey(accountID, challenge, provider, names)
+	if !w.beginCreate(createKey) {
+		return nil, fmt.Errorf("%w: an identical order is already being created", store.ErrConflict)
+	}
+	defer w.endCreate(createKey)
 	now := w.now().UTC()
 	order := &model.Order{
 		ID:             newOrderID(),
@@ -463,23 +472,40 @@ func newOrderID() string {
 }
 
 func normalizeNames(names []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(names))
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		name = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(name, ".")))
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%w: at least one domain is required", ErrInvalidOrder)
+	out, err := certutil.NormalizeNames(names)
+	if err != nil {
+		// Orders are created from operator JSON; reuse the shared certificate
+		// name rules so an order cannot persist a SAN that issuance will later
+		// reject (or that reaches the ACME client unvalidated).
+		return nil, fmt.Errorf("%w: %w", ErrInvalidOrder, err)
 	}
 	return out, nil
+}
+
+// orderCreateKey identifies one in-flight creation request. Concurrent callers
+// that submit the same account, challenge, provider, and SAN set must not race
+// into duplicate ACME orders/certificates.
+func orderCreateKey(accountID string, challenge protocol.ChallengeType, provider string, names []string) string {
+	return accountID + "\x00" + string(challenge) + "\x00" + provider + "\x00" + strings.Join(names, "\x00")
+}
+
+func (w *Worker) beginCreate(key string) bool {
+	w.createMu.Lock()
+	defer w.createMu.Unlock()
+	if _, busy := w.creating[key]; busy {
+		return false
+	}
+	if w.creating == nil {
+		w.creating = make(map[string]struct{})
+	}
+	w.creating[key] = struct{}{}
+	return true
+}
+
+func (w *Worker) endCreate(key string) {
+	w.createMu.Lock()
+	defer w.createMu.Unlock()
+	delete(w.creating, key)
 }
 
 func clip(value string, limit int) string {

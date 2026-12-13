@@ -3,6 +3,7 @@
 package certrepo
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -597,11 +598,8 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
-	if !leaf.NotAfter.After(now) {
-		return nil, nil, fmt.Errorf("certrepo: certificate expired at %s", leaf.NotAfter.UTC())
-	}
-	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
-		return nil, nil, fmt.Errorf("certrepo: certificate not valid before %s", leaf.NotBefore.UTC())
+	if err := certutil.ValidateLeaf(leaf, now, nameValidationSkew); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	chainPEM := result.ChainPEM
 	if len(chainPEM) > 0 {
@@ -616,6 +614,18 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
 		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
+	} else {
+		// A caller-supplied fullchain is written verbatim and later served to
+		// agents. It must start with the validated leaf, otherwise a truncated
+		// or mixed-up bundle would distribute a certificate that does not match
+		// the stored private key.
+		fullchainCerts, err := certutil.ParseChain(fullchain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
+		}
+		if !bytes.Equal(fullchainCerts[0].Raw, leaf.Raw) {
+			return nil, nil, fmt.Errorf("certrepo: %w: fullchain leaf does not match certified leaf", certutil.ErrInvalid)
+		}
 	}
 	return leaf, fullchain, nil
 }

@@ -61,11 +61,24 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 	if b.SealedKeyAlg != protocol.SealedKeyAlg {
 		return nil, fmt.Errorf("agent: unsupported sealed key algorithm %q", b.SealedKeyAlg)
 	}
-	if b.CertificateID == "" || strings.ContainsAny(b.CertificateID, `/\`) || strings.Contains(b.CertificateID, "..") {
+	if b.CertificateID == "" || !safeCertificateID(b.CertificateID) {
 		return nil, fmt.Errorf("agent: unsafe certificate id")
 	}
 	if b.Version <= 0 {
 		return nil, fmt.Errorf("agent: invalid bundle version %d", b.Version)
+	}
+	if len(b.Names) > certutil.MaxNames {
+		return nil, fmt.Errorf("agent: bundle contains more than %d names", certutil.MaxNames)
+	}
+	for _, name := range b.Names {
+		if err := certutil.ValidateName(name); err != nil {
+			return nil, fmt.Errorf("agent: bundle names: %w", err)
+		}
+	}
+	if b.PrimaryDomain != "" {
+		if err := certutil.ValidateName(b.PrimaryDomain); err != nil {
+			return nil, fmt.Errorf("agent: bundle primary domain: %w", err)
+		}
 	}
 	digest, err := cryptox.BundleDigest(b)
 	if err != nil {
@@ -88,14 +101,8 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 		return nil, fmt.Errorf("agent: bundle names: %w", err)
 	}
 	now := i.now().UTC()
-	if !leaf.NotAfter.After(now) {
-		return nil, fmt.Errorf("agent: certificate already expired")
-	}
-	if leaf.NotBefore.After(now.Add(5 * time.Minute)) {
-		return nil, fmt.Errorf("agent: certificate is not valid yet")
-	}
-	if _, err := certutil.ParseLeaf([]byte(b.FullchainPEM)); err != nil {
-		return nil, fmt.Errorf("agent: fullchain: %w", err)
+	if err := certutil.ValidateLeaf(leaf, now, 5*time.Minute); err != nil {
+		return nil, fmt.Errorf("agent: %w", err)
 	}
 	if !i.hasKey {
 		return nil, fmt.Errorf("agent: bundle decryption key is not configured")
@@ -300,6 +307,29 @@ func decodeSealedKey(b *protocol.Bundle) ([]byte, error) {
 		return nil, fmt.Errorf("agent: invalid sealed private key")
 	}
 	return sealed, nil
+}
+
+// safeCertificateID keeps a server-supplied certificate id from escaping the
+// agent output directory or producing platform-reserved names. Real ids look
+// like cert_<hex>; the accepted alphabet is intentionally narrow.
+func safeCertificateID(id string) bool {
+	if len(id) == 0 || len(id) > 128 {
+		return false
+	}
+	alnum := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+	}
+	if !alnum(id[0]) || !alnum(id[len(id)-1]) {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if alnum(c) || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return !strings.Contains(id, "..")
 }
 
 func parseFullchain(data []byte) (*x509.Certificate, []*x509.Certificate, error) {
