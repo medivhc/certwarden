@@ -379,6 +379,17 @@ func (c *ServerConfig) Validate() error {
 		default:
 			return fmt.Errorf("dashboard.publish.mode %q is not supported", c.Dashboard.Publish.Mode)
 		}
+		if c.Dashboard.Publish.Dir == "" {
+			return fmt.Errorf("dashboard.publish.dir is required when dashboard.enabled is true")
+		}
+		if c.Dashboard.Publish.Mode == "nexus-page-dir" && c.Dashboard.Publish.Anchor == "" {
+			return fmt.Errorf("dashboard.publish.anchor is required for mode nexus-page-dir")
+		}
+		if c.Dashboard.Publish.CommitTimeout != "" {
+			if err := positiveDuration(c.Dashboard.Publish.CommitTimeout, "dashboard.publish.commit_timeout"); err != nil {
+				return err
+			}
+		}
 	}
 	if err := c.Alerts.Validate(); err != nil {
 		return err

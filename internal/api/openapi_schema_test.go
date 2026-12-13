@@ -25,6 +25,12 @@ var openAPISchemaTypes = map[string]reflect.Type{
 	"AdminAgent":               reflect.TypeOf(adminAgent{}),
 	"AuditList":                reflect.TypeOf(auditList{}),
 	"AuditEntry":               reflect.TypeOf(model.AuditEntry{}),
+	"Snapshot":                 reflect.TypeOf(protocol.Snapshot{}),
+	"Summary":                  reflect.TypeOf(protocol.Summary{}),
+	"CertRow":                  reflect.TypeOf(protocol.CertRow{}),
+	"AgentCertStatus":          reflect.TypeOf(protocol.AgentCertStatus{}),
+	"AgentRow":                 reflect.TypeOf(protocol.AgentRow{}),
+	"Renewal":                  reflect.TypeOf(protocol.Renewal{}),
 	"CreateAgentRequest":       reflect.TypeOf(createAgentRequest{}),
 	"CreateAgentResponse":      reflect.TypeOf(createAgentResponse{}),
 	"GrantsRequest":            reflect.TypeOf(grantsRequest{}),
@@ -60,6 +66,12 @@ var openAPIRequiredFields = map[string][]string{
 	"AdminAgent":               {"id", "name", "status", "version", "created_at", "grants"},
 	"AuditList":                {"entries", "count"},
 	"AuditEntry":               {"id", "at", "actor", "action", "target", "detail_json"},
+	"Snapshot":                 {"generated_at", "summary", "certificates", "agents"},
+	"Summary":                  {"total", "ok", "warning", "critical", "expired", "revoked", "drift"},
+	"CertRow":                  {"id", "primary_domain", "names", "issuer", "not_after", "days_left", "state", "current_version", "agents"},
+	"AgentCertStatus":          {"agent_id", "agent_name", "last_seen", "installed_version", "fingerprint", "reload_status", "reload_error", "drift"},
+	"AgentRow":                 {"id", "name", "version", "last_seen", "installed_certificates", "last_reload_status"},
+	"Renewal":                  {"id", "trigger", "status", "scheduled_at"},
 	"CreateAgentRequest":       {"name"},
 	"CreateAgentResponse":      {"agent_id", "name", "enroll_token", "enroll_expires_at", "grants"},
 	"GrantsRequest":            {"grants"},
@@ -116,6 +128,13 @@ var openAPIEnums = map[string]map[string][]string{
 	},
 	"HealthCheckResult": {
 		"status": {"ok", "error"},
+	},
+	"CertRow": {
+		"state": {"ok", "warning", "critical", "expired", "revoked"},
+	},
+	"Renewal": {
+		"trigger": {"manual", "scheduler", "agent", "ari"},
+		"status":  {"scheduled", "running", "succeeded", "failed", "skipped"},
 	},
 }
 

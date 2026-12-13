@@ -482,3 +482,58 @@ func TestExecuteRequiresSaver(t *testing.T) {
 		t.Fatalf("Execute error = %v, want ErrNoCertificateSaver", err)
 	}
 }
+
+func TestTickSchedulesAtExactRenewalWindowBoundary(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	f := newFixture(t, base.Add(30*24*time.Hour))
+	s := newTestScheduler(t, f, &fakeIssuer{}, Options{})
+
+	if err := s.Tick(ctx, f.now); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	active, err := f.store.GetActiveRenewal(ctx, f.cert.ID)
+	if err != nil {
+		t.Fatalf("GetActiveRenewal: %v", err)
+	}
+	if active.Trigger != model.RenewalTriggerScheduler || active.Status != model.RenewalScheduled {
+		t.Fatalf("renewal = %+v", active)
+	}
+}
+
+func TestTickDoesNotScheduleOneSecondOutsideWindow(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	f := newFixture(t, base.Add(30*24*time.Hour+time.Second))
+	s := newTestScheduler(t, f, &fakeIssuer{}, Options{})
+
+	if err := s.Tick(ctx, f.now); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if _, err := f.store.GetActiveRenewal(ctx, f.cert.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("renewal unexpectedly scheduled: %v", err)
+	}
+}
+
+func TestRequestFromAgentSevenDayCriticalBoundary(t *testing.T) {
+	ctx := context.Background()
+	base := time.Now().UTC().Truncate(time.Second)
+	f := newFixture(t, base.Add(8*24*time.Hour))
+	s := newTestScheduler(t, f, &fakeIssuer{}, Options{})
+
+	first, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "eight days", 8)
+	if err != nil {
+		t.Fatalf("first RequestFromAgent: %v", err)
+	}
+	first.Status = model.RenewalFailed
+	first.Error = "test"
+	if err := f.store.UpdateRenewal(ctx, first); err != nil {
+		t.Fatalf("UpdateRenewal: %v", err)
+	}
+	if _, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "still eight", 8); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("eight-day request error = %v, want ErrRateLimited", err)
+	}
+	if _, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "seven days", 7); err != nil {
+		t.Fatalf("seven-day critical request: %v", err)
+	}
+}

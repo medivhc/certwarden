@@ -37,6 +37,11 @@ type CertificateRevoker interface {
 	Revoke(ctx context.Context, cert *model.Certificate, reason acme.RevocationReason) error
 }
 
+// DashboardPublisher rebuilds and publishes the static dashboard.
+type DashboardPublisher interface {
+	Publish(ctx context.Context) (*protocol.Snapshot, error)
+}
+
 // AdminAPI is served only on the Unix socket. It is never bound to a network
 // address.
 type AdminAPI struct {
@@ -49,6 +54,7 @@ type AdminAPI struct {
 	Orders    OrderManager
 	Renewals  RenewalManager
 	Issuer    CertificateRevoker
+	Dashboard DashboardPublisher
 }
 
 // EnrollmentTokenIssuer mints one-time enrollment tokens.
@@ -593,9 +599,22 @@ func (a *AdminAPI) RevokeCertificate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// PublishDashboard implements POST /v1/admin/dashboard/publish.
+// PublishDashboard implements POST /v1/admin/dashboard/publish. It rebuilds
+// the snapshot from SQLite and writes the page to the configured target so an
+// operator can refresh the dashboard without waiting for the refresh interval.
 func (a *AdminAPI) PublishDashboard(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+	if a.Dashboard == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeInternal,
+			"dashboard publishing is not configured")
+		return
+	}
+	snapshot, err := a.Dashboard.Publish(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal,
+			"dashboard publish failed: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
 }
 
 // Backup implements POST /v1/admin/backup.

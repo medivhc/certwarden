@@ -171,7 +171,9 @@ func runUI(ui *cliui.UI, args []string) error {
 		return runAuditUI(ui, args[1:])
 	case "alerts":
 		return runAlertsUI(ui, args[1:])
-	case "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard":
+	case "dashboard":
+		return runDashboardUI(ui, args[1:])
+	case "keys", "dns", "domain", "agent", "issue", "order", "cert":
 		return errs.ErrNotImplemented
 	default:
 		return unknownCommand(args[0])

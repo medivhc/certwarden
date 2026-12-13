@@ -21,6 +21,7 @@ import (
 	"github.com/medivhc/certwarden/internal/certrepo"
 	"github.com/medivhc/certwarden/internal/config"
 	"github.com/medivhc/certwarden/internal/cryptox"
+	"github.com/medivhc/certwarden/internal/dashboard"
 	"github.com/medivhc/certwarden/internal/distribution"
 	"github.com/medivhc/certwarden/internal/health"
 	"github.com/medivhc/certwarden/internal/store"
@@ -145,6 +146,39 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 		adminAPI.Orders = acmeRuntime.orders
 		adminAPI.Renewals = acmeRuntime.renewals
 		adminAPI.Issuer = acmeRuntime.issuer
+	}
+	if cfg.Dashboard.Enabled {
+		publisher, err := dashboardPublisher(cfg.Dashboard.Publish)
+		if err != nil {
+			return err
+		}
+		service := dashboard.NewService(st)
+		warning, err := config.ParseDuration(cfg.Dashboard.Thresholds.Warning, "dashboard.thresholds.warning")
+		if err != nil {
+			return err
+		}
+		critical, err := config.ParseDuration(cfg.Dashboard.Thresholds.Critical, "dashboard.thresholds.critical")
+		if err != nil {
+			return err
+		}
+		service.SetThresholds(warning, critical)
+		interval, err := config.ParseDuration(cfg.Dashboard.RefreshInterval, "dashboard.refresh_interval")
+		if err != nil {
+			return err
+		}
+		refresher := dashboard.NewRefresher(service, publisher)
+		refresher.Metrics = metrics
+		refresher.Logger = logger
+		refresher.Interval = interval
+		adminAPI.Dashboard = refresher
+		go func() {
+			logger.Info("dashboard publisher started",
+				"refresh_interval", interval,
+				"mode", cfg.Dashboard.Publish.Mode,
+				"dir", cfg.Dashboard.Publish.Dir,
+			)
+			refresher.Run(ctx)
+		}()
 	}
 
 	httpServer := &http.Server{

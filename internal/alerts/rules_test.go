@@ -95,6 +95,8 @@ func TestEvaluateExpiryPicksMostUrgentRule(t *testing.T) {
 		{"two days", now.Add(2 * 24 * time.Hour), "expiring-7d", 2, true},
 		{"one day", now.Add(24 * time.Hour), "expiring-1d", 1, true},
 		{"six hours", now.Add(6 * time.Hour), "expiring-1d", 1, true},
+		{"exactly now", now, "expiring-1d", 0, true},
+		{"already expired", now.Add(-72 * time.Hour), "expiring-1d", 0, true},
 		{"zero expiry", time.Time{}, "", 0, false},
 	}
 	for _, tc := range cases {

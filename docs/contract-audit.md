@@ -25,7 +25,7 @@
    - 所有非 2xx/3xx 响应必须是 `ErrorEnvelope`；唯一例外是 `/readyz` 503
      （返回 `Readiness`，便于探针读取每项检查）。
 3. **组件 schema 契约**：`internal/api/openapi_schema_test.go`
-   - 28 个 component schema 与 Go 类型一一映射；按 JSON tag 反射比对属性名、
+   - 34 个 component schema 与 Go 类型一一映射；按 JSON tag 反射比对属性名、
      类型（string/boolean/integer/int64/array/object/date-time）、必填数组与枚举。
    - 请求 schema 必须声明 `additionalProperties: false`，与 `decodeJSON` 的
      `DisallowUnknownFields` 一致。
@@ -65,7 +65,7 @@ go build ./... && go vet ./... && go test ./...
 | POST | `/v1/admin/orders/{id}/continue` | socket | `ContinueOrderRequest`（可选） | 204 | 204, 400, 409, 503 |
 | POST | `/v1/admin/certificates/{id}/renew` | socket | — | 202 `RenewAccepted` | 202, 404, 409, 503 |
 | POST | `/v1/admin/certificates/{id}/revoke` | socket | `RevokeCertificateRequest`（可选） | 204 | 204, 400, 404, 500, 502, 503 |
-| POST | `/v1/admin/dashboard/publish` | socket | — | — | 501 |
+| POST | `/v1/admin/dashboard/publish` | socket | — | 200 `Snapshot` | 200, 500, 503 |
 | POST | `/v1/admin/backup` | socket | — | — | 501 |
 | POST | `/v1/admin/verify` | socket | — | — | 501 |
 
@@ -91,7 +91,7 @@ go build ./... && go vet ./... && go test ./...
 
 ## 3. 组件 schema 断言
 
-28 个 schema 全部映射到实际序列化它们的 Go 类型：
+34 个 schema 全部映射到实际序列化它们的 Go 类型：
 
 - 错误：`ErrorEnvelope` → `errorEnvelope`，`APIError` → `protocol.APIError`。
 - Admin：`AdminStatus`、`AgentList`/`AdminAgent`、`AuditList`/`AuditEntry`、
@@ -101,6 +101,7 @@ go build ./... && go vet ./... && go test ./...
 - Agent：`EnrollRequest`/`EnrollResponse`、`RefreshRequest`/`RefreshResponse`、
   `CertificateMeta`/`CertificateList`、`Bundle`、`AgentReport`、`RenewRequest`/
   `RenewalResponse`。
+- Dashboard：`Snapshot`/`Summary`、`CertRow`/`AgentCertStatus`/`AgentRow`、`Renewal`。
 - 系统：`Readiness`、`HealthCheckResult`。
 
 断言内容：
@@ -218,6 +219,6 @@ OpenAPI 默认 `additionalProperties: true`，契约比实现宽松。
 
 ## 7. 结论
 
-OpenAPI 的 24 条路径、25 个操作、28 个 schema 均已建立逐端点与逐字段断言；
+OpenAPI 的 24 条路径、25 个操作、34 个 schema 均已建立逐端点与逐字段断言；
 本次修复的 8 项偏差都带有回归测试或负向验证。`go build ./...`、`go vet ./...`、
 `go test ./...` 全绿，可作为 W-42 的契约基线。

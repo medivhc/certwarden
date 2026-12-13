@@ -212,3 +212,44 @@ func TestServerRedactAndMarshalDropSecrets(t *testing.T) {
 		t.Fatalf("unmarshal redacted config: %v", err)
 	}
 }
+
+func TestLoadServerDashboardPublishValidation(t *testing.T) {
+	dataDir := t.TempDir()
+	base := func(extra string) string {
+		return writeConfig(t, "server.yaml", fmt.Sprintf("data_dir: %q\ndashboard:\n  enabled: true\n%s", dataDir, extra))
+	}
+
+	dirMode := base("  publish:\n    mode: \"dir\"\n    dir: \"/srv/dashboard\"\n")
+	cfg, err := LoadServer(dirMode)
+	if err != nil {
+		t.Fatalf("dir publish config rejected: %v", err)
+	}
+	if cfg.Dashboard.Publish.Dir != "/srv/dashboard" {
+		t.Fatalf("publish.dir = %q", cfg.Dashboard.Publish.Dir)
+	}
+
+	missingDir := base("  publish:\n    mode: \"dir\"\n")
+	if _, err := LoadServer(missingDir); err == nil || !strings.Contains(err.Error(), "dashboard.publish.dir") {
+		t.Fatalf("missing dir error = %v", err)
+	}
+
+	missingAnchor := base("  publish:\n    mode: \"nexus-page-dir\"\n    dir: \"/srv/nexus\"\n")
+	if _, err := LoadServer(missingAnchor); err == nil || !strings.Contains(err.Error(), "anchor") {
+		t.Fatalf("missing anchor error = %v", err)
+	}
+
+	withAnchor := base("  publish:\n    mode: \"nexus-page-dir\"\n    dir: \"/srv/nexus\"\n    anchor: \"team/certwarden\"\n    commit_command: [\"git\", \"commit\", \"-am\", \"dashboard\"]\n    commit_timeout: \"10s\"\n")
+	if _, err := LoadServer(withAnchor); err != nil {
+		t.Fatalf("nexus publish config rejected: %v", err)
+	}
+
+	badMode := base("  publish:\n    mode: \"rsync\"\n    dir: \"/srv/dashboard\"\n")
+	if _, err := LoadServer(badMode); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("unsupported mode error = %v", err)
+	}
+
+	badThreshold := base("  publish:\n    mode: \"dir\"\n    dir: \"/srv/dashboard\"\n  thresholds: { warning: \"24h\", critical: \"48h\" }\n")
+	if _, err := LoadServer(badThreshold); err == nil || !strings.Contains(err.Error(), "must not exceed") {
+		t.Fatalf("threshold ordering error = %v", err)
+	}
+}

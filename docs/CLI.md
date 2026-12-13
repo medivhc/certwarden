@@ -19,10 +19,11 @@
 | `warden-server alerts` | 已实现 | 告警生命周期：list/ack/silence/silences/unsilence/resolve |
 | `warden-server check` | 已实现 | 巡检健康报告：数据库、到期分级、续期异常、agent 失联、磁盘 |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
+| `warden-server dashboard` | 已实现 | 从 SQLite 生成静态到期看板（index/styles/app/status.json） |
 | `warden-server version` | 已实现 | 打印构建版本 |
 | `warden-server help` | 已实现 | 打印命令列表 |
 | `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；配置 `acme.cas` 后运行 ACME 订单/续期 worker |
-| `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard` | 未实现 | 预留管理命令，当前返回 `not implemented` |
+| `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert` | 未实现 | 预留管理命令，当前返回 `not implemented` |
 | `warden-agent version` | 已实现 | 打印 agent 构建版本 |
 | `warden-agent help` | 已实现 | 打印 agent 命令列表 |
 | `warden-agent run/once/enroll/doctor/status/sync` | 已实现 | 注册、同步、原子安装、状态与预检 |
@@ -586,6 +587,35 @@ agent 失联窗口；传入 `--rules-file` 时改用服务端 `alerts.rules_file
 结果与 webhook 告警对齐。显式 `--warn-days`/`--critical-days` 仍可覆盖文件推导值。[WARN] 行
 不影响退出码，[FAIL] 行返回 1。
 
+### 11.1 到期看板（dashboard）
+
+`dashboard` 读取与 `check` 相同的 SQLite 数据，生成静态页面到 `--out`。页面资产内嵌在
+二进制中，安装后不依赖源码目录：
+
+```bash
+# 生成到本地目录（原子写入，status.json 最后发布）
+sudo warden-server dashboard --data-dir /var/lib/certwarden --out /var/lib/certwarden/dashboard
+
+# 只输出快照 JSON，便于脚本检查
+sudo warden-server dashboard --data-dir /var/lib/certwarden --json
+
+# 收紧视觉告警边界（默认 warning=720h、critical=168h）
+sudo warden-server dashboard --out ./dashboard --warning 336h --critical 72h
+```
+
+`serve` 在 `dashboard.enabled: true` 时按 `dashboard.refresh_interval` 周期性重建页面，
+并在本地 admin socket 暴露：
+
+```bash
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/dashboard/publish
+```
+
+成功返回本次 `Snapshot` JSON；未配置 dashboard 时返回 503，发布失败返回 500。
+`dashboard.publish.mode` 支持 `dir` 和 `nexus-page-dir`（`anchor` + 可选
+`commit_command`）。页面只读，不包含私钥，但包含域名和 agent 名称；发布目录按部署文档
+限制访问权限。
+
 ## 12. 服务端分发与节点 agent
 
 `warden-server serve` 启动两个监听：
@@ -664,8 +694,9 @@ curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
   http://localhost/v1/admin/certificates/<cert_id>/revoke
 ```
 
-仍未接线：dashboard 发布，以及 `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert`/`dashboard`
-管理命令（当前返回 `not implemented`）。审计查询已同时提供 admin API 与 `warden-server audit`。
+仍未接线：`keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert` 管理命令（当前返回
+`not implemented`）。看板发布已由 `warden-server dashboard`、serve 的
+`dashboard.enabled` 刷新和 `POST /v1/admin/dashboard/publish` 提供。
 
 ## 13. 排障速查
 
