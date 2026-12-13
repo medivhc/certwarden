@@ -120,8 +120,7 @@ func TestParseLeaf(t *testing.T) {
 
 func TestParseChain(t *testing.T) {
 	_, certPEM, keyPEM := testKeyAndCert(t, "example.com", []string{"example.com"}, 1)
-	chain := append(append([]byte(nil), keyPEM...), certPEM...)
-	chain = append(chain, certPEM...)
+	chain := append(append([]byte(nil), certPEM...), certPEM...)
 	certs, err := ParseChain(chain)
 	if err != nil {
 		t.Fatalf("ParseChain: %v", err)
@@ -129,8 +128,21 @@ func TestParseChain(t *testing.T) {
 	if len(certs) != 2 {
 		t.Fatalf("certificates = %d, want 2", len(certs))
 	}
+	// A chain must not smuggle non-certificate blocks: chain.pem is distributed
+	// verbatim to agents, so an embedded private key would be a leak.
+	mixed := append(append([]byte(nil), keyPEM...), certPEM...)
+	if _, err := ParseChain(mixed); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ParseChain(key+cert) error = %v, want ErrInvalid", err)
+	}
 	if _, err := ParseChain(keyPEM); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("ParseChain(key) error = %v, want ErrInvalid", err)
+	}
+	trailing := append(append([]byte(nil), certPEM...), []byte("garbage")...)
+	if _, err := ParseChain(trailing); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ParseChain(trailing) error = %v, want ErrInvalid", err)
+	}
+	if _, err := ParseChain([]byte(" \n\t")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ParseChain(empty) error = %v, want ErrInvalid", err)
 	}
 }
 

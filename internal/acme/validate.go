@@ -44,6 +44,9 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err != nil {
 		return nil, err
 	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, invalidCert(err)
+	}
 	privateKey, err := parsePrivateKey(privateKeyPEM)
 	if err != nil {
 		return nil, err
@@ -54,14 +57,8 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err := matchNames(leaf, requested); err != nil {
 		return nil, err
 	}
-	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
 		return nil, invalidCert(err)
-	}
-	if !leaf.NotAfter.After(now) {
-		return nil, fmt.Errorf("%w: certificate already expired at %s", ErrCertificateInvalid, leaf.NotAfter.UTC())
-	}
-	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
-		return nil, fmt.Errorf("%w: certificate not valid before %s", ErrCertificateInvalid, leaf.NotBefore.UTC())
 	}
 	if len(chainPEM) > 0 {
 		if err := verifyChain(leaf, chainPEM, roots, now); err != nil {

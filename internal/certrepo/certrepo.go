@@ -3,6 +3,7 @@
 package certrepo
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -583,9 +584,15 @@ func validateKeyType(keyType protocol.KeyType, leaf *x509.Certificate) error {
 }
 
 func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x509.Certificate, []byte, error) {
+	if result == nil {
+		return nil, nil, errors.New("certrepo: issue result is required")
+	}
 	leaf, err := parseLeaf(result.CertPEM)
 	if err != nil {
 		return nil, nil, err
+	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	key, err := parsePrivateKey(result.PrivateKeyPEM)
 	if err != nil {
@@ -597,32 +604,67 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
-	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
 		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
-	if !leaf.NotAfter.After(now) {
-		return nil, nil, fmt.Errorf("certrepo: certificate expired at %s", leaf.NotAfter.UTC())
-	}
-	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
-		return nil, nil, fmt.Errorf("certrepo: certificate not valid before %s", leaf.NotBefore.UTC())
-	}
-	chainPEM := result.ChainPEM
-	if len(chainPEM) > 0 {
-		chainCerts, err := parseChain(chainPEM)
+	var chainCerts []*x509.Certificate
+	if len(result.ChainPEM) > 0 {
+		chainCerts, err = parseChain(result.ChainPEM)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := leaf.CheckSignatureFrom(chainCerts[0]); err != nil {
-			return nil, nil, fmt.Errorf("certrepo: leaf is not signed by chain issuer: %w", err)
+		if err := validateChain(leaf, chainCerts); err != nil {
+			return nil, nil, err
 		}
 	}
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
-		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
-	} else if err := certutil.CheckFullchainLeaf(fullchain, leaf); err != nil {
-		return nil, nil, fmt.Errorf("certrepo: %w", err)
+		fullchain = append(append([]byte(nil), result.CertPEM...), result.ChainPEM...)
+	} else {
+		fcCerts, err := parseChain(fullchain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
+		}
+		if !bytes.Equal(fcCerts[0].Raw, leaf.Raw) {
+			return nil, nil, errors.New("certrepo: fullchain does not start with the issued leaf")
+		}
+		if len(fcCerts) != len(chainCerts)+1 {
+			return nil, nil, fmt.Errorf("certrepo: fullchain has %d certificates, want %d", len(fcCerts), len(chainCerts)+1)
+		}
+		for i, cert := range chainCerts {
+			if !bytes.Equal(fcCerts[i+1].Raw, cert.Raw) {
+				return nil, nil, fmt.Errorf("certrepo: fullchain certificate %d does not match chain", i+1)
+			}
+		}
 	}
 	return leaf, fullchain, nil
+}
+
+// validateChain rejects duplicated certificates, a chain that repeats the leaf,
+// and a chain whose order does not run leaf -> issuer -> ... -> root.
+func validateChain(leaf *x509.Certificate, chain []*x509.Certificate) error {
+	if len(chain) == 0 {
+		return errors.New("certrepo: chain contains no certificates")
+	}
+	seen := make(map[string]struct{}, len(chain))
+	for i, cert := range chain {
+		if bytes.Equal(cert.Raw, leaf.Raw) {
+			return errors.New("certrepo: chain contains the leaf certificate")
+		}
+		if _, dup := seen[string(cert.Raw)]; dup {
+			return fmt.Errorf("certrepo: chain contains duplicate certificate %d", i)
+		}
+		seen[string(cert.Raw)] = struct{}{}
+	}
+	if err := leaf.CheckSignatureFrom(chain[0]); err != nil {
+		return fmt.Errorf("certrepo: leaf is not signed by chain issuer: %w", err)
+	}
+	for i := 0; i+1 < len(chain); i++ {
+		if err := chain[i].CheckSignatureFrom(chain[i+1]); err != nil {
+			return fmt.Errorf("certrepo: chain order invalid between certificates %d and %d: %w", i, i+1, err)
+		}
+	}
+	return nil
 }
 
 func parseLeaf(certPEM []byte) (*x509.Certificate, error) {

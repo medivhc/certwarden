@@ -90,16 +90,15 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 	if err := certutil.MatchNames(leaf, b.Names, certutil.MatchOptions{NormalizeLeafNames: true}); err != nil {
 		return nil, fmt.Errorf("agent: bundle names: %w", err)
 	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, fmt.Errorf("agent: bundle profile: %w", err)
+	}
 	now := i.now().UTC()
-	if !leaf.NotAfter.After(now) {
-		return nil, fmt.Errorf("agent: certificate already expired")
+	if err := certutil.ValidateValidity(leaf, now, 5*time.Minute); err != nil {
+		return nil, fmt.Errorf("agent: %w", err)
 	}
-	if leaf.NotBefore.After(now.Add(5 * time.Minute)) {
-		return nil, fmt.Errorf("agent: certificate is not valid yet")
-	}
-	if _, err := certutil.ParseLeaf([]byte(b.FullchainPEM)); err != nil {
-		return nil, fmt.Errorf("agent: fullchain: %w", err)
-	}
+	// parseFullchain already parsed and signature-checked every block; calling
+	// ParseLeaf on the full chain would reject valid leaf+issuer bundles.
 	if !i.hasKey {
 		return nil, fmt.Errorf("agent: bundle decryption key is not configured")
 	}
