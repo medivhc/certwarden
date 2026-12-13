@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -85,6 +86,78 @@ func TestNormalizeNames(t *testing.T) {
 		if !errors.Is(err, ErrInvalid) {
 			t.Fatalf("NormalizeNames(%v) error = %v, want ErrInvalid", bad, err)
 		}
+	}
+}
+
+func TestNormalizeNamesBoundaries(t *testing.T) {
+	longLabel := strings.Repeat("a", 63)
+	tooLongLabel := strings.Repeat("a", 64)
+	maxName := strings.Join([]string{longLabel, longLabel, longLabel, strings.Repeat("a", 61)}, ".")
+	if len(maxName) != 253 {
+		t.Fatalf("test name length = %d, want 253", len(maxName))
+	}
+	tooLongName := maxName + "b"
+
+	valid := []string{
+		"example.com",
+		"localhost",
+		"*.example.com",
+		longLabel + ".example.com",
+		maxName,
+		"a-b.example.com",
+		"xn--mnchen-3ya.example",
+	}
+	for _, name := range valid {
+		if _, err := NormalizeNames([]string{name}); err != nil {
+			t.Fatalf("NormalizeNames(%q): %v", name, err)
+		}
+	}
+
+	invalid := map[string]string{
+		"empty label":         "a..b",
+		"leading dot":         ".example.com",
+		"double trailing dot": "example.com..",
+		"overlong label":      tooLongLabel + ".example.com",
+		"overlong name":       tooLongName,
+		"control character":   "exa\nmple.com",
+		"nul byte":            "a\x00b.example.com",
+		"space":               "exa mple.com",
+		"underscore":          "_acme-challenge.example.com",
+		"leading hyphen":      "-bad.example.com",
+		"trailing hyphen":     "bad-.example.com",
+		"wildcard in middle":  "foo.*.example.com",
+		"double wildcard":     "*.*.example.com",
+		"bare wildcard":       "*.",
+	}
+	for label, name := range invalid {
+		t.Run(label, func(t *testing.T) {
+			if _, err := NormalizeNames([]string{name}); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("NormalizeNames(%q) error = %v, want ErrInvalid", name, err)
+			}
+		})
+	}
+
+	atLimit := make([]string, maxDNSNames)
+	for i := range atLimit {
+		atLimit[i] = fmt.Sprintf("host-%03d.example.com", i)
+	}
+	if _, err := NormalizeNames(atLimit); err != nil {
+		t.Fatalf("NormalizeNames(%d names): %v", len(atLimit), err)
+	}
+	if _, err := NormalizeNames(append(atLimit, "one-too-many.example.com")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("NormalizeNames(%d names) error = %v, want ErrInvalid", len(atLimit)+1, err)
+	}
+}
+
+func TestMatchNamesRejectsSeparatorAliasing(t *testing.T) {
+	// Joining sorted SANs with a NUL separator would make these lists
+	// indistinguishable; element-wise comparison must reject them.
+	leaf := &x509.Certificate{DNSNames: []string{"a\x00b"}}
+	if err := MatchNames(leaf, []string{"a", "b"}, MatchOptions{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("MatchNames collision error = %v, want ErrInvalid", err)
+	}
+	if err := MatchNames(leaf, []string{"a\x00b"}, MatchOptions{}); err != nil {
+		t.Fatalf("exact SAN match: %v", err)
 	}
 }
 

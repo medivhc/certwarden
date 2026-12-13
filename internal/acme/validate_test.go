@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-acme/lego/v4/certcrypto"
+	"github.com/medivhc/certwarden/internal/certutil"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -121,6 +122,26 @@ func TestValidateIssuedKeyMismatch(t *testing.T) {
 	}
 }
 
+func TestValidateIssuedRejectsInvalidValidityWindow(t *testing.T) {
+	now := time.Now().UTC()
+	names := []string{"example.com"}
+
+	t.Run("inverted window", func(t *testing.T) {
+		certPEM, chainPEM, keyPEM, roots := generateTestChain(t, names, now.Add(2*time.Minute), now.Add(time.Minute))
+		if _, err := validateIssued(certPEM, chainPEM, keyPEM, names, roots, now); !errors.Is(err, ErrCertificateInvalid) {
+			t.Fatalf("error = %v, want ErrCertificateInvalid", err)
+		}
+	})
+	t.Run("overlong window", func(t *testing.T) {
+		notBefore := now.Add(-time.Hour)
+		notAfter := notBefore.Add(certutil.MaxCertificateLifetime + time.Second)
+		certPEM, chainPEM, keyPEM, roots := generateTestChain(t, names, notBefore, notAfter)
+		if _, err := validateIssued(certPEM, chainPEM, keyPEM, names, roots, now); !errors.Is(err, ErrCertificateInvalid) {
+			t.Fatalf("error = %v, want ErrCertificateInvalid", err)
+		}
+	})
+}
+
 func TestNormalizeNames(t *testing.T) {
 	got, err := normalizeNames([]string{" Example.COM. ", "www.example.com", "example.com", "*.example.com"})
 	if err != nil {
@@ -145,7 +166,7 @@ func TestNormalizeNames(t *testing.T) {
 			t.Fatalf("idn names = %v, want %v", idn, wantIDN)
 		}
 	}
-	for _, bad := range [][]string{{}, {""}, {"*.*.example.com"}, {"a..b"}} {
+	for _, bad := range [][]string{{}, {""}, {"*.*.example.com"}, {"a..b"}, {"bad_name.example"}, {"exam\nple.com"}} {
 		if _, err := normalizeNames(bad); err == nil {
 			t.Fatalf("expected error for %v", bad)
 		}

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/net/idna"
 )
@@ -22,6 +23,20 @@ import (
 // ErrInvalid marks malformed DNS names or certificate material. Callers can
 // use errors.Is to classify a validation failure without matching error text.
 var ErrInvalid = errors.New("invalid certificate material")
+
+const (
+	// maxDNSNameLength is the longest textual DNS name accepted in a SAN.
+	maxDNSNameLength = 253
+	// maxDNSLabelLength is the longest single label (RFC 1035).
+	maxDNSLabelLength = 63
+	// maxDNSNames matches the per-certificate SAN limit used by public ACME
+	// CAs and prevents unbounded order payloads.
+	maxDNSNames = 100
+	// MaxCertificateLifetime bounds the validity window accepted from a CA.
+	// Public TLS certificates are short-lived; a multi-decade certificate would
+	// silently opt out of renewal and extend key exposure.
+	MaxCertificateLifetime = 10 * 365 * 24 * time.Hour
+)
 
 // invalidError carries a caller-facing message while still classifying the
 // failure as ErrInvalid. This keeps the historical message text (no sentinel
@@ -70,6 +85,9 @@ func NormalizeNames(names []string) ([]string, error) {
 			}
 			name = NormalizeName(ascii)
 		}
+		if err := validateDNSName(name); err != nil {
+			return nil, invalidf("invalid domain %q: %v", raw, err)
+		}
 		if _, ok := seen[name]; ok {
 			continue
 		}
@@ -79,7 +97,53 @@ func NormalizeNames(names []string) ([]string, error) {
 	if len(out) == 0 {
 		return nil, invalidf("no domain names requested")
 	}
+	if len(out) > maxDNSNames {
+		return nil, invalidf("too many domain names: %d (limit %d)", len(out), maxDNSNames)
+	}
 	return out, nil
+}
+
+// validateDNSName enforces the wire-format limits and hostname alphabet that
+// ACME CAs apply. Without this check overlong names, control characters, or
+// underscores would reach the CA, logs, and persistent storage before being
+// rejected (or accepted by a more permissive private CA).
+func validateDNSName(name string) error {
+	if len(name) > maxDNSNameLength {
+		return fmt.Errorf("name is %d bytes, limit is %d", len(name), maxDNSNameLength)
+	}
+	host := name
+	if strings.HasPrefix(host, "*.") {
+		host = host[2:]
+	}
+	if host == "" {
+		return errors.New("empty name")
+	}
+	for _, label := range strings.Split(host, ".") {
+		if err := validateDNSLabel(label); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDNSLabel(label string) error {
+	if len(label) == 0 {
+		return errors.New("empty label")
+	}
+	if len(label) > maxDNSLabelLength {
+		return fmt.Errorf("label is %d bytes, limit is %d", len(label), maxDNSLabelLength)
+	}
+	if label[0] == '-' || label[len(label)-1] == '-' {
+		return fmt.Errorf("label %q starts or ends with a hyphen", label)
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			continue
+		}
+		return fmt.Errorf("label %q contains invalid character %q", label, c)
+	}
+	return nil
 }
 
 // IsASCII reports whether s contains only 7-bit bytes.
@@ -206,10 +270,25 @@ func MatchNames(leaf *x509.Certificate, requested []string, opts MatchOptions) e
 	}
 	sort.Strings(want)
 	sort.Strings(got)
-	if strings.Join(want, "\x00") != strings.Join(got, "\x00") {
+	if !equalNames(want, got) {
 		return invalidf("SAN mismatch: requested %v, got %v", want, got)
 	}
 	return nil
+}
+
+// equalNames compares the sorted SAN lists element-wise. Joining them with a
+// separator would let a name containing that byte alias a longer list (for
+// example ["a", "b"] versus ["a\x00b"]).
+func equalNames(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Fingerprint returns the lower-case hex SHA-256 of the DER certificate.

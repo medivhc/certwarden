@@ -14,6 +14,7 @@ import (
 
 	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/certrepo"
+	"github.com/medivhc/certwarden/internal/certutil"
 	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
@@ -463,21 +464,19 @@ func newOrderID() string {
 }
 
 func normalizeNames(names []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(names))
-	out := make([]string, 0, len(names))
+	// Preserve the historical behaviour of skipping blank entries, but route
+	// the remaining names through the shared validator so an order cannot be
+	// queued with a name the issuer or repository would reject later.
+	cleaned := make([]string, 0, len(names))
 	for _, name := range names {
-		name = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(name, ".")))
-		if name == "" {
+		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
+		cleaned = append(cleaned, name)
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%w: at least one domain is required", ErrInvalidOrder)
+	out, err := certutil.NormalizeNames(cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidOrder, err)
 	}
 	return out, nil
 }

@@ -44,6 +44,18 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err != nil {
 		return nil, err
 	}
+	if leaf.IsCA {
+		return nil, fmt.Errorf("%w: issued certificate is a CA certificate", ErrCertificateInvalid)
+	}
+	if len(leaf.ExtKeyUsage) > 0 && !hasServerAuth(leaf.ExtKeyUsage) {
+		return nil, fmt.Errorf("%w: issued certificate is not valid for server authentication", ErrCertificateInvalid)
+	}
+	if !leaf.NotAfter.After(leaf.NotBefore) {
+		return nil, fmt.Errorf("%w: certificate validity window is empty or inverted (%s to %s)", ErrCertificateInvalid, leaf.NotBefore.UTC(), leaf.NotAfter.UTC())
+	}
+	if leaf.NotAfter.Sub(leaf.NotBefore) > certutil.MaxCertificateLifetime {
+		return nil, fmt.Errorf("%w: certificate lifetime %s exceeds %s", ErrCertificateInvalid, leaf.NotAfter.Sub(leaf.NotBefore), certutil.MaxCertificateLifetime)
+	}
 	privateKey, err := parsePrivateKey(privateKeyPEM)
 	if err != nil {
 		return nil, err
@@ -75,6 +87,15 @@ func parseLeaf(certPEM []byte) (*x509.Certificate, error) {
 		return nil, invalidCert(err)
 	}
 	return leaf, nil
+}
+
+func hasServerAuth(usages []x509.ExtKeyUsage) bool {
+	for _, usage := range usages {
+		if usage == x509.ExtKeyUsageServerAuth || usage == x509.ExtKeyUsageAny {
+			return true
+		}
+	}
+	return false
 }
 
 func parsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
