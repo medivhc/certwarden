@@ -35,6 +35,18 @@
 
 ### Added
 
+- 告警生命周期与 drill 自动化补全（p54-ops-iter）：新增
+  `TestAlertsLifecycleSurvivesReopen`，用 `alerts ack → silence → silences →
+  resolve → list` 的真实 CLI 调用覆盖进程重启边界（每个子命令自行打开/关闭 SQLite），
+  确认 ack/silence/resolve 状态跨进程可见且 resolve 后不再出现在 firing 视图。新增
+  **可选** 月度告警/轮换演练：`deploy/scripts/certwarden-ops-drill.sh` 以
+  `flock`、独立运行目录、`"ok": true` 判据和 `RETENTION_RUNS` 清理包装
+  `deploy/ops-drill.sh`，配套 `certwarden-ops-drill.service` / `.timer`（每月 1 日
+  04:17 UTC）与 `deploy/examples/ops-drill.env.example`；`deploy/install.sh` 增加
+  `--with-ops-drill-timer`，默认不安装。`docs/RUNBOOK.md` §3.3 与 `docs/drill.md`
+  §10.2 给出安装、变量、报告与失败处置；`install-smoke.sh` 校验默认不安装、开启后
+  单元/脚本/env 齐全。本项不改生产行为；验收记录见
+  [`docs/acceptance/p54-ops-iter.md`](docs/acceptance/p54-ops-iter.md)。
 - 签发与批量续期基准复跑（p53-bench-iter）：在 `origin/main` @ `13b7a4f` 上按 P25 同口径
   运行 `make bench-issue BENCH_ISSUE_COUNT=5`，100 并发签发中位 **164.0 ms /
   609.8 certs/s**、100 张批量续期中位 **0.773 s / 129.3 renewals/s**；相对 P25 分别

@@ -213,6 +213,7 @@ artifact 上传；本地复跑时建议显式传 `--report-dir`，避免混入�
 | 告警/轮换链路失效 | `RUNBOOK.md` §6.5 | `drill.result` 失败证据、webhook 断连与恢复 |
 | 备份归档损坏 | `scripts/drill-backup-corruption.sh` / `make backup-corruption-drill` | 截断/位翻转/超限归档被拒绝、现有 DB 不被破坏（`RUNBOOK.md` §6.8） |
 | 告警+轮换风暴一键演练 | `deploy/ops-drill.sh` / `make ops-drill` | 告警链路证据、并行轮换风暴、p26 基准 smoke |
+| 告警+轮换月度定时演练 | `certwarden-ops-drill.timer`（`--with-ops-drill-timer`） | 无人值守留证据、失败保留现场（`RUNBOOK.md` §3.3） |
 | 部署验证 | `deploy/verify-deployment.sh` | 安装、serve、指标、agent、告警 |
 | 真实 ACME | `make pebble-integration` | 本地 Pebble 真实 HTTP-01 签发 |
 
@@ -291,6 +292,33 @@ MAILTO=root
 与生命周期 drill 一样，它只使用本地 CA、隔离目录和一次性归档，不读取生产数据目录，
 也不访问公网 ACME。`make backup-corruption-drill-cron` 会在仓库内用临时目录跑一次包装
 脚本，验证锁、超时、报告判据与清理逻辑。
+
+### 10.2 每月告警/轮换演练（`certwarden-ops-drill.timer`）
+
+`deploy/install.sh install --with-ops-drill-timer` 会额外安装
+`certwarden-ops-drill.service` / `certwarden-ops-drill.timer`，每月 1 日 04:17 UTC
+跑一次告警/轮换链 + 轮换风暴（默认 `PROFILE=quick`、`SKIP_BENCH=1`）。该定时器默认
+不安装，因为包装脚本 `deploy/scripts/certwarden-ops-drill.sh` 需要一个源码 checkout
+来调用 `deploy/ops-drill.sh`。
+
+```bash
+systemctl list-timers certwarden-ops-drill.timer
+journalctl -u certwarden-ops-drill.service -n 100 --no-pager
+jq '{ok,profile,steps}' /var/lib/certwarden-ops-drill/reports/latest/ops-drill.json
+```
+
+包装脚本提供：
+
+- `flock` 防重入；
+- 每次运行一个 `run-<UTC>-<pid>/` 目录，报告为 `ops-drill.json`；
+- 仅当报告 `"ok": true` 且退出码为 0 时更新 `REPORT_DIR/latest` 并按
+  `RETENTION_RUNS`（默认 8）清理旧目录；失败保留现场并非零退出；
+- `PROFILE` / `SKIP_BENCH` / `WARDEN_SERVER_BIN` / `GO` 均可通过
+  `/etc/certwarden/ops-drill.env` 覆盖。
+
+默认使用已安装二进制并跳过基准 smoke，因此不需要 `go` 工具链；启用基准或清空
+`WARDEN_SERVER_BIN` 时要保证 `GOCACHE` / `GOMODCACHE` 对服务可写。完整变量说明与
+失败处置见 [`RUNBOOK.md` §3.3](RUNBOOK.md)。
 
 ---
 

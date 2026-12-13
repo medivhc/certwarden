@@ -179,6 +179,63 @@ serve/agent/指标验证仍用 `make verify-deployment`。
 - 与 `make ga-acceptance` 的区别：不含 lint/security-scan/安装验证和并行
   `rotation-drill`，适合值班窗口快速复核；发布前仍以 `ga-acceptance` 为准。
 
+### 3.3 每月告警/轮换演练（`certwarden-ops-drill.timer`）
+
+`make ops-regression` 适合值班窗口手工跑；如果希望无人值守地留证据，可让安装器
+额外安装一个**可选**的每月定时器（默认不安装）：
+
+```bash
+# 需要机器上有源码 checkout（默认 /opt/certwarden），因为要调用 deploy/ops-drill.sh
+sudo deploy/install.sh install --domain warden.example.com --with-ops-drill-timer
+```
+
+安装内容：
+
+- `certwarden-ops-drill.service` / `certwarden-ops-drill.timer`：每月 1 日
+  04:17 UTC（随机延迟 ≤15 分钟）运行一次；
+- `/usr/local/sbin/certwarden-ops-drill.sh`：`deploy/ops-drill.sh` 的包装脚本；
+- `/etc/certwarden/ops-drill.env`：模板 `deploy/examples/ops-drill.env.example`；
+- 报告根目录 `/var/lib/certwarden-ops-drill/reports`。
+
+```bash
+systemctl list-timers certwarden-ops-drill.timer
+systemctl status certwarden-ops-drill.service --no-pager
+journalctl -u certwarden-ops-drill.service -n 100 --no-pager
+
+# 最近一次成功运行（latest 只在报告 ok=true 时更新）
+readlink -f /var/lib/certwarden-ops-drill/reports/latest
+jq '{ok,profile,steps}' "$(readlink -f /var/lib/certwarden-ops-drill/reports/latest)/ops-drill.json"
+
+# 手工补跑（与 timer 使用同一脚本和 env）
+sudo systemctl start certwarden-ops-drill.service
+```
+
+包装脚本的行为与 `certwarden-drill.sh` 对齐：`flock` 防重入；每次运行写入独立的
+`run-<UTC>-<pid>/`，报告为 `ops-drill.json`；只有 `"ok": true` 且退出码为 0 才更新
+`$REPORT_DIR/latest` 并按 `RETENTION_RUNS`（默认 8）清理旧目录，失败保留现场并非零退出。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `REPO_DIR` | 安装时的源码路径 | 必须是含 `deploy/ops-drill.sh` 的 checkout |
+| `REPORT_DIR` | `/var/lib/certwarden-ops-drill/reports` | 每次运行的报告根目录 |
+| `RETENTION_RUNS` | `8` | 保留的运行目录份数 |
+| `PROFILE` | `quick` | `quick` 或 `full`；`full` 更慢、覆盖更大 |
+| `SKIP_BENCH` | `1` | 默认跳过 `BenchmarkRotationStorm` smoke |
+| `WARDEN_SERVER_BIN` | `/usr/local/bin/warden-server` | 已安装二进制；设置后不再现场编译 |
+| `GO` | `go` | 需要现场编译或跑基准时使用的工具链 |
+| `LOCK_FILE` | `/run/lock/certwarden-ops-drill.lock` | 互斥锁 |
+
+默认组合（已安装二进制 + `SKIP_BENCH=1`）不调用 `go`，因此定时器在
+`ProtectHome=true` 的 unit 里也能运行。若把 `SKIP_BENCH` 改为 `0` 或清空
+`WARDEN_SERVER_BIN`，服务会现场编译/跑基准，需要保证 `GO` 可用，并把
+`GOCACHE` / `GOMODCACHE` 指到服务可读写的目录（unit 的 `ProtectHome=true` 会隐藏
+`/root`；可在 `Environment=` 或 env 文件里覆盖）。
+
+- 该定时器只证明“本机二进制 + 告警/轮换链”可用，不替代 §3.2 的人工回归，也不替代
+  真实 staging ACME/DNS 验收。
+- 失败处置：先看 `run.log` 与 `ops-drill.json` 中的失败步骤；恢复后手工
+  `systemctl start` 补跑一次，确认 `latest` 已指向新的成功运行。
+
 ## 4. 证书、续期与监控
 
 ```bash

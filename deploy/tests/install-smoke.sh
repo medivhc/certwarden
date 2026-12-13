@@ -24,9 +24,24 @@ test -f "$stage/etc/systemd/system/certwarden-server.service"
 test -f "$stage/etc/caddy/certwarden.caddy"
 grep -Fq "import /etc/caddy/certwarden.caddy" "$stage/etc/caddy/Caddyfile"
 test "$(cat "$stage/etc/certwarden/master.key" | wc -c)" -gt 0
+# The monthly alert/rotation drill is opt-in and must stay out of a default install.
+test ! -e "$stage/etc/systemd/system/certwarden-ops-drill.timer"
 
 echo "== doctor =="
 run doctor
+
+echo "== ops drill timer (opt-in) =="
+run install --binary "$bin/warden-server" --domain test.example.com --no-start --with-ops-drill-timer
+test -f "$stage/etc/systemd/system/certwarden-ops-drill.service"
+test -f "$stage/etc/systemd/system/certwarden-ops-drill.timer"
+test -x "$stage/usr/local/sbin/certwarden-ops-drill.sh"
+envfile="$stage/etc/certwarden/ops-drill.env"
+test -f "$envfile"
+test "$(stat -c %a "$envfile")" = "600"
+grep -Fq "REPO_DIR=$repo" "$envfile"
+grep -Fq "PROFILE=quick" "$envfile"
+grep -Fq "SKIP_BENCH=1" "$envfile"
+run doctor --with-ops-drill-timer
 
 echo "== upgrade =="
 run upgrade --binary "$bin/warden-server-v2"
