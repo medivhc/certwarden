@@ -81,6 +81,9 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 	if got := certutil.Fingerprint(leaf); got != b.FingerprintSHA256 {
 		return nil, fmt.Errorf("agent: bundle fingerprint mismatch")
 	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, fmt.Errorf("agent: bundle leaf profile: %w", err)
+	}
 	if err := checkChain(leaf, chain); err != nil {
 		return nil, err
 	}

@@ -54,6 +54,9 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err := matchNames(leaf, requested); err != nil {
 		return nil, err
 	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, invalidCert(err)
+	}
 	if !leaf.NotAfter.After(now) {
 		return nil, fmt.Errorf("%w: certificate already expired at %s", ErrCertificateInvalid, leaf.NotAfter.UTC())
 	}
