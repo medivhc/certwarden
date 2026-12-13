@@ -4,6 +4,8 @@
 基准代码位于：
 
 - `internal/store/benchmark_test.go`：大规模 store 扫描、到期续期查询、点查、版本写入
+- `internal/store/alert_lifecycle_benchmark_test.go`：告警生命周期 API（create/ack/silence/resolve）
+  在 50/500 并发下的 p50/p95 与吞吐（SQLite StateStore 生产路径）
 - `internal/certrepo/benchmark_test.go`：单次续期落盘（校验 + 私钥封装 + fsync + SQLite）、
   100 并发签发吞吐（`BenchmarkConcurrentIssuance100`）
 - `internal/certrepo/validation_benchmark_test.go`：100/500/1000 张签发结果的校验路径
@@ -44,6 +46,9 @@
 > `origin/main` @ `57c48bc`（p28/p29 已合入）；共享盘 4 KiB fsync 中位 **10.09 ms**、
 > P95 **474.17 ms**，load average 1.9–3.4；结果见
 > 《p29 多证书并发轮换三档（100/500/1000）》。
+> p33 告警生命周期 API 并发基准：2026-12-13（UTC 2026-12-13 04:00 起），基于
+> `origin/main` @ `4d47ef9`；50/500 并发下的 create/ack/silence/resolve p50/p95
+> 与吞吐见《P33 告警生命周期 API 并发基准（50/500）》。本轮为该 API 首次基线。
 > 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
 
@@ -761,6 +766,69 @@ go test ./internal/drill -run '^$' \
   使吞吐区间下探到 57–76/s。100 张批次较短，本轮没有撞上秒级停顿。
 - **容量建议不变。** 100–500 张适合对尾延迟敏感的补签/演练；1000 张整批约 5 s，
   仍在 p26 给出的单批上限内；超过 1000 张应分批，并结合磁盘 fsync p99 评估。
+
+## P33 告警生命周期 API 并发基准（50/500）
+
+P31/P32 合入的告警生命周期把 ack、silence、resolve 落到 SQLite 的
+`alert_state` / `alert_silences`，但此前没有并发基准。本轮新增
+`BenchmarkAlertLifecycleSQLite`，直接调用公开的 `alerts.Lifecycle` API，底层使用
+生产 `store.SQLiteStore`（WAL、`synchronous=NORMAL`、`MaxOpenConns(1)`），
+因此数字包含真实的 SQLite 单写队列，而不是内存 fake。
+
+复测于 2026-12-13（UTC 2026-12-13 04:00–04:01）在 `origin/main` @ `4d47ef9`
+上进行，`-benchtime=1x -count=3`。同期 load average 约 1.5–2.0，根分区使用率
+97%、可用约 8 GiB；共享盘仍会偶发秒级 WAL checkpoint 停顿。
+
+```bash
+make bench-alerts
+# 等价
+go test ./internal/store -run '^$' -bench 'BenchmarkAlertLifecycleSQLite' \
+  -benchtime=1x -count=3
+```
+
+口径：
+
+- 每个子基准是一批：**50 或 500 个 goroutine**，每个执行 **10 次**操作，
+  每批 500 或 5,000 次操作；`-benchtime=1x` 表示一次迭代正好是一批。
+- 每次操作使用唯一 key（`bench-cert-<op>-<n>`），避免命中去重/缓存；
+  ack 和 resolve 的目标告警在计时前用 `PutAlert` 预置为 `firing`。
+- p50/p95 是**单次操作的墙钟时延**，包含在 50/500 路并发下排队等待 SQLite
+  单写连接的时间；吞吐是整批操作数除以批次墙钟。
+- `create` = `Notify`（GetAlert + ListSilences + PutAlert）；
+  `ack` = `Acknowledge`（ListAlerts + PutAlert）；`silence` = `Silence`
+  （单条 PutSilence）；`resolve` = `Resolve`（ListAlerts + markResolved/PutAlert）。
+- 下表取 3 轮的中位数；`p95 最大` 是 3 轮中最慢一次，用于暴露共享盘的停顿。
+
+| 操作 | 并发 | p50 中位 | p95 中位 | p95 最大 | 吞吐中位 | 吞吐区间 |
+|---|---:|---:|---:|---:|---:|---:|
+| create | 50 | 6.6 ms | 70.4 ms | 73.9 ms | 2,468/s | 2,396–2,862/s |
+| ack | 50 | 6.9 ms | 70.6 ms | 74.8 ms | 1,723/s | 1,633–1,767/s |
+| silence | 50 | 2.9 ms | 54.6 ms | 57.2 ms | 4,734/s | 4,436–4,899/s |
+| resolve | 50 | 5.5 ms | 66.4 ms | 69.7 ms | 1,847/s | 1,796–1,884/s |
+| create | 500 | 187.0 ms | 494.7 ms | 2,328.5 ms | 2,056/s | 1,143–2,131/s |
+| ack | 500 | 219.1 ms | 639.0 ms | 2,151.9 ms | 1,669/s | 1,083–1,746/s |
+| silence | 500 | 73.0 ms | 350.5 ms | 1,883.1 ms | 3,688/s | 1,598–3,818/s |
+| resolve | 500 | 190.8 ms | 608.2 ms | 2,170.7 ms | 1,741/s | 1,088–1,799/s |
+
+分析：
+
+- **吞吐由 SQLite 单写连接封顶。** 并发从 50 提到 500 后，四类操作的稳态吞吐
+  基本不变（create 2.1k/s、ack 1.7k/s、silence 3.7k/s、resolve 1.7k/s），
+  上升的只是排队时延：p50 从 3–7 ms 增到 73–219 ms，符合单写队列的线性等待。
+- **ack/resolve 约是 create 的 1.5–2× 成本。** 两者都要先
+  `ListAlerts` 再回写，且 seeded 记录更大；silence 只插入一行，是四类里最快的，
+  50 并发 p50 2.9 ms、吞吐 4.7k/s。
+- **尾部由磁盘停顿主导。** 500 并发下 p95 中位为 0.35–0.64 s，但 3 轮里各有
+  一次 1.9–2.3 s 的 p95 尖峰；同一轮吞吐会从 ~2.0k/s 掉到 1.1k/s。这与
+  §“已知偏差”记录的共享盘秒级 fsync/WAL 停顿一致，不是 API 或 SQL 退化。
+  对延迟敏感的批量 ack/resolve，应按 100–200 路分批，而不是一次打满 500。
+- **与上轮对比：无。** 这是告警生命周期 API 的首个基准，没有历史数字可直接
+  比较；后续复测请用同一命令和同一批大小，并以 p50/吞吐中位为主、p95 结合
+  `p95 最大` 一起看。
+- **容量含义。** ack/silence/resolve 是运维与 `warden-server alerts` CLI 的
+  低频操作，不是续期热路径；即使 500 路突发，5,000 次操作也在 1.4–4.6 s 内
+  完成。真正的风险是 p95 尾延迟被共享盘放大，因此不要把大批量状态变更和
+  续期落盘放在同一时间窗，也不要在每次续期事件里同步调用 ack/resolve。
 
 ## 容量建议
 
