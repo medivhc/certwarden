@@ -200,7 +200,7 @@ warden-server alerts unsilence --id sil_...
 | p33 | GA 候选门禁：告警生命周期 e2e、`docs-consistency`、验收报告；新增告警生命周期 API 50/500 并发基准 |
 | p34 | 管理审计验收报告；`audit --json` 与 `GET /v1/admin/audit` 空结果返回 `[]` |
 | p35 | GA 发布说明：升级/回滚注意事项、p29–p34 变更索引、ack/silence/recovery 值班示例 |
-| p36 | post-GA 加固：`make lint`、`make security-scan` 接入 GA 门禁与 CI；Go 1.26 基线；TLS pin 会话恢复与依赖漏洞修复 |
+| p36 | post-GA 加固：`make lint`、`make security-scan` 接入 GA 门禁与 CI；Go 1.26 基线；TLS pin 会话恢复与依赖漏洞修复；p37 合入后复检并补齐 tag 清单 |
 | p37 | GA 回归：复跑告警生命周期链路；OpenAPI 声明 `X-CW-Agent`、审计日期格式与空数组契约；补充 reload 状态枚举 |
 
 逐条变更与文档链接见 [`CHANGELOG.md`](../CHANGELOG.md) 的 `[Unreleased]` 段。

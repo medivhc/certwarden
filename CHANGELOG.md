@@ -10,6 +10,12 @@
 
 ### Added
 
+- GA 门禁复检与 `v1.0.0` tag 清单收尾（p36 复检）：在 p37 合入后的 `origin/main` 上复跑
+  `go build`/`go vet`/`go test`、`make lint`、`make security-scan`、`make alert-lifecycle-e2e`
+  与 `make docs-consistency`；修复 p37-ops-iter 合并时被覆盖的 p37 CHANGELOG 条目，并在
+  `RELEASE-CHECKLIST.md`/`docs/RELEASE.md` 增加“打 tag 前确认远端无同名 tag、已发布 tag
+  不得强制覆盖”的检查项。验收记录见
+  [`docs/acceptance/p36-post-ga-hardening.md`](docs/acceptance/p36-post-ga-hardening.md)。
 - 值班告警处置走查（p37）：`docs/RUNBOOK.md` 新增 §5.1“告警处置与升级决策树”，把
   ack → silence → 处置 → 恢复验证 → 升级的判定顺序、L1/L2/L3 时限和“不要用 resolve
   代替恢复验证”等约束放到 on-call 第一屏；`docs/alerting.md` §2.5 与 `docs/CLI.md` §10.1
@@ -17,6 +23,13 @@
 - `warden-server alerts --key` 现在接受 `alerts list` 打印的转义 key（`\x00`/`\u0000`）：
   argv 不能携带 NUL，旧示例的 `$'...\x00...'` 会被 shell 截断。文本 `alerts list` 也改为
   打印转义 key，便于复制；`unsilence` 未知 id 返回 `alerts: silence "..." not found`。
+- GA 候选回归与契约收尾（p37）：复跑 p32–p36 告警生命周期门禁
+  （`go build`/`go vet`/`go test` 与 `make alert-lifecycle-e2e`）；修正 OpenAPI 与实现偏差：
+  agent 受保护端点显式声明 `X-CW-Agent`（`agentHeader`）安全方案，
+  `GET /v1/admin/audit` 的 `since`/`until` 不再错误声明 `format: date-time`，
+  agent `grants`、order `names`、certificate/bundle `names` 空结果统一返回 `[]` 而非 `null`，
+  并补充 `AgentReport.reload_status` 枚举；新增契约测试与
+  [`docs/acceptance/p37-ga-polish.md`](docs/acceptance/p37-ga-polish.md) 验收记录。
 - post-GA 安全与 lint 收尾（p36）：新增 `make lint`（staticcheck v0.8.2）与
   `make security-scan`（gosec v2.30.0 + govulncheck v1.11.0），两者与告警生命周期、
   文档一致性一起并入 `make ga-acceptance` 和 CI。修复 staticcheck 发现的未使用包装函数、
