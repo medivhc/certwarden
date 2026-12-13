@@ -156,6 +156,14 @@
 
 ### Fixed
 
+- 修复 `p30-release-prep` 合入 `main` 时漏带的契约与监控改动：恢复
+  `internal/api/openapi_test.go` 的 `openAPIResponse` 类型、`docs/openapi.yaml` 的
+  `401/404/410/429/500` 响应声明，以及 `AgentAPI.Routes` 让中间件与 `/metrics`
+  复用同一 registry。修复前 `go vet ./...` 因 `resp.Ref` 编译失败，
+  `TestDefaultMetricsRegistryIsShared` 与 `TestOpenAPIResponseContract` 也会失败。
+- 修正 `MONITORING.md` 的 `alert-test` 场景表：补回 `expiry` 行，并说明只有 `expiry`
+  使用 `certificate.expiring`，其余 preset 仍是 `renewal.failed`；契约测试改为解析
+  `alertScenarioOrder`，同时校验 RUNBOOK/MONITORING 的 severity 与 days_left 一致。
 - OpenAPI 契约与 handler 实际行为对齐：`enroll` 改为声明真实会返回的 `401`（不再声明
   未实现的 `409`）；证书 bundle/report/renew-request 补齐 `410`（证书已吊销/过期），
   `renew-request` 补齐 `404` 与实际的 `429`（续期冷却/限流），并为可能返回的

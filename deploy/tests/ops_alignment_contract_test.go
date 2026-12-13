@@ -1,20 +1,29 @@
 package tests
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
 
-// TestRunbookMatchesAlertTestScenarioTable keeps the on-call scenario table in
-// docs/RUNBOOK.md aligned with the actual `alert-test --scenarios` presets.
-// The `expiry` preset was previously missing from the table even though the
-// CLI listed it.
-func TestRunbookMatchesAlertTestScenarioTable(t *testing.T) {
-	runbook := readFile(t, "docs/RUNBOOK.md")
+// TestAlertScenarioTablesStayInSync keeps the `alert-test` preset list in the
+// source, RUNBOOK table, CLI scenario list, and MONITORING scenario matrix
+// aligned. The MONITORING table previously omitted `expiry` and claimed every
+// preset emitted `renewal.failed`, even though `expiry` emits
+// `certificate.expiring`.
+func TestAlertScenarioTablesStayInSync(t *testing.T) {
 	scenarios := readFile(t, "cmd/warden-server/alert_scenarios.go")
+	runbook := readFile(t, "docs/RUNBOOK.md")
 	cli := readFile(t, "docs/CLI.md")
+	monitoring := readFile(t, "docs/MONITORING.md")
 
-	for _, name := range []string{"renewal", "expiry", "ca-disconnect", "disk-full", "clock-skew", "renewal-storm"} {
+	names := alertScenarioNames(t, scenarios)
+	if len(names) < 6 {
+		t.Fatalf("alertScenarioOrder has %d presets, want at least 6: %v", len(names), names)
+	}
+	rows := runbookScenarioRows(t, runbook)
+
+	for _, name := range names {
 		if !strings.Contains(scenarios, `"`+name+`"`) {
 			t.Errorf("alert_scenarios.go no longer defines %q", name)
 		}
@@ -24,13 +33,87 @@ func TestRunbookMatchesAlertTestScenarioTable(t *testing.T) {
 		if !strings.Contains(cli, name) {
 			t.Errorf("docs/CLI.md does not document scenario %q", name)
 		}
+		if !strings.Contains(monitoring, "`"+name+"`") {
+			t.Errorf("docs/MONITORING.md does not document scenario %q", name)
+		}
+
+		row, ok := rows[name]
+		if !ok {
+			t.Errorf("docs/RUNBOOK.md scenario table is missing %q", name)
+			continue
+		}
+		typ, severity, days := row[0], row[1], row[2]
+		wantType := "renewal.failed"
+		if name == "expiry" {
+			wantType = "certificate.expiring"
+		}
+		if typ != wantType {
+			t.Errorf("RUNBOOK scenario %q type = %q, want %q", name, typ, wantType)
+		}
+		wantMonitoringRow := fmt.Sprintf("| `%s` | `%s` | %s |", name, severity, days)
+		if !strings.Contains(monitoring, wantMonitoringRow) {
+			t.Errorf("MONITORING scenario table is missing/mismatched row %q", wantMonitoringRow)
+		}
 	}
+
 	if !strings.Contains(runbook, "告警/轮换链路") {
 		t.Error("docs/RUNBOOK.md section 6 no longer mentions the alert/rotation chain scenario")
 	}
 	if !strings.Contains(runbook, "certificate.expiring") {
 		t.Error("docs/RUNBOOK.md scenario table is missing the expiry payload type")
 	}
+	if strings.Contains(monitoring, "`type` 仍是当前生产唯一会发的 `renewal.failed`") {
+		t.Error("docs/MONITORING.md still claims every preset emits renewal.failed")
+	}
+}
+
+func alertScenarioNames(t *testing.T, source string) []string {
+	t.Helper()
+	const marker = "var alertScenarioOrder = []string{"
+	start := strings.Index(source, marker)
+	if start < 0 {
+		t.Fatalf("alert_scenarios.go is missing %q", marker)
+	}
+	block := source[start+len(marker):]
+	end := strings.Index(block, "}")
+	if end < 0 {
+		t.Fatal("alert_scenarios.go has an unterminated alertScenarioOrder block")
+	}
+	var names []string
+	for _, part := range strings.Split(block[:end], ",") {
+		name := strings.Trim(strings.TrimSpace(part), `"`)
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func runbookScenarioRows(t *testing.T, runbook string) map[string][3]string {
+	t.Helper()
+	rows := make(map[string][3]string)
+	inTable := false
+	for _, line := range strings.Split(runbook, "\n") {
+		if strings.HasPrefix(line, "SCENARIO") && strings.Contains(line, "TYPE") && strings.Contains(line, "SEVERITY") {
+			inTable = true
+			continue
+		}
+		if !inTable {
+			continue
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "```") || strings.TrimSpace(line) == "" {
+			break
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		rows[fields[0]] = [3]string{fields[1], fields[2], fields[3]}
+	}
+	if len(rows) == 0 {
+		t.Fatal("docs/RUNBOOK.md alert-test scenario table was not found")
+	}
+	return rows
 }
 
 // TestRunbookDocumentsConfigurableCheckThresholds locks the shared alert/check

@@ -418,7 +418,8 @@ warden-server alert-test --url http://127.0.0.1:18080/hook \
 ```
 
 `--header` 可重复。`--scenario` 取 `renewal`（默认）、`expiry`、`ca-disconnect`、`disk-full`、`clock-skew`、
-`renewal-storm`；显式 `--type/--severity/--title/--message/--error/--days-left` 会覆盖场景字段。
+`renewal-storm`；除 `expiry` 生成 `certificate.expiring` / `warning` / 14 天外，其余 preset 生成
+`renewal.failed`。显式 `--type/--severity/--title/--message/--error/--days-left` 会覆盖场景字段。
 `--repeat`/`--concurrency` 只能配合 `--url` 使用；批量事件的证书/续期 ID 自动追加序号，便于验证接收端
 去重与队列。发送成功输出 `alert-test: webhook delivered`（批量时为 `delivered N alerts`）；
 鉴权、网络、非 2xx 或重试耗尽均返回非零。
