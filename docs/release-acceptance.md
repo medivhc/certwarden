@@ -155,7 +155,7 @@ PASS
 
 - 未执行真实公网 ACME + DNS-01 staging；需真实域名、DNS 凭据和出站网络，按
   [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md) 单独验收。
-- dashboard 发布仍未接线，沿用 GA 已知限制。
+- dashboard 发布已接通；真实公网 ACME/DNS 仍按 GA 已知限制在 staging 单独验收。
 - 本次未启动 `docker compose` 整套监控栈，只校验 compose 配置并启动参考 receiver；
   需要真实 Prometheus/Alertmanager 进程时按 [`MONITORING.md` §5](MONITORING.md#5-可启动的监控栈与接入验证) 执行。
 - 未创建或移动任何 tag；`v1.0.0` 已有 tag 保持不变。

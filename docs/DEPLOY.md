@@ -141,7 +141,7 @@ CERTWARDEN_ROOT=/tmp/stage deploy/install.sh install --domain test.example.com -
 | 数据目录 | `/var/lib/certwarden` `0750 certwarden:certwarden`，随后执行 `migrate` |
 | 二进制 | `/usr/local/lib/certwarden/versions/` 下按版本+校验和保存，`/usr/local/bin` 为相对符号链接 |
 | 回滚记录 | `warden-server.current` / `.previous` 指针文件 |
-| systemd | 安装服务端、备份、恢复演练的 unit/timer 并 enable/start（`--no-start` 只 enable） |
+| systemd | 安装服务端、备份、恢复演练、生命周期演练的 unit/timer 并 enable/start（`--no-start` 只 enable） |
 | 备份/演练 | 脚本安装到 `/usr/local/sbin`，env 模板渲染到 `/etc/certwarden/*.env`（不覆盖已有） |
 | Caddy | 渲染 `/etc/caddy/certwarden.caddy`，幂等追加 `import` 到 Caddyfile，`caddy validate` 通过才保留 |
 | 自检 | `deploy/install.sh doctor` 结合 `warden-server doctor` |
@@ -350,7 +350,7 @@ sudo -u certwarden sqlite3 /var/lib/certwarden/certwarden.db \
 
 ### 2.6 systemd 单元
 
-仓库已提供可直接安装的单元文件：`deploy/systemd/certwarden-server.service`、`certwarden-agent.service`、`certwarden-backup.{service,timer}`、`certwarden-restore-drill.{service,timer}`。`deploy/install.sh install` 会自动安装并 enable；下面给出服务端单元的核心内容，便于审阅：
+仓库已提供可直接安装的单元文件：`deploy/systemd/certwarden-server.service`、`certwarden-agent.service`、`certwarden-backup.{service,timer}`、`certwarden-restore-drill.{service,timer}`、`certwarden-drill.{service,timer}`。`deploy/install.sh install` 会自动安装并 enable；下面给出服务端单元的核心内容，便于审阅：
 
 `/etc/systemd/system/certwarden-server.service`：
 
@@ -602,6 +602,21 @@ systemctl list-timers certwarden-backup.timer
 - 失败时退出非零，可接 systemd `OnFailure=` 或外部监控。
 
 环境变量模板见 `deploy/examples/backup.env.example`。
+
+### 3.4 每周生命周期演练
+
+`certwarden-drill.timer` 每周日 05:37 UTC 运行一次已安装二进制的离线 drill，覆盖签发、
+续期、备份、恢复和私钥校验。它使用临时本地 CA 与隔离目录，不读取生产数据：
+
+```bash
+systemctl list-timers certwarden-drill.timer
+journalctl -u certwarden-drill.service -n 100 --no-pager
+```
+
+环境变量在 `/etc/certwarden/drill.env`（模板
+`deploy/examples/drill.env.example`）。`RETENTION_RUNS` 默认保留最近 8 份成功报告和
+运行目录；失败时保留现场并以非零退出。把 `OnFailure=` 接到告警通道，或监控最新
+`drill-*.json` 的时间和 `ok` 字段。详细产物说明见 [`drill.md`](drill.md) §10。
 
 ---
 
@@ -937,11 +952,14 @@ curl -fsS https://warden.example.com/readyz
 
 ### 6.3 看板与监控
 
-- `dashboard.enabled` 与 `publish.*` 目前只做配置校验；静态页生成/发布尚未接线，
-  开启后不会产生页面，`POST /v1/admin/dashboard/publish` 与 `warden-server dashboard` 仍返回
-  `not implemented`；
-- `warning` / `critical` 阈值默认 30d / 7d，保留给看板接线后的到期分级；
-- 看板不是唯一告警通道；在发布接线前以 Prometheus 指标 + Alertmanager 为准；
+- `dashboard.enabled: true` 时 `serve` 按 `dashboard.refresh_interval` 生成并发布
+  `index.html` / `styles.css` / `app.js` / `status.json`；`dashboard.publish.mode` 支持
+  `dir` 与 `nexus-page-dir`（后者可带 `anchor`、`commit_command`）；
+- 手工重建同样可用 `warden-server dashboard --out DIR`，或通过本地 admin socket
+  `POST /v1/admin/dashboard/publish`；发布失败只记录 warning 并增加
+  `certwarden_dashboard_publish_total{result="error"}`，不影响发证；
+- `warning` / `critical` 阈值默认 30d / 7d，同时用于看板状态和到期告警；
+- 看板不是唯一告警通道；仍以 Prometheus 指标 + Alertmanager 为准；
 - 关键指标：证书剩余天数、续期失败次数、ACME 错误率、agent 离线数、备份年龄、最近一次恢复演练结果。
 
 `/metrics` 使用 Prometheus 文本格式。仓库提供可直接加载的告警规则与抓取示例：

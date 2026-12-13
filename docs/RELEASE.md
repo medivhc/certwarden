@@ -6,7 +6,8 @@
 
 > 当前状态：**正式版 `v1.0.0`**。`serve` 已提供 agent 注册/分发 API 与本地 admin Unix socket；
 > `warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 已接通真实分发链路。
-> 已知限制：dashboard 发布仍待接线；真实公网 ACME/DNS 必须在 staging 单独验收。配置 `acme.cas` 后
+> 已知限制：真实公网 ACME/DNS 必须在 staging 单独验收。dashboard 静态页生成/发布与每周定时
+> 生命周期演练已接通。配置 `acme.cas` 后
 > `serve` 会运行真实的订单与续期 worker；本地可用 `make pebble-integration` 验证同一链路。
 
 ## 1. 版本与产物
@@ -29,7 +30,7 @@
 - GA 发布说明见 [`RELEASE-NOTES-GA.md`](RELEASE-NOTES-GA.md)：汇总亮点、升级/回滚、
   告警生命周期 ack/silence/recovery 用法与已知限制；`CHANGELOG.md` 的 `## [v1.0.0]` 段
   仍是 GitHub Release 的提取来源。
-- 已知限制：dashboard 发布仍待接线；`serve` 已接入真实 ACME 订单/续期调度，真实公网 ACME/DNS 须在 staging 用真实域名和凭据完成验收。
+- 已知限制：`serve` 已接入真实 ACME 订单/续期调度与 dashboard 发布，真实公网 ACME/DNS 须在 staging 用真实域名和凭据完成验收。
 
 ### 1.2 Tag 与 GitHub Release
 

@@ -355,7 +355,7 @@ install_configs() {
 }
 
 install_env_files() {
-	local backup_env="$config_dir/backup.env" drill_env="$config_dir/restore-drill.env"
+	local backup_env="$config_dir/backup.env" drill_env="$config_dir/restore-drill.env" lifecycle_env="$config_dir/drill.env"
 	if [ ! -f "$(p "$backup_env")" ]; then
 		{
 			printf 'DATA_DIR=%s\n' "$data_dir"
@@ -382,11 +382,24 @@ install_env_files() {
 	else
 		say "keeping existing $drill_env"
 	fi
+	if [ ! -f "$(p "$lifecycle_env")" ]; then
+		{
+			printf 'DRILL_ROOT=%s-drill\n' "$data_dir"
+			printf 'REPORT_DIR=%s-drill/reports\n' "$data_dir"
+			printf 'RETENTION_RUNS=8\n'
+			printf 'WARDEN_SERVER_BIN=%s/warden-server\n' "$bin_dir"
+			printf 'DRILL_DOMAIN=drill.certwarden.internal\n'
+			printf 'LOCK_FILE=/run/lock/certwarden-drill.lock\n'
+		} | write_file "$lifecycle_env" 0600 root:root
+	else
+		say "keeping existing $lifecycle_env"
+	fi
 }
 
 install_scripts() {
 	install_file "$repo_dir/deploy/scripts/certwarden-backup.sh" "$sbin_dir/certwarden-backup.sh" 0750 root:root
 	install_file "$repo_dir/deploy/scripts/certwarden-restore-drill.sh" "$sbin_dir/certwarden-restore-drill.sh" 0750 root:root
+	install_file "$repo_dir/deploy/scripts/certwarden-drill.sh" "$sbin_dir/certwarden-drill.sh" 0750 root:root
 }
 
 install_unit() {
@@ -411,6 +424,8 @@ install_units() {
 	install_unit certwarden-backup.timer
 	install_unit certwarden-restore-drill.service
 	install_unit certwarden-restore-drill.timer
+	install_unit certwarden-drill.service
+	install_unit certwarden-drill.timer
 	if [ -n "$opt_agent_binary" ]; then
 		install_unit certwarden-agent.service
 	fi
@@ -426,7 +441,7 @@ enable_units() {
 		return 0
 	fi
 	have systemctl || { warn "systemctl not found; units were installed but not enabled"; return 0; }
-	local units=(certwarden-server.service certwarden-backup.timer certwarden-restore-drill.timer)
+	local units=(certwarden-server.service certwarden-backup.timer certwarden-restore-drill.timer certwarden-drill.timer)
 	if [ -n "$opt_agent_binary" ]; then
 		units+=(certwarden-agent.service)
 	fi

@@ -147,7 +147,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 make alert-selftest
 ```
 
-`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。`serve` 每分钟从 SQLite 刷新 `certwarden_certificates_total{status}`，续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`；dashboard 发布仍待接线，相关指标可能尚未产生。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。容量信号与阈值见 §7。
+`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。`serve` 每分钟从 SQLite 刷新 `certwarden_certificates_total{status}`，续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`；配置 `dashboard.enabled` 后由 serve 周期性发布看板，`certwarden_dashboard_publish_total{result}` 记录成功/失败。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。容量信号与阈值见 §7。
 
 ## 5. 故障速查
 

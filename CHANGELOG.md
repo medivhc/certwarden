@@ -10,6 +10,21 @@
 
 ### Added
 
+- 到期看板接线（p41）：`internal/dashboard` 完成 SQLite → `protocol.Snapshot` 构建、内嵌
+  `index.html`/`styles.css`/`app.js` 渲染与原子发布；新增 `warden-server dashboard --out DIR
+  [--json] [--warning/--critical]`，`serve` 在 `dashboard.enabled: true` 时按
+  `dashboard.refresh_interval` 周期重建，`POST /v1/admin/dashboard/publish` 可立即触发并返回
+  `Snapshot`。看板状态区分 ok/warning/critical/expired/revoked，并汇总 agent 版本漂移；
+  `dashboard.publish.dir` 为启用时的必填项，`nexus-page-dir` 校验 anchor 并支持带超时的
+  `commit_command`。OpenAPI 增加 `Snapshot` 等 6 个 schema，`contract-audit.md` 同步。
+- 证书生命周期边界用例（p41）：补充到期规则在“恰好今天/已过期”时归零的边界测试与实现，
+  避免负天数进入告警文案；覆盖续期窗口恰好命中/差 1 秒不命中、agent 续期请求 8d/7d 临界、
+  签发校验中 NotAfter 恰好等于当前时间、NotBefore 恰好等于/超出 5 分钟 skew 的用例。
+- 生命周期演练常态化（p41）：新增 `deploy/scripts/certwarden-drill.sh` 与
+  `certwarden-drill.{service,timer}`，安装后每周日 05:37 UTC 运行离线 issue→renew→backup→
+  restore→verify drill；用 `flock` 防重入、JSON 报告原子写入、`RETENTION_RUNS=8` 保留最近
+  运行，失败保留现场并非零退出。`deploy/install.sh` 安装 `/etc/certwarden/drill.env` 与
+  脚本/单元，`docs/drill.md` §10、`docs/DEPLOY.md` §3.4 与示例 env 同步。
 - ops drill 桌面走查脚本化（p30）：新增 `scripts/ops-drill-walkthrough.sh`（`make
   ops-drill-walkthrough`），把 RUNBOOK §6.7 原先人工复跑的 quick、`--skip-bench`、
   bench-only 与失败路径固定成可重复矩阵，校验 `ops-drill.json` 的 `ok`/`skipped`/失败

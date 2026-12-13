@@ -214,6 +214,41 @@ artifact 上传；本地复跑时建议显式传 `--report-dir`，避免混入�
 
 生产上线前仍需完成 [`DEPLOY.md`](DEPLOY.md) §7 的真实 staging ACME/DNS 验收。
 
+## 10. 定期演练（systemd timer）
+
+`deploy/install.sh install` 会安装 `certwarden-drill.service` / `certwarden-drill.timer`，
+默认每周日 05:37 UTC 运行一次已安装二进制的离线生命周期 drill。定时任务只使用
+`warden-server drill` 的临时本地 CA 和隔离工作目录，不读取生产数据目录，也不访问公网。
+
+```bash
+systemctl list-timers certwarden-drill.timer
+systemctl status certwarden-drill.service
+journalctl -u certwarden-drill.service -n 100 --no-pager
+```
+
+脚本 `deploy/scripts/certwarden-drill.sh`：
+
+- 用 `flock` 防止定时任务与手工演练重叠；
+- 每次运行写入 `DRILL_ROOT/run-<UTC>-<pid>/`，报告原子写入 `REPORT_DIR/drill-<UTC>-<pid>.json`；
+- 报告 `"ok": true` 且退出码为 0 才算成功，失败时保留现场并以非零退出；
+- 成功运行后按 `RETENTION_RUNS`（默认 8）保留最近的报告和运行目录；失败不会清理证据。
+
+环境变量模板见 [`../deploy/examples/drill.env.example`](../deploy/examples/drill.env.example)，
+安装后位于 `/etc/certwarden/drill.env`。可调整：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DRILL_ROOT` | `/var/lib/certwarden-drill` | 每次运行的隔离工作目录根路径 |
+| `REPORT_DIR` | `$DRILL_ROOT/reports` | JSON 报告目录 |
+| `RETENTION_RUNS` | `8` | 保留的成功运行份数 |
+| `WARDEN_SERVER_BIN` | `/usr/local/bin/warden-server` | 已安装二进制 |
+| `DRILL_DOMAIN` | `drill.certwarden.internal` | 演练域名，绝不能使用生产域名 |
+| `LOCK_FILE` | `/run/lock/certwarden-drill.lock` | 互斥锁 |
+
+把 systemd `OnFailure=` 接到告警通道，或让监控检查最新 `drill-*.json` 的修改时间和
+`ok` 字段。定时 drill 只证明本机代码路径可用；真实 staging ACME/DNS 验收仍需按
+[`DEPLOY.md`](DEPLOY.md) §7 单独执行。
+
 ---
 
 相关文档：

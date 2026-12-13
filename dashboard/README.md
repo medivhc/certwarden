@@ -1,8 +1,11 @@
 # certwarden 看板静态页原型
 
-`dashboard/` 是 W-14 到期看板的**纯前端原型**：读取同目录下的 `status.json`，渲染证书到期、分发漂移和 agent 重载状态。无构建步骤、无 npm、无 CDN、无外部字体或脚本。
+`dashboard/` 是到期看板的**静态页面基线**：读取同目录下的 `status.json`，渲染证书到期、分发漂移和 agent 重载状态。无构建步骤、无 npm、无 CDN、无外部字体或脚本。
 
-> 这里只是展示层原型，不是 `warden-server` 的运行时实现。服务端 `internal/dashboard` 完成 snapshot/publisher 后，应由它生成正式的 `index.html` + `status.json` 并写入 page-dir；本目录可作为 W-14 的视觉/交互基线直接复用。
+> 服务端 `internal/dashboard` 内嵌本目录的 `index.html`、`styles.css`、`app.js`，从 SQLite
+> 生成 `status.json` 并原子发布到 page-dir；`warden-server dashboard --out DIR`、serve 的
+> `dashboard.enabled` 刷新和 `POST /v1/admin/dashboard/publish` 都使用同一套资产。修改页面后
+> 需同步 `internal/dashboard/assets/`。
 > 示例数据中的域名、证书 ID、指纹均为虚构。
 
 ## 文件
@@ -13,6 +16,16 @@
 | `styles.css` | 深浅色主题、响应式布局、状态色；全部使用系统字体 |
 | `app.js` | 读取 `status.json`、排序/筛选/搜索、行展开、自动刷新 |
 | `status.json` | 示例数据，字段与 `pkg/protocol.Snapshot` 一致 |
+
+## 与服务端的关系
+
+| 入口 | 行为 |
+|---|---|
+| `warden-server dashboard --out DIR` | 从本地 SQLite 生成快照并写入四个文件 |
+| `serve` + `dashboard.enabled` | 按 `refresh_interval` 周期性重建并发布 |
+| `POST /v1/admin/dashboard/publish` | 通过本地 admin socket 立即重建 |
+
+发布顺序固定为资产先、`status.json` 最后，读者不会看到半更新的页面。
 
 ## 本地预览
 

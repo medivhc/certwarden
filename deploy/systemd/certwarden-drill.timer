@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly certwarden lifecycle drill
+
+[Timer]
+OnCalendar=Sun *-*-* 05:37:00 UTC
+Persistent=true
+RandomizedDelaySec=600
+AccuracySec=1m
+Unit=certwarden-drill.service
+
+[Install]
+WantedBy=timers.target

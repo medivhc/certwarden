@@ -441,9 +441,12 @@ var openAPIContracts = map[string]operationContract{
 		request:   &requestContract{schema: "RevokeCertificateRequest", required: false},
 		success:   successContract{code: "204"},
 	},
-	"POST /v1/admin/dashboard/publish": {responses: []string{"501"}},
-	"POST /v1/admin/backup":            {responses: []string{"501"}},
-	"POST /v1/admin/verify":            {responses: []string{"501"}},
+	"POST /v1/admin/dashboard/publish": {
+		responses: []string{"200", "500", "503"},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "Snapshot"},
+	},
+	"POST /v1/admin/backup": {responses: []string{"501"}},
+	"POST /v1/admin/verify": {responses: []string{"501"}},
 
 	"POST /v1/agent/enroll": {
 		responses: []string{"201", "400", "401", "500", "503"},

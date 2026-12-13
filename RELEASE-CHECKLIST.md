@@ -303,7 +303,7 @@ restore: ______________________________
 ## 8. 可观测性与回滚准备
 
 - [ ] Prometheus 已抓取 `/metrics`，`certwarden.rules.yaml` 已加载，告警路由已通知到值守人。
-- [ ] 到期看板已更新并可访问（dashboard 发布接线后；当前未接线时记录跳过，以 Prometheus 告警为准）。
+- [ ] 到期看板已更新并可访问（`warden-server dashboard` 或 `POST /v1/admin/dashboard/publish`，并核对 `certwarden_dashboard_publish_total`）。
 - [ ] 最近一次备份在 24 小时内，且 `restore-drill` 最近一次通过。
 - [ ] 上一版本二进制、发布包、旧 agent 二进制和升级前备份均可获取。
 - [ ] 已确认升级顺序为 server → canary agent → 全量 agent，并保留一台 canary 用于回滚演练。

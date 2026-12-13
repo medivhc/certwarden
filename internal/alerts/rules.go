@@ -163,6 +163,12 @@ func EvaluateExpiry(notAfter, now time.Time, rules []Rule) (Rule, int, bool) {
 		return Rule{}, 0, false
 	}
 	daysLeft := int(math.Ceil(notAfter.Sub(now).Hours() / 24))
+	if daysLeft < 0 {
+		// An active certificate that passed NotAfter is already expired. Report
+		// it as zero days left instead of leaking a negative day count into
+		// notification titles and payloads.
+		daysLeft = 0
+	}
 	var best Rule
 	found := false
 	for _, rule := range rules {

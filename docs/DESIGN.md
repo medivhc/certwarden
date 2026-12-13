@@ -382,7 +382,7 @@ dashboard:
   refresh_interval: "60s"
   thresholds: { warning: "720h", critical: "168h" }   # 30d / 7d
   publish:
-    mode: "nexus-page-dir"        # dir | nexus-page-dir | multi
+    mode: "nexus-page-dir"        # dir | nexus-page-dir
     dir: "/srv/nexus/certwarden-dashboard"
     anchor: "certwarden"
     commit_command: ["nexus", "workspace", "commit", "-m", "certwarden dashboard"]
@@ -1547,10 +1547,11 @@ type Publisher interface {
 1. `DirPublisher`：原子写本地目录（`*.tmp` → `rename`）；适合 Caddy/nginx 直接托管。
 2. `NexusPageDirPublisher`：
    - 目标 `dir`（Nexus 工作区内的目录，或挂载点）；
-   - 在 `dir/<anchor>/` 写入 `index.html`、`status.json`、`history.json`；
+   - 在 `dir/<anchor>/` 写入 `index.html`、`styles.css`、`app.js`、`status.json`（`status.json` 最后发布）；
    - 可选执行 `commit_command`（如 `nexus workspace commit -m "certwarden dashboard"`），超时/失败只告警，不回滚页面；
    - 页面通过 Nexus 工作区 snapshot/commit 发布；其他设备可 mount/`nexus workspace serve --webdav` 读取。
-3. `MultiPublisher`：同时写本地 + Nexus。
+3. `MultiPublisher`：内部组合器，需要同时写多个目标时在代码中组合上述 publisher；
+   `server.yaml` 的 `dashboard.publish` 当前只暴露单个目标。
 
 配置示例：
 

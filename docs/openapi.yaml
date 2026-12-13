@@ -289,10 +289,18 @@ paths:
     post:
       operationId: adminPublishDashboard
       tags: [admin]
-      summary: Publish the static dashboard snapshot. Reserved; currently returns 501.
+      summary: Rebuild and publish the static dashboard snapshot.
       responses:
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "200":
+          description: Dashboard published.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/backup:
     post:
       operationId: adminBackup
@@ -849,6 +857,91 @@ components:
         reason:
           type: integer
           description: ACME revocation reason code.
+    Snapshot:
+      type: object
+      required: [generated_at, summary, certificates, agents]
+      properties:
+        generated_at: { type: string, format: date-time }
+        summary:
+          $ref: "#/components/schemas/Summary"
+        certificates:
+          type: array
+          items:
+            $ref: "#/components/schemas/CertRow"
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentRow"
+    Summary:
+      type: object
+      required: [total, ok, warning, critical, expired, revoked, drift]
+      properties:
+        total: { type: integer }
+        ok: { type: integer }
+        warning: { type: integer }
+        critical: { type: integer }
+        expired: { type: integer }
+        revoked: { type: integer }
+        drift: { type: integer }
+    CertRow:
+      type: object
+      required: [id, primary_domain, names, issuer, not_after, days_left, state, current_version, agents]
+      properties:
+        id: { type: string }
+        primary_domain: { type: string }
+        names:
+          type: array
+          items: { type: string }
+        issuer: { type: string }
+        not_after: { type: string, format: date-time }
+        days_left: { type: integer }
+        state:
+          type: string
+          enum: [ok, warning, critical, expired, revoked]
+        current_version: { type: integer }
+        last_renewal:
+          $ref: "#/components/schemas/Renewal"
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentCertStatus"
+    AgentCertStatus:
+      type: object
+      required: [agent_id, agent_name, last_seen, installed_version, fingerprint, reload_status, reload_error, drift]
+      properties:
+        agent_id: { type: string }
+        agent_name: { type: string }
+        last_seen: { type: string, format: date-time }
+        installed_version: { type: integer }
+        fingerprint: { type: string }
+        reload_status: { type: string }
+        reload_error: { type: string }
+        drift: { type: boolean }
+    AgentRow:
+      type: object
+      required: [id, name, version, last_seen, installed_certificates, last_reload_status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        version: { type: string }
+        last_seen: { type: string, format: date-time }
+        installed_certificates: { type: integer }
+        last_reload_status: { type: string }
+    Renewal:
+      type: object
+      required: [id, trigger, status, scheduled_at]
+      properties:
+        id: { type: string }
+        trigger:
+          type: string
+          enum: [manual, scheduler, agent, ari]
+        status:
+          type: string
+          enum: [scheduled, running, succeeded, failed, skipped]
+        scheduled_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        error: { type: string }
     EnrollRequest:
       type: object
       additionalProperties: false

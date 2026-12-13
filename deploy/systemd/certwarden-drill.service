@@ -1,0 +1,21 @@
+[Unit]
+Description=Weekly certwarden offline lifecycle drill
+Documentation=file:///usr/share/doc/certwarden/drill.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/certwarden/drill.env
+ExecStart=/usr/local/sbin/certwarden-drill.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/certwarden-drill /run/lock

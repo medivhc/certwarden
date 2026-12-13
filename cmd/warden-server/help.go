@@ -7,7 +7,7 @@ import (
 )
 
 var reservedServerCommands = []string{
-	"keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard",
+	"keys", "dns", "domain", "agent", "issue", "order", "cert",
 }
 
 type commandSpec struct {
@@ -220,6 +220,34 @@ var serverCommandSpecs = map[string]commandSpec{
 			"--rules-file reads the same YAML as alerts.rules_file: the widest non-critical tier becomes --warn-days and the widest critical tier becomes --critical-days; explicit flags win.",
 		},
 	},
+	"dashboard": {
+		summary: "render the static certificate expiry dashboard",
+		usage: []string{
+			"warden-server dashboard --out DIR [--data-dir DIR] [--db PATH]",
+			"                     [--warning DURATION] [--critical DURATION] [--json]",
+		},
+		description: []string{
+			"Build the read-only certificate snapshot from SQLite and write the embedded",
+			"page assets (index.html, styles.css, app.js, status.json) to --out. The same",
+			"builder runs inside serve when dashboard.enabled is true, so a manual render",
+			"is a safe pre-flight check for the published page.",
+		},
+		examples: []cliui.Example{
+			{Comment: "render into a local page directory", Command: "sudo warden-server dashboard --out /srv/nexus/certwarden-dashboard/certwarden"},
+			{
+				Comment: "print only the JSON snapshot",
+				Command: "sudo warden-server dashboard --data-dir /var/lib/certwarden --json",
+			},
+			{
+				Comment: "tighten the visual warning boundary",
+				Command: "sudo warden-server dashboard --out ./dashboard --warning 336h --critical 72h",
+			},
+		},
+		notes: []string{
+			"--out is written atomically (temporary file + rename); status.json is published last.",
+			"serve refreshes the page every dashboard.refresh_interval and exposes POST /v1/admin/dashboard/publish for an immediate rebuild.",
+		},
+	},
 	"drill": {
 		summary: "run the offline issue -> renew -> backup -> restore drill",
 		usage: []string{
@@ -364,6 +392,7 @@ func serverRootHelp(v string) cliui.Root {
 					{Name: "alerts", Summary: "list, acknowledge, silence, and resolve alerts"},
 					{Name: "audit", Summary: "inspect the append-only admin audit log"},
 					{Name: "check", Summary: "summarize certificate, renewal, and agent health"},
+					{Name: "dashboard", Summary: "render the static expiry dashboard"},
 				},
 			},
 			{
@@ -376,7 +405,6 @@ func serverRootHelp(v string) cliui.Root {
 					{Name: "issue", Summary: "issue a certificate", Skeleton: true},
 					{Name: "order", Summary: "inspect ACME orders", Skeleton: true},
 					{Name: "cert", Summary: "inspect certificates", Skeleton: true},
-					{Name: "dashboard", Summary: "render the expiry dashboard", Skeleton: true},
 				},
 			},
 		},
@@ -448,7 +476,7 @@ func isKnownCommand(name string) bool {
 	}
 	if name == "migrate" || name == "backup" || name == "verify" || name == "restore" ||
 		name == "restore-drill" || name == "alert-test" || name == "doctor" || name == "drill" ||
-		name == "audit" || name == "alerts" || name == "check" {
+		name == "audit" || name == "alerts" || name == "check" || name == "dashboard" {
 		return true
 	}
 	return isReservedCommand(name)
