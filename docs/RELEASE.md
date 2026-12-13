@@ -35,6 +35,10 @@
 
 版本号确认、测试门禁和安装包校验全部通过后，创建 annotated tag 并推送：
 
+> 打 tag 前必须确认远端不存在同名 tag：`git ls-remote --tags origin 'v1.0.0*'` 应无输出。
+> 已发布的 tag 不得用 `git tag -f` 或 `git push --force` 覆盖；需要修复发布时，改用新的
+> patch 版本（例如 `v1.0.1`）并重新执行本清单。
+
 ```bash
 deploy/pre-release-check.sh
 make check
@@ -47,6 +51,9 @@ make post-install-acceptance
 make clean-install-smoke
 make release
 (cd dist && sha256sum -c SHA256SUMS)
+
+# 远端同名 tag 必须为空；已发布 tag 不得强制覆盖
+git ls-remote --tags origin 'v1.0.0*'
 
 git tag -a v1.0.0 -m "certwarden v1.0.0"
 git push origin v1.0.0

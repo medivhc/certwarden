@@ -36,6 +36,9 @@ func TestPostGAHardeningGates(t *testing.T) {
 		"make lint",
 		"make security-scan",
 		"docs/acceptance/p36-post-ga-hardening.md",
+		"git ls-remote --tags origin 'v1.0.0*'",
+		"git tag -f",
+		"git push --force",
 	} {
 		if !strings.Contains(checklist, want) {
 			t.Errorf("RELEASE-CHECKLIST.md is missing %q", want)
@@ -49,6 +52,29 @@ func TestPostGAHardeningGates(t *testing.T) {
 		}
 	}
 
+	changelog := readFile(t, "CHANGELOG.md")
+	for _, want := range []string{
+		"GA 门禁复检",
+		"GA 候选回归与契约收尾（p37）",
+		"X-CW-Agent",
+		"docs/acceptance/p37-ga-polish.md",
+	} {
+		if !strings.Contains(changelog, want) {
+			t.Errorf("CHANGELOG.md is missing %q", want)
+		}
+	}
+
+	releaseDoc := readFile(t, "docs/RELEASE.md")
+	for _, want := range []string{
+		"git ls-remote --tags origin 'v1.0.0*'",
+		"已发布",
+		"patch 版本",
+	} {
+		if !strings.Contains(releaseDoc, want) {
+			t.Errorf("docs/RELEASE.md is missing %q", want)
+		}
+	}
+
 	report := readFile(t, "docs/acceptance/p36-post-ga-hardening.md")
 	for _, want := range []string{
 		"make lint",
@@ -56,6 +82,9 @@ func TestPostGAHardeningGates(t *testing.T) {
 		"gosec",
 		"govulncheck",
 		"p36-post-ga-hardening",
+		"复检基线",
+		"2b44807",
+		"TestGAPolishDocsAndReport",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("p36 acceptance report is missing %q", want)

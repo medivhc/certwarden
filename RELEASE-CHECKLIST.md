@@ -20,6 +20,7 @@
 | 版本（`VERSION`） | `v____.__.__` |
 | 目标 commit | `____________` |
 | 发布分支 / tag | `____________` |
+| 远端同名 tag 检查 | `git ls-remote --tags origin '<tag>*'` → `__________` |
 | 发布负责人 | `____________` |
 | 复核人 | `____________` |
 | 发布日期（UTC） | `YYYY-MM-DDTHH:MM:SSZ` |
@@ -41,6 +42,8 @@
       dashboard 发布与真实公网 ACME/DNS 的 staging 验收状态已注明。
 - [ ] 发布窗口、值守人和回滚决策人已确定；发布期间冻结无关合并。
 - [ ] 工作树干净：`git status --porcelain` 无输出，`git rev-parse HEAD` 与目标 commit 一致。
+- [ ] 打 tag 前已确认远端无同名 tag：`git ls-remote --tags origin 'v1.0.0*'` 无输出；
+      已发布 tag 禁止用 `git tag -f` 或 `git push --force` 覆盖，需要修复时改用新的 patch 版本。
 
 ## 1. 代码与质量门禁
 
@@ -318,7 +321,8 @@ restore: ______________________________
 - [ ] 以上所有必选项已勾选，证据已归档。
 - [ ] 例外项已记录风险、影响范围、补偿措施和回滚方案，并由发布负责人与复核人共同签字。
 - [ ] 发布 tag 指向已验证的 commit，发布包哈希与 `MANIFEST.json` 已归档。
-- [ ] annotated tag `v1.0.0` 已推送，`.github/workflows/release.yml` 已创建 GitHub Release 并上传安装包与校验和。
+- [ ] annotated tag `v1.0.0` 已推送，且 `git rev-parse 'v1.0.0^{}'` 与目标 commit 一致；
+      `.github/workflows/release.yml` 已创建 GitHub Release 并上传安装包与校验和。
 - [ ] release notes 与 `CHANGELOG.md` 的 `## [v1.0.0]` 段一致，包含已知限制与升级说明。
 - [ ] 发布完成公告已发送，包含版本、产物位置、升级方式、已知限制和回滚方式。
 
@@ -337,6 +341,9 @@ make post-install-acceptance prometheus-verify clean-install-smoke
 # 构建并校验发布包
 make release
 cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
+
+# 打 tag 前确认远端不存在同名 tag；已发布 tag 禁止强制覆盖
+git ls-remote --tags origin 'v1.0.0*'   # 必须无输出
 
 # 创建并推送 tag；release.yml 会构建安装包并创建 GitHub Release
 git tag -a v1.0.0 -m "certwarden v1.0.0"
