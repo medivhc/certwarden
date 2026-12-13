@@ -7,7 +7,9 @@
   p40–p41 的告警升级文档、演练幂等性、生命周期定时演练与到期看板接线；p42 的
   inventory / telemetry 对账；p43–p44 的备份损坏演练、发布审计与 OpenAPI 运行时抽查；
   p45 的轮换冷却与失败告警安全加固；p46 的合并后整合回归；p47 的 OpenAPI 全量契约
-  快照与备份损坏演练 cron 包装。`CHANGELOG.md` 的 `[Unreleased]` 是逐条事实来源，正式
+  快照与备份损坏演练 cron 包装；p48-next 的 agent 生命周期遥测接线：
+  `certwarden_agents_total` 与生产 `certwarden_agent_last_seen_seconds`。
+  `CHANGELOG.md` 的 `[Unreleased]` 是逐条事实来源，正式
   tag 时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 提取 GitHub Release notes；
   本文是面向升级与值班的合并说明。
 - **发布定位**：服务端分发、真实 ACME 调度、三级告警、告警生命周期、静态到期看板及其
@@ -26,7 +28,8 @@
   [`acceptance/p44-ops-iteration.md`](acceptance/p44-ops-iteration.md)、
   [`acceptance/p45-security-hardening.md`](acceptance/p45-security-hardening.md)、
   [`acceptance/p46-post-merge-regression.md`](acceptance/p46-post-merge-regression.md)、
-  [`acceptance/p47-contract-snapshot.md`](acceptance/p47-contract-snapshot.md)；
+  [`acceptance/p47-contract-snapshot.md`](acceptance/p47-contract-snapshot.md)、
+  [`acceptance/p48-next-agent-telemetry.md`](acceptance/p48-next-agent-telemetry.md)；
   逐项签字见 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 
 本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
@@ -44,7 +47,7 @@
 | 安全加固 | agent 的 `days_left` 只作提示，冷却与严重度一律按服务端证书行计算；证书行不可读或失败终态写库失败时，`renewal.failed` 仍写指标、trace 与告警 |
 | 灾备与审计 | 备份损坏演练覆盖截断、位翻转与解压超限归档，完好备份仍可恢复；同一演练可用 `make backup-corruption-drill-cron` 或安装后的 cron 包装脚本定期运行；OpenAPI 端点做运行时契约抽查与全量快照防漂移 |
 | 发布门禁 | `make ga-acceptance` 串联告警生命周期 e2e、OpenAPI/文档一致性、轮换演练、监控接入与部署验证；p46 另提供 `make post-merge-regression`，p47 增加 `make backup-corruption-drill-cron` |
-| 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定，完整文档另由 `TestOpenAPIContractSnapshot` 快照锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；tracekit 事件作为第三条告警通道 |
+| 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定，完整文档另由 `TestOpenAPIContractSnapshot` 快照锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；p48-next 把 agent 生命周期真正接入 `/metrics`：`certwarden_agents_total{status}` 与 `certwarden_agent_last_seen_seconds{agent}` 由 `serve` 按看板刷新周期从 SQLite 投影，已吊销 agent 不进入失联序列；tracekit 事件作为第三条告警通道 |
 | 运维入口 | `check` 只读巡检、`audit` 管理审计、`alerts` 生命周期命令、容量/轮换/告警风暴基准与 RUNBOOK 演练 |
 
 ## 2. 升级须知

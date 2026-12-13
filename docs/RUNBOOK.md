@@ -199,6 +199,10 @@ curl -fsS http://127.0.0.1:8443/metrics \
       d=$0; sub(/^.*domain="/,"",d); sub(/".*$/,"",d);
       printf "%s\t%.1f\n", d, $NF/86400
     }'
+
+# agent 生命周期：状态计数与最久未上报（revoked 不计入 last-seen）
+curl -fsS http://127.0.0.1:8443/metrics \
+  | grep -E 'certwarden_agents_total|certwarden_agent_last_seen_seconds'
 ```
 
 判读：
@@ -209,6 +213,9 @@ curl -fsS http://127.0.0.1:8443/metrics \
 - 已吊销证书只出现在页面的 revoked 计数中，不应出现在 `certwarden_certificate_expiry_seconds`。
 - 页面 `summary.drift` 应等于 `certwarden_dashboard_drift_total`；逐 agent 明细看
   `certificates[].agents[].drift`。
+- `certwarden_agents_total{status}` 应与看板 `agents` 列表中的 active/revoked 数一致；
+  `time() - certwarden_agent_last_seen_seconds` 是失联时长，已吊销 agent 只出现在
+  `status="revoked"` 计数中，不应触发 `CertwardenAgentStale`。
 - 多 SAN 证书的到期序列只覆盖主域名，其余域名以页面 `names` 为准。
 - 持续不一致时先确认 `dashboard.enabled`、`dashboard.thresholds` 与两次采集时间；
   代码路径由 `internal/inventory` 的对账测试锁定。

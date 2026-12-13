@@ -238,6 +238,14 @@ func (m *Metrics) SetCertificateTotal(status string, total int) {
 		metricGauge, map[string]string{"status": status}, float64(total))
 }
 
+// SetAgentTotal records the number of registered agents in one lifecycle
+// status. serve refreshes it from SQLite on the dashboard cadence so
+// /metrics and the dashboard agree on the fleet size.
+func (m *Metrics) SetAgentTotal(status string, total int) {
+	m.set("certwarden_agents_total", "Registered agents by lifecycle status.",
+		metricGauge, map[string]string{"status": status}, float64(total))
+}
+
 // SetAgentLastSeen records an agent's last successful report time.
 func (m *Metrics) SetAgentLastSeen(agent string, at time.Time) {
 	seconds := float64(0)
@@ -246,6 +254,23 @@ func (m *Metrics) SetAgentLastSeen(agent string, at time.Time) {
 	}
 	m.set("certwarden_agent_last_seen_seconds", "Unix timestamp of the last agent report.",
 		metricGauge, map[string]string{"agent": agent}, seconds)
+}
+
+// SetAgentLastSeenSeries replaces certwarden_agent_last_seen_seconds with the
+// current per-agent projection. Replacing the family (rather than setting one
+// label at a time) removes series for agents that were deleted or revoked, so
+// /metrics never keeps paging on an intentionally retired node.
+func (m *Metrics) SetAgentLastSeenSeries(byAgent map[string]time.Time) {
+	values := make(map[string]float64, len(byAgent))
+	for agent, at := range byAgent {
+		if at.IsZero() {
+			continue
+		}
+		values[labelKey(map[string]string{"agent": agent})] = float64(at.Unix())
+	}
+	m.replace("certwarden_agent_last_seen_seconds",
+		"Unix timestamp of the last agent report.",
+		metricGauge, values)
 }
 
 // SetCertificateExpiries replaces certwarden_certificate_expiry_seconds with

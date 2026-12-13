@@ -73,7 +73,8 @@ curl -fsS http://127.0.0.1:8443/metrics | head
 | `certwarden_dashboard_certificates_total` | gauge | `state` | 看板派生状态计数（`ok`/`warning`/`critical`/`expired`/`revoked`） | 是（`serve` 按 refresh_interval 刷新） |
 | `certwarden_dashboard_drift_total` | gauge | — | 至少一个 agent 版本/指纹漂移的证书数 | 是（`serve` 按 refresh_interval 刷新） |
 | `certwarden_certificates_total` | gauge | `status` | 按生命周期统计的证书数 | 是（`serve` 按 refresh_interval 统计） |
-| `certwarden_agent_last_seen_seconds` | gauge | `agent` | agent 最后上报 Unix 时间 | 待分发 API 接线 |
+| `certwarden_agents_total` | gauge | `status` | 按生命周期统计的 agent 数（`active` / `revoked`） | 是（`serve` 按 refresh_interval 从 SQLite 统计） |
+| `certwarden_agent_last_seen_seconds` | gauge | `agent` | agent 最后上报 Unix 时间（取最近一次 sync/report，缺失时回退到注册时间） | 是（`serve` 按 refresh_interval 刷新；已吊销/删除 agent 不产生序列） |
 | `certwarden_health_checks_total` | counter | `status` | `/readyz` 聚合结果 | 待 `serve` 接线 |
 | `certwarden_http_requests_total` | counter | `method`、`code` | HTTP 请求数 | 是（API 中间件） |
 | `certwarden_http_request_duration_seconds` | gauge | `method`、`code` | 最近一次请求耗时 | 是（API 中间件） |
@@ -85,6 +86,12 @@ ok/warning/critical/expired/revoked 计数。`certwarden_certificate_expiry_seco
 按主域名暴露，已吊销证书不产生序列，避免已吊销证书继续触发到期告警；重复主域名取
 最早到期的一张。刷新周期统一为 `dashboard.refresh_interval`（默认 60s），删除的证书
 会随整族替换从 `/metrics` 消失。
+
+`certwarden_agents_total{status}` 与 `certwarden_agent_last_seen_seconds{agent}` 来自同一
+次 SQLite 投影。最后上报时间取 agent 自身的 `last_seen_at` 与最近一次安装报告时间的较大
+值，两者都为空时回退到注册时间；已吊销 agent 计入 `status="revoked"` 但不进入 last-seen
+序列，删除或吊销后的标签会随整族替换消失，避免 `CertwardenAgentStale` 对主动下线的节点
+持续告警。
 
 `warden-server drill` 会实际渲染 `/metrics` 文本并校验续期与到期序列存在，可作为监控接线的冒烟检查：
 

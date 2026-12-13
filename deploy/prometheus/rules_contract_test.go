@@ -33,6 +33,7 @@ var metricLabelSchema = map[string][]string{
 	"certwarden_dashboard_certificates_total":  {"state"},
 	"certwarden_dashboard_drift_total":         nil,
 	"certwarden_certificates_total":            {"status"},
+	"certwarden_agents_total":                  {"status"},
 	"certwarden_agent_last_seen_seconds":       {"agent"},
 	"certwarden_health_checks_total":           {"status"},
 	"certwarden_http_requests_total":           {"code", "method"},
@@ -56,7 +57,9 @@ func TestTelemetryMatchesRuleSchema(t *testing.T) {
 	m.SetDashboardCertificateState("ok", 10)
 	m.SetDashboardDrift(1)
 	m.SetCertificateTotal("active", 10)
+	m.SetAgentTotal("active", 2)
 	m.SetAgentLastSeen("edge-1", time.Unix(1700000000, 0))
+	m.SetAgentLastSeenSeries(map[string]time.Time{"edge-1": time.Unix(1700000000, 0)})
 	m.ObserveHealth("not_ready")
 	m.ObserveHTTP("GET", 503, 10*time.Millisecond)
 

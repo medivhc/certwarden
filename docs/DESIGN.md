@@ -565,6 +565,7 @@ func (p *manualProvider) Present(domain, token, keyAuth string) error {
   - `certwarden_scheduler_tick_seconds`
   - `certwarden_orders_total{status,challenge}`
   - `certwarden_distribution_requests_total{code}`
+  - `certwarden_agents_total{status}`
   - `certwarden_agent_last_seen_seconds{agent}`
   - `certwarden_dns_present_seconds{provider,result}`
   - `certwarden_dashboard_publish_total{result}`

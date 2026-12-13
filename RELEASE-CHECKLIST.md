@@ -297,6 +297,8 @@ restore: ______________________________
 - [ ] `docs/acceptance/p47-contract-snapshot.md`：OpenAPI 全量快照测试、快照指纹、
       备份损坏演练 cron 包装与安装器接线已记录，`make backup-corruption-drill-cron`
       通过，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p48-next-agent-telemetry.md`：agent 生命周期遥测接线、真实
+      SQLite 吊销场景与 `/metrics` 整族替换已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
@@ -319,6 +321,8 @@ restore: ______________________________
 ## 8. 可观测性与回滚准备
 
 - [ ] Prometheus 已抓取 `/metrics`，`certwarden.rules.yaml` 已加载，告警路由已通知到值守人。
+- [ ] agent 生命周期指标已出现：`certwarden_agents_total{status}` 与 active agent 的
+      `certwarden_agent_last_seen_seconds{agent}`；已吊销/删除 agent 不再保留 last-seen 序列。
 - [ ] 到期看板已更新并可访问（`warden-server dashboard` 或 `POST /v1/admin/dashboard/publish`，并核对 `certwarden_dashboard_publish_total`）。
 - [ ] 最近一次备份在 24 小时内，且 `restore-drill` 最近一次通过。
 - [ ] 上一版本二进制、发布包、旧 agent 二进制和升级前备份均可获取。

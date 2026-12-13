@@ -92,6 +92,41 @@ func TestMetricsLabelEscaping(t *testing.T) {
 	}
 }
 
+func TestAgentLifecycleMetricsReplaceSeries(t *testing.T) {
+	m := NewMetrics()
+	m.SetAgentTotal("active", 3)
+	m.SetAgentTotal("revoked", 1)
+	m.SetAgentLastSeenSeries(map[string]time.Time{
+		`edge"a`: time.Unix(1700000000, 0),
+		"edge-b": time.Unix(1700000100, 0),
+	})
+	out := m.Render()
+	for _, want := range []string{
+		`certwarden_agents_total{status="active"} 3`,
+		`certwarden_agents_total{status="revoked"} 1`,
+		`certwarden_agent_last_seen_seconds{agent="edge\"a"} 1.7e+09`,
+		`certwarden_agent_last_seen_seconds{agent="edge-b"} 1.7000001e+09`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Render missing %q\n%s", want, out)
+		}
+	}
+
+	// A later refresh must drop labels for retired agents instead of leaving
+	// a stale series that pages forever.
+	m.SetAgentLastSeenSeries(map[string]time.Time{"edge-c": time.Unix(1700000200, 0)})
+	out = m.Render()
+	if strings.Contains(out, `agent="edge\"a"`) || strings.Contains(out, `agent="edge-b"`) {
+		t.Fatalf("stale agent series survived:\n%s", out)
+	}
+	if !strings.Contains(out, `certwarden_agent_last_seen_seconds{agent="edge-c"} 1.7000002e+09`) {
+		t.Fatalf("new agent series missing:\n%s", out)
+	}
+	if !strings.Contains(out, `certwarden_agents_total{status="active"} 3`) {
+		t.Fatalf("agent totals changed on last-seen replace:\n%s", out)
+	}
+}
+
 func TestNilMetricsIsSafe(t *testing.T) {
 	var m *Metrics
 	m.ObserveRenewal("x")
