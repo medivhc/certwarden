@@ -131,6 +131,47 @@ func enrollAgent(t *testing.T, env *distributionEnv, name string, grants []strin
 	return client, keys, resp
 }
 
+func TestDistributionEnrollNameMismatchKeepsToken(t *testing.T) {
+	env := newDistributionEnv(t)
+	defer env.close()
+
+	created := createAgent(t, env.admin.URL, "node-1", []string{"example.com"})
+	keys, err := agent.LoadOrCreateKeys(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadOrCreateKeys: %v", err)
+	}
+	signingPEM, err := keys.SigningPublicPEM()
+	if err != nil {
+		t.Fatalf("SigningPublicPEM: %v", err)
+	}
+	encryptionKey, err := keys.EncryptionPublicKey()
+	if err != nil {
+		t.Fatalf("EncryptionPublicKey: %v", err)
+	}
+	client := agent.NewClient(config.AgentConfig{ServerURL: env.api.URL, HTTPTimeout: "5s"})
+	req := protocol.EnrollRequest{
+		EnrollToken:         created.EnrollToken,
+		Name:                "typo-node",
+		AgentVersion:        "test",
+		SigningPublicKey:    signingPEM,
+		EncryptionPublicKey: encryptionKey,
+	}
+	if _, err := client.Enroll(context.Background(), req); err == nil {
+		t.Fatal("enroll with a mismatched agent name succeeded")
+	}
+
+	// The one-time token must survive the rejected attempt: correcting the
+	// name and retrying with the same token has to enroll successfully.
+	req.Name = "node-1"
+	resp, err := client.Enroll(context.Background(), req)
+	if err != nil {
+		t.Fatalf("retry after name mismatch: %v", err)
+	}
+	if resp.AgentID != created.AgentID || resp.RefreshToken == "" {
+		t.Fatalf("enroll response = %+v", resp)
+	}
+}
+
 func TestDistributionEnrollListFetchReportAndRevoke(t *testing.T) {
 	env := newDistributionEnv(t)
 	defer env.close()

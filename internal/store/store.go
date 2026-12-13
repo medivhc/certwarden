@@ -67,7 +67,7 @@ type Store interface {
 	ReplaceGrants(ctx context.Context, agentID string, patterns []string, createdBy string, now time.Time) error
 	ListGrants(ctx context.Context, agentID string) ([]string, error)
 	CreateToken(ctx context.Context, t *model.AgentToken) error
-	UseEnrollToken(ctx context.Context, hash []byte, now time.Time) (*model.Agent, error)
+	UseEnrollToken(ctx context.Context, hash []byte, expectedName string, now time.Time) (*model.Agent, error)
 	RotateRefreshToken(ctx context.Context, oldHash, newHash []byte, now time.Time) (*model.Agent, error)
 	RecordReport(ctx context.Context, r *model.AgentReport) error
 	ListReports(ctx context.Context, certID string) ([]*model.AgentReport, error)

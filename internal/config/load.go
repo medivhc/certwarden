@@ -216,6 +216,9 @@ func (c *ServerConfig) Validate() error {
 	if !filepath.IsAbs(c.AdminSocket) {
 		return fmt.Errorf("admin_socket %q must be absolute", c.AdminSocket)
 	}
+	if !c.Distribution.EncryptBundlesEnabled() {
+		return fmt.Errorf("distribution.encrypt_bundles=false is not supported: agent bundles always seal the private key")
+	}
 	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
 		return fmt.Errorf("tls.cert_file and tls.key_file must be set together")
 	}
@@ -429,6 +432,20 @@ func (c *AgentConfig) Validate() error {
 		}
 		if mode > 0o777 {
 			return fmt.Errorf("%s %q is out of range", field, raw)
+		}
+		switch field {
+		case "files.key_mode":
+			// The private key must stay owner-only even when the output
+			// directory is readable by a web server.
+			if mode&0o077 != 0 {
+				return fmt.Errorf("%s %q must be owner-only (0600 or stricter)", field, raw)
+			}
+		case "files.cert_mode":
+			// Certificates are public, but nobody outside the owner may be
+			// able to replace them in place.
+			if mode&0o022 != 0 {
+				return fmt.Errorf("%s %q must not be group/other writable", field, raw)
+			}
 		}
 	}
 	if c.Files.KeepVersions < 1 {

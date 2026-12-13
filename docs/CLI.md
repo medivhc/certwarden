@@ -637,6 +637,10 @@ Windows 服务管理使用 `warden-agent service install|uninstall|start|stop|st
 见 [`PLATFORMS.md`](PLATFORMS.md) §3.4）；`run` 按 `check_interval`（加 `jitter`）循环，
 连续失败按指数退避重试。
 
+`files.key_mode` 必须是 owner-only（`0600` 或更严格）；`files.cert_mode` 可以 world-readable，
+但不能 group/other 可写。`warden-agent doctor` 同时拒绝 group/other 可写的 `output_dir`，
+避免本机其他用户替换已安装证书。
+
 配置 `acme.cas` 后，可用 admin socket 发起真实签发。worker 异步处理订单；DNS-01 使用
 `dns.default_provider`，HTTP-01 使用 `acme.http01_port`。完整的 staging 真实 ACME 冒烟、
 证据采集和失败排查见 [`REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md)：

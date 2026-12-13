@@ -84,8 +84,7 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 	tokens := auth.NewService(st, keyring, tokenTTL, skew)
 	repo := certrepo.NewService(st, master, cfg.DataDir)
 	dist := distribution.New(st, repo, tokens, distribution.Options{
-		RefreshTTL:     refreshTTL,
-		EncryptBundles: cfg.Distribution.EncryptBundles,
+		RefreshTTL: refreshTTL,
 	})
 	metrics := telemetry.NewMetrics()
 	notifier, err := cfg.Alerts.Notifier()

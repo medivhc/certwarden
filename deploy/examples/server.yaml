@@ -95,6 +95,8 @@ distribution:
   token_ttl: "15m"
   refresh_ttl: "720h"
   enroll_ttl: "24h"
+  # Only true is supported; omitting the field also means true. Explicit
+  # false is rejected because agent bundles always seal the private key.
   encrypt_bundles: true
   request_signature_skew: "120s"
 

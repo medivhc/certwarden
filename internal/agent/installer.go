@@ -418,6 +418,13 @@ func (d *Doctor) Check(ctx context.Context) error {
 	if err := checkPrivateDir(d.cfg.StateDir, info); err != nil {
 		return err
 	}
+	outInfo, err := os.Stat(d.cfg.OutputDir)
+	if err != nil {
+		return fmt.Errorf("agent: stat output_dir: %w", err)
+	}
+	if err := checkNotGroupWritable("output_dir", d.cfg.OutputDir, outInfo); err != nil {
+		return err
+	}
 	if _, err := LoadOrCreateKeys(d.cfg.StateDir); err != nil {
 		return err
 	}

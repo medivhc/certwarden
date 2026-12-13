@@ -233,6 +233,17 @@
 
 ### Fixed
 
+- W43 验收走查修复 agent 注册的一次性 token 被提前消耗：`agent_name` 与 token 绑定的名称
+  不一致时，服务端现在在消费 token 的同一事务内校验并返回 `ErrEnrollNameMismatch`，token
+  保持可用；改对名称后可用同一 token 重新注册。新增 store 与 HTTP 集成回归测试，验收记录见
+  [`docs/acceptance/w43-next-iter.md`](docs/acceptance/w43-next-iter.md)。
+- W43 验收走查修复 `distribution.encrypt_bundles` 的静默无效配置：该字段此前既不影响
+  bundle（私钥始终密封），也不触发 DESIGN 声称的 dev warning/生产拒绝。现在省略等同 `true`，
+  显式 `false` 会被配置校验直接拒绝并给出修复提示，同时删除未使用的
+  `distribution.Options.EncryptBundles`；DESIGN/DEPLOY/示例配置同步说明。
+- W43 验收走查加固 agent 文件权限：`files.key_mode` 现在必须 owner-only（`0600` 或更严格），
+  `files.cert_mode` 禁止 group/other 可写，`warden-agent doctor` 同时拒绝 group/other 可写的
+  `output_dir`；新增配置与 doctor 回归测试，避免本机其他用户读取私钥或替换证书。
 - 修复 `audit --json` 与 `GET /v1/admin/audit` 在无匹配记录时把 `entries` 返回为
   `null` 的问题（p34），现返回 `[]`，与 OpenAPI `AuditList.entries` 数组契约一致；新增空结果
   回归测试和[管理员审计产品验收报告](docs/ACCEPTANCE-AUDIT.md)。

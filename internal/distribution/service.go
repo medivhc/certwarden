@@ -50,9 +50,8 @@ type TokenRefresher interface {
 
 // Options carries distribution policy values.
 type Options struct {
-	RefreshTTL     time.Duration
-	RenewCooldown  time.Duration
-	EncryptBundles bool
+	RefreshTTL    time.Duration
+	RenewCooldown time.Duration
 }
 
 // Service implements the enrollment, certificate, and report APIs.
@@ -101,12 +100,12 @@ func (s *Service) Enroll(ctx context.Context, req protocol.EnrollRequest) (*prot
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadRequest, err)
 	}
-	agent, err := s.store.UseEnrollToken(ctx, auth.HashToken(enrollToken), now)
+	agent, err := s.store.UseEnrollToken(ctx, auth.HashToken(enrollToken), strings.TrimSpace(req.Name), now)
 	if err != nil {
+		if errors.Is(err, store.ErrEnrollNameMismatch) {
+			return nil, fmt.Errorf("%w: name does not match the enroll token", ErrBadRequest)
+		}
 		return nil, fmt.Errorf("%w: enroll token is invalid or expired", auth.ErrUnauthenticated)
-	}
-	if req.Name != "" && req.Name != agent.Name {
-		return nil, fmt.Errorf("%w: name does not match the enroll token", ErrBadRequest)
 	}
 	encryptionEncoded := base64.RawURLEncoding.EncodeToString(encryptionPublic[:])
 	if err := s.store.SetAgentKeys(ctx, agent.ID, signingPEM, encryptionEncoded, strings.TrimSpace(req.AgentVersion), now); err != nil {

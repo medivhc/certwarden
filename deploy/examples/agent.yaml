@@ -23,7 +23,9 @@ nexus:
 manage: []
 
 files:
+  # owner-only (0600 or stricter); doctor rejects group/other access.
   key_mode: "0600"
+  # readable is fine, but must not be group/other writable.
   cert_mode: "0644"
   owner: "root:root"
   keep_versions: 2

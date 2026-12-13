@@ -838,8 +838,11 @@ func (s *SQLiteStore) CreateToken(ctx context.Context, t *model.AgentToken) erro
 	return mapErr(err)
 }
 
-// UseEnrollToken implements Store.
-func (s *SQLiteStore) UseEnrollToken(ctx context.Context, hash []byte, now time.Time) (*model.Agent, error) {
+// UseEnrollToken implements Store. It validates the expected agent name inside
+// the same transaction that consumes the token, so a name mismatch (typically a
+// typo in agent_name) returns ErrEnrollNameMismatch without burning the
+// one-time token.
+func (s *SQLiteStore) UseEnrollToken(ctx context.Context, hash []byte, expectedName string, now time.Time) (*model.Agent, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: begin enroll: %w", err)
@@ -865,6 +868,9 @@ func (s *SQLiteStore) UseEnrollToken(ctx context.Context, hash []byte, now time.
 	}
 	if agent.Status != model.AgentActive {
 		return nil, ErrNotFound
+	}
+	if expectedName != "" && expectedName != agent.Name {
+		return nil, ErrEnrollNameMismatch
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE agent_tokens SET used_at = ? WHERE id = ?`, formatTime(now), id); err != nil {
 		return nil, fmt.Errorf("store: mark enroll token used: %w", err)
