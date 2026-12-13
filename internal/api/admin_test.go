@@ -99,6 +99,42 @@ func TestAdminCreateOrderRejectsBadChallenge(t *testing.T) {
 	}
 }
 
+func TestAdminCreateOrderDefaultsAndNormalizesEnums(t *testing.T) {
+	manager := &fakeOrderManager{}
+	a := NewAdminAPI(nil)
+	a.Orders = manager
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(`{"names":["example.com"]}`))
+	a.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("defaults: status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if manager.created.ChallengeType != protocol.ChallengeDNS01 || manager.created.Trigger != model.OrderTriggerManual {
+		t.Fatalf("defaults = %+v, want dns-01/manual", manager.created)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/admin/orders",
+		strings.NewReader(`{"names":["example.com"],"challenge":" HTTP-01 ","trigger":"ARI"}`))
+	a.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("normalize: status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if manager.created.ChallengeType != protocol.ChallengeHTTP01 || manager.created.Trigger != model.OrderTriggerARI {
+		t.Fatalf("normalize = %+v, want http-01/ari", manager.created)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/admin/orders",
+		strings.NewReader(`{"names":["example.com"],"trigger":"cron"}`))
+	a.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad trigger: status = %d, want 400", rec.Code)
+	}
+	assertErrorCode(t, rec.Body.Bytes(), "bad_request")
+}
+
 func TestAdminACMEUnavailableExplainsConfig(t *testing.T) {
 	a := NewAdminAPI(nil)
 	tests := []struct {

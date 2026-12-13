@@ -228,9 +228,7 @@ func (s *Service) RecordReport(ctx context.Context, agentID string, report proto
 	if report.CertificateID == "" {
 		return fmt.Errorf("%w: certificate_id is required", ErrBadRequest)
 	}
-	switch report.ReloadStatus {
-	case "ok", "failed", "skipped", "pending":
-	default:
+	if !protocol.ValidReloadStatus(report.ReloadStatus) {
 		return fmt.Errorf("%w: unsupported reload_status %q", ErrBadRequest, report.ReloadStatus)
 	}
 	if _, _, err := s.authorizedCertificate(ctx, agentID, report.CertificateID); err != nil {

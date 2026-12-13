@@ -33,6 +33,28 @@ const (
 	ChallengeTLSALPN01 ChallengeType = "tls-alpn-01"
 )
 
+// ReloadStatus values reported after an agent installs or reloads a
+// certificate. The server rejects anything outside this set.
+const (
+	ReloadOK      = "ok"
+	ReloadFailed  = "failed"
+	ReloadSkipped = "skipped"
+	ReloadPending = "pending"
+)
+
+// ReloadStatuses lists every accepted AgentReport.ReloadStatus value.
+var ReloadStatuses = []string{ReloadOK, ReloadFailed, ReloadSkipped, ReloadPending}
+
+// ValidReloadStatus reports whether s is an accepted reload outcome.
+func ValidReloadStatus(s string) bool {
+	for _, status := range ReloadStatuses {
+		if s == status {
+			return true
+		}
+	}
+	return false
+}
+
 // CertificateMeta is the list representation returned to agents. It never
 // contains private material.
 type CertificateMeta struct {

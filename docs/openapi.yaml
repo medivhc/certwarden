@@ -914,7 +914,9 @@ components:
         last_seen: { type: string, format: date-time }
         installed_version: { type: integer }
         fingerprint: { type: string }
-        reload_status: { type: string }
+        reload_status:
+          type: string
+          enum: [ok, failed, skipped, pending]
         reload_error: { type: string }
         drift: { type: boolean }
     AgentRow:
@@ -926,7 +928,11 @@ components:
         version: { type: string }
         last_seen: { type: string, format: date-time }
         installed_certificates: { type: integer }
-        last_reload_status: { type: string }
+        last_reload_status:
+          type: string
+          description: >-
+            Empty until the agent files its first report; otherwise ok, failed,
+            skipped, or pending.
     Renewal:
       type: object
       required: [id, trigger, status, scheduled_at]

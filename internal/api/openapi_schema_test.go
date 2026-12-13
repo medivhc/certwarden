@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/dashboard"
 	"github.com/medivhc/certwarden/internal/health"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/pkg/protocol"
@@ -95,47 +96,63 @@ var openAPIRequiredFields = map[string][]string{
 	"HealthCheckResult":        {"name", "status", "critical", "duration_ms"},
 }
 
-// openAPIEnums pins the closed value sets clients rely on. The APIError.code
-// enum is filled from the protocol constants below so the error vocabulary has
-// exactly one source of truth.
+// openAPIEnums pins the closed value sets clients rely on. Response and request
+// enums are derived from the Go constants that produce or validate them, so a
+// new order/renewal/agent state cannot be added without updating the document
+// (and vice versa: a documented value that no longer exists fails the build).
+// The APIError.code enum is filled from the protocol constants below so the
+// error vocabulary has exactly one source of truth.
 var openAPIEnums = map[string]map[string][]string{
 	"APIError": {
 		"code": protocolErrorCodes(),
 	},
 	"AdminAgent": {
-		"status": {"active", "revoked"},
+		"status": enumStrings(model.AgentStatuses),
 	},
 	"CreateOrderRequest": {
-		"challenge": {"dns-01", "http-01"},
-		"trigger":   {"manual", "scheduler", "agent", "ari"},
+		"challenge": enumStrings(challengeTypes),
+		"trigger":   enumStrings(model.OrderTriggers),
 	},
 	"OrderAccepted": {
-		"status":         {"queued", "awaiting_dns", "processing", "valid", "invalid", "expired", "canceled"},
-		"challenge_type": {"dns-01", "http-01"},
-		"trigger":        {"manual", "scheduler", "agent", "ari"},
+		"status":         enumStrings(model.OrderStatuses),
+		"challenge_type": enumStrings(challengeTypes),
+		"trigger":        enumStrings(model.OrderTriggers),
 	},
 	"RenewAccepted": {
-		"status": {"scheduled", "running", "succeeded", "failed", "skipped"},
+		"status": enumStrings(model.RenewalStatuses),
 	},
 	"RenewalResponse": {
-		"status": {"scheduled", "running", "succeeded", "failed", "skipped"},
+		"status": enumStrings(model.RenewalStatuses),
 	},
 	"AgentReport": {
-		"reload_status": {"ok", "failed", "skipped", "pending"},
+		"reload_status": protocol.ReloadStatuses,
+	},
+	"AgentCertStatus": {
+		"reload_status": protocol.ReloadStatuses,
 	},
 	"Readiness": {
-		"status": {"ready", "not_ready"},
+		"status": enumStrings(health.Statuses),
 	},
 	"HealthCheckResult": {
-		"status": {"ok", "error"},
+		"status": health.ResultStatuses,
 	},
 	"CertRow": {
-		"state": {"ok", "warning", "critical", "expired", "revoked"},
+		"state": dashboard.States,
 	},
 	"Renewal": {
-		"trigger": {"manual", "scheduler", "agent", "ari"},
-		"status":  {"scheduled", "running", "succeeded", "failed", "skipped"},
+		"trigger": enumStrings(model.RenewalTriggers),
+		"status":  enumStrings(model.RenewalStatuses),
 	},
+}
+
+// enumStrings converts a typed enum slice to the strings OpenAPI uses. It keeps
+// the registries typed in their owning package without duplicating literals.
+func enumStrings[T ~string](values []T) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = string(value)
+	}
+	return out
 }
 
 func protocolErrorCodes() []string {

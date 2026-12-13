@@ -19,6 +19,15 @@ const (
 	OrderTriggerARI       OrderTrigger = "ari"
 )
 
+// OrderTriggers lists every accepted order trigger. Contract tests use it to
+// keep the published enum in step with the handler's validation branches.
+var OrderTriggers = []OrderTrigger{
+	OrderTriggerManual,
+	OrderTriggerScheduler,
+	OrderTriggerAgent,
+	OrderTriggerARI,
+}
+
 // OrderStatus is the ACME order state machine.
 type OrderStatus string
 
@@ -31,6 +40,17 @@ const (
 	OrderExpired     OrderStatus = "expired"
 	OrderCanceled    OrderStatus = "canceled"
 )
+
+// OrderStatuses lists every ACME order state in lifecycle order.
+var OrderStatuses = []OrderStatus{
+	OrderQueued,
+	OrderAwaitingDNS,
+	OrderProcessing,
+	OrderValid,
+	OrderInvalid,
+	OrderExpired,
+	OrderCanceled,
+}
 
 // ChallengeStatus is the per-identifier DNS/HTTP challenge state.
 type ChallengeStatus string
@@ -60,6 +80,12 @@ const (
 	AgentRevoked AgentStatus = "revoked"
 )
 
+// AgentStatuses lists every persisted agent lifecycle state.
+var AgentStatuses = []AgentStatus{
+	AgentActive,
+	AgentRevoked,
+}
+
 // TokenKind distinguishes one-time enrollment tokens from rotating refresh
 // tokens.
 type TokenKind string
@@ -79,6 +105,14 @@ const (
 	RenewalTriggerARI       RenewalTrigger = "ari"
 )
 
+// RenewalTriggers lists every renewal trigger.
+var RenewalTriggers = []RenewalTrigger{
+	RenewalTriggerScheduler,
+	RenewalTriggerAgent,
+	RenewalTriggerManual,
+	RenewalTriggerARI,
+}
+
 // RenewalStatus is the renewal state machine.
 type RenewalStatus string
 
@@ -89,6 +123,15 @@ const (
 	RenewalFailed    RenewalStatus = "failed"
 	RenewalSkipped   RenewalStatus = "skipped"
 )
+
+// RenewalStatuses lists every renewal state in lifecycle order.
+var RenewalStatuses = []RenewalStatus{
+	RenewalScheduled,
+	RenewalRunning,
+	RenewalSucceeded,
+	RenewalFailed,
+	RenewalSkipped,
+}
 
 // DNSProvider is an encrypted DNS provider configuration.
 type DNSProvider struct {

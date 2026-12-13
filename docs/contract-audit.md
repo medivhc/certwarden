@@ -110,7 +110,10 @@ go build ./... && go vet ./... && go test ./...
 - 类型一致；`time.Time` 必须是 `string` + `format: date-time`；`int64` 必须是
   `format: int64`；数组元素递归核对。
 - `required` 数组逐 schema 显式锁定；请求 schema 可比 Go 类型更宽松（零值可省略）。
-- 封闭枚举逐项锁定；新增状态必须同步契约与测试。
+- 封闭枚举逐项锁定；响应/请求枚举从 `model`、`protocol`、`dashboard`、`health` 的 Go
+  常量派生，新增状态必须同步契约与测试。
+- 所有响应（成功与错误、直接与嵌套）遍历校验：文档枚举必须能追溯到代码常量，响应里
+  新增未登记的枚举会失败。
 - 请求 schema `additionalProperties: false`。
 
 ## 4. 发现与修复
@@ -187,6 +190,18 @@ OpenAPI 默认 `additionalProperties: true`，契约比实现宽松。
 
 修复：OpenAPI 503 描述明确“body is a `Readiness` document, not an
 `ErrorEnvelope`”。
+
+### D9（已修复）看板响应的 reload 状态缺少枚举
+
+`AgentCertStatus.reload_status` 是 `Snapshot` 响应的一部分，取值只可能是
+`ok` / `failed` / `skipped` / `pending`（由 `distribution.RecordReport` 校验），但
+OpenAPI 只写 `type: string`。`AgentRow.last_reload_status` 在 agent 首次上报前为空，
+因此保留自由字符串，并在描述中说明空值语义。
+
+修复：补充 `AgentCertStatus.reload_status` 枚举；枚举期望改为从
+`model` / `protocol` / `dashboard` / `health` 的 Go 常量派生，并新增
+`TestOpenAPIResponseEnumCoverage` 遍历所有响应（成功与错误、直接与嵌套），要求每个
+响应枚举都有代码来源。新增状态常量或修改文档枚举都会让测试失败。
 
 ## 5. 负向验证
 
