@@ -1,0 +1,885 @@
+openapi: 3.1.0
+info:
+  title: Certwarden HTTP API
+  version: v1
+  description: |
+    Certwarden exposes two HTTP surfaces:
+
+    - **Agent API** on the configured network listener. Agents enroll with a
+      one-time token, refresh access tokens, fetch authorized certificate
+      metadata/bundles, and report install/reload results.
+    - **Admin API** on a local Unix socket only (`admin_socket`). It is never
+      bound to a network address. The CLI talks to the same socket.
+
+    All error responses use the `ErrorEnvelope` schema with a stable
+    machine-readable `code`. Agent-authenticated endpoints require a bearer
+    access token plus the matching `X-CW-Agent` header.
+
+    This document is checked against the handler route tables by
+    `internal/api/openapi_test.go`; adding or removing a route without updating
+    the contract fails `go test ./internal/api`.
+servers:
+  - url: http+unix:///run/certwarden/admin.sock
+    description: Admin API over the local Unix socket.
+  - url: http://127.0.0.1:8443
+    description: Agent API on the configured listener.
+tags:
+  - name: admin
+    description: Local operator API over the admin Unix socket.
+  - name: agent
+    description: Network API used by enrolled agents.
+  - name: system
+    description: Liveness, readiness, and metrics endpoints.
+security: []
+paths:
+  /v1/admin/status:
+    get:
+      operationId: adminStatus
+      tags: [admin]
+      summary: Process version, uptime, and inventory counts.
+      responses:
+        "200":
+          description: Current server status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminStatus"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/agents:
+    get:
+      operationId: adminListAgents
+      tags: [admin]
+      summary: List registered agents with grants and last-seen timestamps.
+      responses:
+        "200":
+          description: Registered agents.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentList"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    post:
+      operationId: adminCreateAgent
+      tags: [admin]
+      summary: Create an agent and mint a one-time enrollment token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAgentRequest"
+      responses:
+        "201":
+          description: Agent created; the enrollment token is shown once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateAgentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/audit:
+    get:
+      operationId: adminListAudit
+      tags: [admin]
+      summary: Query the administrative audit log.
+      parameters:
+        - name: since
+          in: query
+          description: Inclusive lower bound (RFC3339 or YYYY-MM-DD).
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          description: Exclusive upper bound (RFC3339 or YYYY-MM-DD).
+          schema:
+            type: string
+            format: date-time
+        - name: actor
+          in: query
+          schema: { type: string }
+        - name: action
+          in: query
+          schema: { type: string }
+        - name: target
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+      responses:
+        "200":
+          description: Matching audit entries, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/providers:
+    post:
+      operationId: adminAddDNSProvider
+      tags: [admin]
+      summary: Add or update a DNS provider. Reserved; currently returns 501.
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /v1/admin/domains:
+    post:
+      operationId: adminAddDomain
+      tags: [admin]
+      summary: Bind a domain/zone to a DNS provider. Reserved; currently returns 501.
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /v1/admin/agents/{id}/grants:
+    post:
+      operationId: adminReplaceAgentGrants
+      tags: [admin]
+      summary: Replace the domain grants for an agent.
+      parameters:
+        - $ref: "#/components/parameters/AdminID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantsRequest"
+      responses:
+        "200":
+          description: Updated grants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrantsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/agents/{id}/revoke:
+    post:
+      operationId: adminRevokeAgent
+      tags: [admin]
+      summary: Revoke an agent and all of its tokens.
+      parameters:
+        - $ref: "#/components/parameters/AdminID"
+      responses:
+        "204":
+          description: Agent revoked.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/orders:
+    post:
+      operationId: adminCreateOrder
+      tags: [admin]
+      summary: Start an ACME order and return its initial state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrderRequest"
+      responses:
+        "202":
+          description: Order accepted for asynchronous processing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderAccepted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/orders/{id}/continue:
+    post:
+      operationId: adminContinueOrder
+      tags: [admin]
+      summary: Continue or cancel a manual DNS-01 order.
+      parameters:
+        - $ref: "#/components/parameters/AdminID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContinueOrderRequest"
+      responses:
+        "204":
+          description: Order continued or canceled.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/certificates/{id}/renew:
+    post:
+      operationId: adminRenewCertificate
+      tags: [admin]
+      summary: Schedule a manual renewal for a certificate.
+      parameters:
+        - $ref: "#/components/parameters/AdminID"
+      responses:
+        "202":
+          description: Renewal scheduled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RenewAccepted"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/certificates/{id}/revoke:
+    post:
+      operationId: adminRevokeCertificate
+      tags: [admin]
+      summary: Revoke a certificate with the configured ACME issuer.
+      parameters:
+        - $ref: "#/components/parameters/AdminID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeCertificateRequest"
+      responses:
+        "204":
+          description: Certificate revoked.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          description: The CA rejected or could not process the revocation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/dashboard/publish:
+    post:
+      operationId: adminPublishDashboard
+      tags: [admin]
+      summary: Publish the static dashboard snapshot. Reserved; currently returns 501.
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /v1/admin/backup:
+    post:
+      operationId: adminBackup
+      tags: [admin]
+      summary: Create a consistent backup bundle. Reserved; currently returns 501.
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /v1/admin/verify:
+    post:
+      operationId: adminVerify
+      tags: [admin]
+      summary: Verify a restored data directory. Reserved; currently returns 501.
+      responses:
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+  /v1/agent/enroll:
+    post:
+      operationId: agentEnroll
+      tags: [agent]
+      summary: Exchange a one-time enrollment token for access and refresh tokens.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnrollRequest"
+      responses:
+        "201":
+          description: Agent enrolled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrollResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/agent/token/refresh:
+    post:
+      operationId: agentRefreshToken
+      tags: [agent]
+      summary: Rotate the refresh token and issue a fresh access token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Tokens rotated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/agent/certificates:
+    get:
+      operationId: agentListCertificates
+      tags: [agent]
+      summary: List certificates granted to the authenticated agent.
+      security:
+        - agentBearer: []
+      parameters:
+        - name: domain
+          in: query
+          description: Optional domain filter.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Authorized certificate metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CertificateList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/agent/certificates/{certID}:
+    get:
+      operationId: agentGetCertificate
+      tags: [agent]
+      summary: Fetch metadata for one authorized certificate.
+      security:
+        - agentBearer: []
+      parameters:
+        - $ref: "#/components/parameters/CertID"
+      responses:
+        "200":
+          description: Certificate metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CertificateMeta"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/agent/certificates/{certID}/bundle:
+    get:
+      operationId: agentGetBundle
+      tags: [agent]
+      summary: Fetch the certificate bundle, optionally conditioned on ETag.
+      security:
+        - agentBearer: []
+      parameters:
+        - $ref: "#/components/parameters/CertID"
+        - name: If-None-Match
+          in: header
+          description: Previously returned bundle ETag.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Certificate bundle.
+          headers:
+            ETag:
+              schema: { type: string }
+            X-CW-Fingerprint:
+              schema: { type: string }
+          content:
+            application/vnd.certwarden.bundle+json:
+              schema:
+                $ref: "#/components/schemas/Bundle"
+        "304":
+          description: The cached bundle is still current.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/agent/reports:
+    post:
+      operationId: agentReportInstall
+      tags: [agent]
+      summary: Record an install/reload result for a certificate version.
+      security:
+        - agentBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentReport"
+      responses:
+        "204":
+          description: Report accepted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/agent/certificates/{certID}/renew-request:
+    post:
+      operationId: agentRequestRenewal
+      tags: [agent]
+      summary: Request an early renewal for an authorized certificate.
+      security:
+        - agentBearer: []
+      parameters:
+        - $ref: "#/components/parameters/CertID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenewRequest"
+      responses:
+        "202":
+          description: Renewal request accepted or deduplicated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RenewalResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /healthz:
+    get:
+      operationId: healthz
+      tags: [system]
+      summary: Process liveness probe.
+      security: []
+      responses:
+        "200":
+          description: Literal `ok` response.
+          content:
+            text/plain:
+              schema: { type: string, example: "ok\n" }
+  /readyz:
+    get:
+      operationId: readyz
+      tags: [system]
+      summary: Dependency-aware readiness probe.
+      security: []
+      responses:
+        "200":
+          description: Every critical dependency is ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: At least one critical dependency is not ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+  /metrics:
+    get:
+      operationId: metrics
+      tags: [system]
+      summary: Prometheus text exposition.
+      security: []
+      responses:
+        "200":
+          description: Prometheus text format.
+          content:
+            text/plain:
+              schema: { type: string }
+components:
+  securitySchemes:
+    agentBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Access token returned by enroll/refresh; send `X-CW-Agent` with the agent id.
+  parameters:
+    AdminID:
+      name: id
+      in: path
+      required: true
+      description: Certwarden object id.
+      schema: { type: string }
+    CertID:
+      name: certID
+      in: path
+      required: true
+      description: Certificate id.
+      schema: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request payload or parameters.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Unauthorized:
+      description: Missing, expired, or invalid agent credentials.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Forbidden:
+      description: Authenticated agent is revoked or lacks a domain grant.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotFound:
+      description: Object not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Conflict:
+      description: The requested operation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ServiceUnavailable:
+      description: A required subsystem is not configured or unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotImplemented:
+      description: Reserved admin endpoint; no implementation is wired yet.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/APIError"
+    APIError:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          enum:
+            - bad_request
+            - unauthenticated
+            - token_expired
+            - bad_signature
+            - domain_not_granted
+            - agent_revoked
+            - not_found
+            - conflict
+            - certificate_invalid
+            - rate_limited
+            - ca_unavailable
+            - dns_unavailable
+        message:
+          type: string
+        request_id:
+          type: string
+    AdminStatus:
+      type: object
+      required: [version, time, uptime_seconds, agents, certificates]
+      properties:
+        version: { type: string }
+        time: { type: string, format: date-time }
+        uptime_seconds: { type: integer, format: int64 }
+        agents: { type: integer }
+        certificates: { type: integer }
+    AgentList:
+      type: object
+      required: [agents]
+      properties:
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminAgent"
+    AdminAgent:
+      type: object
+      required: [id, name, status, version, created_at, grants]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [active, revoked] }
+        version: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        encryption_public_key: { type: string }
+        grants:
+          type: array
+          items: { type: string }
+    AuditList:
+      type: object
+      required: [entries, count]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        count: { type: integer }
+    AuditEntry:
+      type: object
+      required: [id, at, actor, action, target, detail_json]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        detail_json:
+          type: string
+          description: JSON object encoded as a string.
+        request_id: { type: string }
+    CreateAgentRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        grants:
+          type: array
+          items: { type: string }
+        version: { type: string }
+    CreateAgentResponse:
+      type: object
+      required: [agent_id, name, enroll_token, enroll_expires_at, grants]
+      properties:
+        agent_id: { type: string }
+        name: { type: string }
+        enroll_token: { type: string }
+        enroll_expires_at: { type: string, format: date-time }
+        grants:
+          type: array
+          items: { type: string }
+    GrantsRequest:
+      type: object
+      required: [grants]
+      properties:
+        grants:
+          type: array
+          items: { type: string }
+    GrantsResponse:
+      type: object
+      required: [agent_id, grants]
+      properties:
+        agent_id: { type: string }
+        grants:
+          type: array
+          items: { type: string }
+    CreateOrderRequest:
+      type: object
+      properties:
+        names:
+          type: array
+          items: { type: string }
+        domains:
+          type: array
+          items: { type: string }
+        challenge:
+          type: string
+          enum: [dns-01, http-01]
+          default: dns-01
+        dns_provider: { type: string }
+        account_id: { type: string }
+        trigger:
+          type: string
+          enum: [manual, scheduler, agent, ari]
+          default: manual
+        idempotency_key: { type: string }
+    OrderAccepted:
+      type: object
+      required: [order_id, status, names, challenge_type, trigger]
+      properties:
+        order_id: { type: string }
+        status: { type: string }
+        names:
+          type: array
+          items: { type: string }
+        challenge_type: { type: string }
+        trigger: { type: string }
+    ContinueOrderRequest:
+      type: object
+      properties:
+        cancel:
+          type: boolean
+          default: false
+    RenewAccepted:
+      type: object
+      required: [renewal_id, certificate_id, status, scheduled_at]
+      properties:
+        renewal_id: { type: string }
+        certificate_id: { type: string }
+        status: { type: string }
+        scheduled_at: { type: string, format: date-time }
+    RevokeCertificateRequest:
+      type: object
+      properties:
+        reason:
+          type: integer
+          description: ACME revocation reason code.
+    EnrollRequest:
+      type: object
+      required: [enroll_token, name, agent_version, signing_public_key, encryption_public_key]
+      properties:
+        enroll_token: { type: string }
+        name: { type: string }
+        agent_version: { type: string }
+        signing_public_key: { type: string }
+        encryption_public_key: { type: string }
+    EnrollResponse:
+      type: object
+      required: [agent_id, refresh_token, access_token, access_expires_at, server_time]
+      properties:
+        agent_id: { type: string }
+        refresh_token: { type: string }
+        access_token: { type: string }
+        access_expires_at: { type: string, format: date-time }
+        server_time: { type: string, format: date-time }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+    RefreshResponse:
+      type: object
+      required: [refresh_token, access_token, access_expires_at, server_time]
+      properties:
+        refresh_token: { type: string }
+        access_token: { type: string }
+        access_expires_at: { type: string, format: date-time }
+        server_time: { type: string, format: date-time }
+    CertificateMeta:
+      type: object
+      required: [id, primary_domain, names, issuer, not_before, not_after, current_version, fingerprint_sha256, bundle_etag]
+      properties:
+        id: { type: string }
+        primary_domain: { type: string }
+        names:
+          type: array
+          items: { type: string }
+        issuer: { type: string }
+        not_before: { type: string, format: date-time }
+        not_after: { type: string, format: date-time }
+        current_version: { type: integer }
+        fingerprint_sha256: { type: string }
+        bundle_etag: { type: string }
+    CertificateList:
+      type: object
+      required: [certificates]
+      properties:
+        certificates:
+          type: array
+          items:
+            $ref: "#/components/schemas/CertificateMeta"
+    Bundle:
+      type: object
+      required: [schema, certificate_id, version, primary_domain, names, issuer, serial, not_before, not_after, fingerprint_sha256, chain_pem, fullchain_pem, sealed_private_key, sealed_key_alg, digest_sha256]
+      properties:
+        schema: { type: string }
+        certificate_id: { type: string }
+        version: { type: integer }
+        primary_domain: { type: string }
+        names:
+          type: array
+          items: { type: string }
+        issuer: { type: string }
+        serial: { type: string }
+        not_before: { type: string, format: date-time }
+        not_after: { type: string, format: date-time }
+        fingerprint_sha256: { type: string }
+        chain_pem: { type: string }
+        fullchain_pem: { type: string }
+        sealed_private_key: { type: string }
+        sealed_key_alg: { type: string }
+        digest_sha256: { type: string }
+    AgentReport:
+      type: object
+      required: [certificate_id, version, fingerprint_sha256, installed_at, reload_status]
+      properties:
+        certificate_id: { type: string }
+        version: { type: integer }
+        fingerprint_sha256: { type: string }
+        installed_at: { type: string, format: date-time }
+        reload_status: { type: string }
+        reload_error: { type: string }
+    RenewRequest:
+      type: object
+      properties:
+        reason: { type: string }
+        days_left: { type: integer }
+    RenewalResponse:
+      type: object
+      required: [status]
+      properties:
+        renewal_id: { type: string }
+        status: { type: string }
+    Readiness:
+      type: object
+      required: [status, time, uptime_seconds, checks]
+      properties:
+        status: { type: string, enum: [ready, not_ready] }
+        time: { type: string, format: date-time }
+        uptime_seconds: { type: integer, format: int64 }
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthCheckResult"
+    HealthCheckResult:
+      type: object
+      required: [name, status, critical, duration_ms]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [ok, error] }
+        critical: { type: boolean }
+        error: { type: string }
+        duration_ms: { type: integer, format: int64 }

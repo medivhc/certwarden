@@ -280,6 +280,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) | 发布前逐项门禁、证据、安全/回滚准备与签字 |
 | [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | on-call 速查、巡检、容量与规模、故障处置、危险操作 |
 | [`docs/CLI.md`](docs/CLI.md) | 命令、flag、退出码、JSON 输出、环境变量 |
+| [`docs/openapi.yaml`](docs/openapi.yaml) | Agent/admin HTTP API 契约（OpenAPI 3.1），与路由表由测试强制同步 |
 | [`deploy/README.md`](deploy/README.md) | 安装器、容器、systemd、备份/演练脚本 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本变更记录 |
 | [`VERSION`](VERSION) | 唯一版本号来源 |

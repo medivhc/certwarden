@@ -74,23 +74,7 @@ func (a *AdminAPI) SetTokens(tokens EnrollmentTokenIssuer, enrollTTL time.Durati
 
 // Routes returns the admin API mux.
 func (a *AdminAPI) Routes() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/admin/status", a.Status)
-	mux.HandleFunc("GET /v1/admin/agents", a.ListAgents)
-	mux.HandleFunc("GET /v1/admin/audit", a.ListAudit)
-	mux.HandleFunc("POST /v1/admin/providers", a.AddDNSProvider)
-	mux.HandleFunc("POST /v1/admin/domains", a.AddDomain)
-	mux.HandleFunc("POST /v1/admin/agents", a.CreateAgent)
-	mux.HandleFunc("POST /v1/admin/agents/{id}/grants", a.ReplaceGrants)
-	mux.HandleFunc("POST /v1/admin/agents/{id}/revoke", a.RevokeAgent)
-	mux.HandleFunc("POST /v1/admin/orders", a.CreateOrder)
-	mux.HandleFunc("POST /v1/admin/orders/{id}/continue", a.ContinueOrder)
-	mux.HandleFunc("POST /v1/admin/certificates/{id}/renew", a.RenewCertificate)
-	mux.HandleFunc("POST /v1/admin/certificates/{id}/revoke", a.RevokeCertificate)
-	mux.HandleFunc("POST /v1/admin/dashboard/publish", a.PublishDashboard)
-	mux.HandleFunc("POST /v1/admin/backup", a.Backup)
-	mux.HandleFunc("POST /v1/admin/verify", a.Verify)
-	return tracing.Middleware(mux)
+	return tracing.Middleware(newMux(a.adminRouteTable()))
 }
 
 type adminStatus struct {

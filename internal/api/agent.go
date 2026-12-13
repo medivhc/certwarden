@@ -86,29 +86,11 @@ func (a *AgentAPI) SetAgents(directory AgentDirectory, now func() time.Time) {
 
 // Routes returns the agent API mux.
 func (a *AgentAPI) Routes() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/agent/enroll", a.Enroll)
-	mux.HandleFunc("POST /v1/agent/token/refresh", a.Refresh)
-	mux.Handle("GET /v1/agent/certificates", a.authenticate(http.HandlerFunc(a.ListCertificates)))
-	mux.Handle("GET /v1/agent/certificates/{certID}", a.authenticate(http.HandlerFunc(a.GetCertificate)))
-	mux.Handle("GET /v1/agent/certificates/{certID}/bundle", a.authenticate(http.HandlerFunc(a.GetBundle)))
-	mux.Handle("POST /v1/agent/reports", a.authenticate(http.HandlerFunc(a.Report)))
-	mux.Handle("POST /v1/agent/certificates/{certID}/renew-request", a.authenticate(http.HandlerFunc(a.RequestRenewal)))
-	mux.HandleFunc("GET /healthz", a.Healthz)
-
-	checker := a.Health
-	if checker == nil {
-		checker = health.NewChecker()
-	}
-	mux.Handle("GET /readyz", checker)
-
 	metrics := a.Metrics
 	if metrics == nil {
 		metrics = telemetry.NewMetrics()
 	}
-	mux.Handle("GET /metrics", metrics.Handler())
-
-	var handler http.Handler = mux
+	var handler http.Handler = newMux(a.wrapAgentAuth(a.agentRouteTable()))
 	handler = metrics.Middleware(handler)
 	return tracing.Middleware(handler)
 }

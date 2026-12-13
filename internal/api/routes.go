@@ -1,0 +1,97 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/medivhc/certwarden/internal/health"
+	"github.com/medivhc/certwarden/internal/telemetry"
+)
+
+// route is one method + path pattern served by an API mux. Keeping the
+// registration table separate from Routes makes the public API surface
+// testable: docs/openapi.yaml is checked against the same entries in
+// openapi_test.go, so a handler cannot be added or removed without updating the
+// contract.
+type route struct {
+	method    string
+	pattern   string
+	handler   http.Handler
+	agentAuth bool
+}
+
+// openRoute registers an endpoint that does not require an agent access token.
+func openRoute(method, pattern string, handler http.Handler) route {
+	return route{method: method, pattern: pattern, handler: handler}
+}
+
+// agentRoute registers an endpoint behind AgentAPI.authenticate.
+func agentRoute(method, pattern string, handler http.Handler) route {
+	return route{method: method, pattern: pattern, handler: handler, agentAuth: true}
+}
+
+func newMux(routes []route) *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, rt := range routes {
+		mux.Handle(rt.method+" "+rt.pattern, rt.handler)
+	}
+	return mux
+}
+
+// adminRouteTable is the authoritative list of admin socket endpoints.
+func (a *AdminAPI) adminRouteTable() []route {
+	return []route{
+		openRoute(http.MethodGet, "/v1/admin/status", http.HandlerFunc(a.Status)),
+		openRoute(http.MethodGet, "/v1/admin/agents", http.HandlerFunc(a.ListAgents)),
+		openRoute(http.MethodGet, "/v1/admin/audit", http.HandlerFunc(a.ListAudit)),
+		openRoute(http.MethodPost, "/v1/admin/providers", http.HandlerFunc(a.AddDNSProvider)),
+		openRoute(http.MethodPost, "/v1/admin/domains", http.HandlerFunc(a.AddDomain)),
+		openRoute(http.MethodPost, "/v1/admin/agents", http.HandlerFunc(a.CreateAgent)),
+		openRoute(http.MethodPost, "/v1/admin/agents/{id}/grants", http.HandlerFunc(a.ReplaceGrants)),
+		openRoute(http.MethodPost, "/v1/admin/agents/{id}/revoke", http.HandlerFunc(a.RevokeAgent)),
+		openRoute(http.MethodPost, "/v1/admin/orders", http.HandlerFunc(a.CreateOrder)),
+		openRoute(http.MethodPost, "/v1/admin/orders/{id}/continue", http.HandlerFunc(a.ContinueOrder)),
+		openRoute(http.MethodPost, "/v1/admin/certificates/{id}/renew", http.HandlerFunc(a.RenewCertificate)),
+		openRoute(http.MethodPost, "/v1/admin/certificates/{id}/revoke", http.HandlerFunc(a.RevokeCertificate)),
+		openRoute(http.MethodPost, "/v1/admin/dashboard/publish", http.HandlerFunc(a.PublishDashboard)),
+		openRoute(http.MethodPost, "/v1/admin/backup", http.HandlerFunc(a.Backup)),
+		openRoute(http.MethodPost, "/v1/admin/verify", http.HandlerFunc(a.Verify)),
+	}
+}
+
+// agentRouteTable is the authoritative list of network-facing endpoints.
+func (a *AgentAPI) agentRouteTable() []route {
+	checker := a.Health
+	if checker == nil {
+		checker = health.NewChecker()
+	}
+	metrics := a.Metrics
+	if metrics == nil {
+		metrics = telemetry.NewMetrics()
+	}
+	return []route{
+		openRoute(http.MethodPost, "/v1/agent/enroll", http.HandlerFunc(a.Enroll)),
+		openRoute(http.MethodPost, "/v1/agent/token/refresh", http.HandlerFunc(a.Refresh)),
+		agentRoute(http.MethodGet, "/v1/agent/certificates", http.HandlerFunc(a.ListCertificates)),
+		agentRoute(http.MethodGet, "/v1/agent/certificates/{certID}", http.HandlerFunc(a.GetCertificate)),
+		agentRoute(http.MethodGet, "/v1/agent/certificates/{certID}/bundle", http.HandlerFunc(a.GetBundle)),
+		agentRoute(http.MethodPost, "/v1/agent/reports", http.HandlerFunc(a.Report)),
+		agentRoute(http.MethodPost, "/v1/agent/certificates/{certID}/renew-request", http.HandlerFunc(a.RequestRenewal)),
+		openRoute(http.MethodGet, "/healthz", http.HandlerFunc(a.Healthz)),
+		openRoute(http.MethodGet, "/readyz", checker),
+		openRoute(http.MethodGet, "/metrics", metrics.Handler()),
+	}
+}
+
+// wrapAgentAuth applies AgentAPI.authenticate to every agentRoute entry. The
+// route table stays declarative while the mux still sees the same guarded
+// handlers as before.
+func (a *AgentAPI) wrapAgentAuth(routes []route) []route {
+	wrapped := make([]route, 0, len(routes))
+	for _, rt := range routes {
+		if rt.agentAuth {
+			rt.handler = a.authenticate(rt.handler)
+		}
+		wrapped = append(wrapped, rt)
+	}
+	return wrapped
+}

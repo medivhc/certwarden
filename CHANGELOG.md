@@ -10,6 +10,12 @@
 
 ### Added
 
+- 新增 [`docs/openapi.yaml`](docs/openapi.yaml)（OpenAPI 3.1）记录 agent API 与本地 admin
+  Unix socket 的全部路由、鉴权要求、请求/响应 schema 和错误码；`internal/api` 的路由改为
+  显式注册表，`TestOpenAPIRouteContract` 会校验路由与契约双向一致（新增/删除 handler 必须
+  同步更新文档，agent 路由必须声明 `agentBearer`，路径参数必须在 spec 中声明），
+  `TestOpenAPIOperationIDsAreUnique` 防止 `operationId` 重复。
+
 - 新增 `deploy/pre-release-check.sh` 与 `make pre-release-check`：在源码仓库内快速检查
   `VERSION`/`CHANGELOG.md` 一致性、必需发布资产、脚本可执行与语法、工作树清洁、被跟踪的
   密钥/渲染配置、版本化构建，以及 `gofmt`/`go vet`/`go test`；支持 `--allow-dirty`、

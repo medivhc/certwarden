@@ -545,6 +545,10 @@ agent 失联窗口；传入 `--rules-file` 时改用服务端 `alerts.rules_file
   agent 创建、授权、吊销与状态查询；配置 `acme.cas` 后还包括订单创建/继续、证书续期与吊销。
   admin API 不绑定网络地址。
 
+完整路由、鉴权头、请求/响应 schema 与错误码见 [`openapi.yaml`](openapi.yaml)（OpenAPI 3.1）。
+该文件与 `internal/api` 的路由表由 `TestOpenAPIRouteContract` 强制同步：新增或删除 handler
+而未更新契约会让 `go test ./internal/api` 失败。
+
 ```bash
 sudo warden-server serve --config /etc/certwarden/server.yaml \
   [--master-key /etc/certwarden/master.key]
