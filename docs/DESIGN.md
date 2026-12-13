@@ -461,14 +461,15 @@ Admin API 不注册到公网 listener；`warden-server` CLI 通过 Unix socket �
 
 | HTTP | code | 场景 |
 |---|---|---|
-| 400 | `bad_request` / `invalid_token_format` | 参数/签名格式错误 |
+| 400 | `bad_request` | 参数/请求体格式错误 |
 | 401 | `unauthenticated` / `token_expired` / `bad_signature` | token/PoP 失败 |
 | 403 | `domain_not_granted` / `agent_revoked` | 授权不足 |
 | 404 | `not_found` | 证书/订单不存在（不泄露是否存在） |
-| 409 | `conflict` / `already_current` | 幂等冲突 |
-| 422 | `certificate_invalid` | 证书校验失败 |
+| 409 | `conflict` | 幂等/状态冲突 |
+| 410 | `certificate_invalid` | 证书已吊销或过期 |
 | 429 | `rate_limited` | 续期/请求过频 |
-| 503 | `ca_unavailable` / `dns_unavailable` | 上游故障 |
+| 500 | `internal_error` | 未预期的服务端失败 |
+| 503 | `ca_unavailable` / `dns_unavailable` | 上游故障（预留 code；当前管理面 503 主要用于未配置子系统） |
 
 ### 4.4 ACME 签发器
 
@@ -1813,6 +1814,7 @@ const (
     CodeRateLimited       ErrorCode = "rate_limited"
     CodeCAUnavailable     ErrorCode = "ca_unavailable"
     CodeDNSUnavailable    ErrorCode = "dns_unavailable"
+    CodeInternal          ErrorCode = "internal_error"
 )
 
 type APIError struct {

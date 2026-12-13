@@ -383,6 +383,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CertificateList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -408,6 +410,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CertificateMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -446,6 +450,11 @@ paths:
                 $ref: "#/components/schemas/Bundle"
         "304":
           description: The cached bundle is still current.
+          headers:
+            ETag:
+              schema: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -554,7 +563,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Readiness"
         "503":
-          description: At least one critical dependency is not ready.
+          description: At least one critical dependency is not ready. The body is a `Readiness` document, not an `ErrorEnvelope`, so probes can inspect each check.
           content:
             application/json:
               schema:
@@ -598,7 +607,7 @@ components:
       schema: { type: string }
   responses:
     BadRequest:
-      description: Invalid request payload or parameters.
+      description: Invalid request payload, parameters, or an unreadable or oversized request body.
       content:
         application/json:
           schema:
@@ -683,6 +692,7 @@ components:
             - rate_limited
             - ca_unavailable
             - dns_unavailable
+            - internal_error
         message:
           type: string
         request_id:
@@ -742,6 +752,7 @@ components:
         request_id: { type: string }
     CreateAgentRequest:
       type: object
+      additionalProperties: false
       required: [name]
       properties:
         name: { type: string }
@@ -762,6 +773,7 @@ components:
           items: { type: string }
     GrantsRequest:
       type: object
+      additionalProperties: false
       required: [grants]
       properties:
         grants:
@@ -777,6 +789,7 @@ components:
           items: { type: string }
     CreateOrderRequest:
       type: object
+      additionalProperties: false
       properties:
         names:
           type: array
@@ -800,14 +813,21 @@ components:
       required: [order_id, status, names, challenge_type, trigger]
       properties:
         order_id: { type: string }
-        status: { type: string }
+        status:
+          type: string
+          enum: [queued, awaiting_dns, processing, valid, invalid, expired, canceled]
         names:
           type: array
           items: { type: string }
-        challenge_type: { type: string }
-        trigger: { type: string }
+        challenge_type:
+          type: string
+          enum: [dns-01, http-01]
+        trigger:
+          type: string
+          enum: [manual, scheduler, agent, ari]
     ContinueOrderRequest:
       type: object
+      additionalProperties: false
       properties:
         cancel:
           type: boolean
@@ -818,16 +838,20 @@ components:
       properties:
         renewal_id: { type: string }
         certificate_id: { type: string }
-        status: { type: string }
+        status:
+          type: string
+          enum: [scheduled, running, succeeded, failed, skipped]
         scheduled_at: { type: string, format: date-time }
     RevokeCertificateRequest:
       type: object
+      additionalProperties: false
       properties:
         reason:
           type: integer
           description: ACME revocation reason code.
     EnrollRequest:
       type: object
+      additionalProperties: false
       required: [enroll_token, signing_public_key, encryption_public_key]
       properties:
         enroll_token: { type: string }
@@ -848,6 +872,7 @@ components:
         server_time: { type: string, format: date-time }
     RefreshRequest:
       type: object
+      additionalProperties: false
       required: [refresh_token]
       properties:
         refresh_token: { type: string }
@@ -905,6 +930,7 @@ components:
         digest_sha256: { type: string }
     AgentReport:
       type: object
+      additionalProperties: false
       required: [certificate_id, version, fingerprint_sha256, installed_at, reload_status]
       properties:
         certificate_id: { type: string }
@@ -917,6 +943,7 @@ components:
         reload_error: { type: string }
     RenewRequest:
       type: object
+      additionalProperties: false
       properties:
         reason: { type: string }
         days_left: { type: integer }
@@ -925,7 +952,9 @@ components:
       required: [status]
       properties:
         renewal_id: { type: string }
-        status: { type: string }
+        status:
+          type: string
+          enum: [scheduled, running, succeeded, failed, skipped]
     Readiness:
       type: object
       required: [status, time, uptime_seconds, checks]

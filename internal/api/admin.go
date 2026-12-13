@@ -85,6 +85,29 @@ type adminStatus struct {
 	Certificates  int       `json:"certificates"`
 }
 
+// adminAgent is one row of AgentList. Keeping the response a named type lets
+// the OpenAPI schema test compare the published properties against the Go wire
+// type instead of a map literal.
+type adminAgent struct {
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	Status              string     `json:"status"`
+	Version             string     `json:"version"`
+	CreatedAt           time.Time  `json:"created_at"`
+	LastSeenAt          *time.Time `json:"last_seen_at,omitempty"`
+	EncryptionPublicKey string     `json:"encryption_public_key,omitempty"`
+	Grants              []string   `json:"grants"`
+}
+
+type agentList struct {
+	Agents []adminAgent `json:"agents"`
+}
+
+type auditList struct {
+	Entries []*model.AuditEntry `json:"entries"`
+	Count   int                 `json:"count"`
+}
+
 // Status implements GET /v1/admin/status.
 func (a *AdminAPI) Status(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
@@ -118,24 +141,14 @@ func (a *AdminAPI) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
-	type row struct {
-		ID                  string     `json:"id"`
-		Name                string     `json:"name"`
-		Status              string     `json:"status"`
-		Version             string     `json:"version"`
-		CreatedAt           time.Time  `json:"created_at"`
-		LastSeenAt          *time.Time `json:"last_seen_at,omitempty"`
-		EncryptionPublicKey string     `json:"encryption_public_key,omitempty"`
-		Grants              []string   `json:"grants"`
-	}
-	out := make([]row, 0, len(agents))
+	out := make([]adminAgent, 0, len(agents))
 	for _, agent := range agents {
 		grants, err := a.Store.ListGrants(r.Context(), agent.ID)
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
 		}
-		out = append(out, row{
+		out = append(out, adminAgent{
 			ID:                  agent.ID,
 			Name:                agent.Name,
 			Status:              string(agent.Status),
@@ -146,7 +159,7 @@ func (a *AdminAPI) ListAgents(w http.ResponseWriter, r *http.Request) {
 			Grants:              nonNilStrings(grants),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
+	writeJSON(w, http.StatusOK, agentList{Agents: out})
 }
 
 // ListAudit implements GET /v1/admin/audit. Times are RFC3339 timestamps;
@@ -193,7 +206,7 @@ func (a *AdminAPI) ListAudit(w http.ResponseWriter, r *http.Request) {
 		// serialize as null and break clients that expect a stable JSON shape.
 		entries = []*model.AuditEntry{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "count": len(entries)})
+	writeJSON(w, http.StatusOK, auditList{Entries: entries, Count: len(entries)})
 }
 
 func parseAuditQueryTime(raw string) (time.Time, error) {
@@ -331,6 +344,11 @@ type grantsRequest struct {
 	Grants []string `json:"grants"`
 }
 
+type grantsResponse struct {
+	AgentID string   `json:"agent_id"`
+	Grants  []string `json:"grants"`
+}
+
 // ReplaceGrants implements POST /v1/admin/agents/{id}/grants.
 func (a *AdminAPI) ReplaceGrants(w http.ResponseWriter, r *http.Request) {
 	var req grantsRequest
@@ -353,7 +371,7 @@ func (a *AdminAPI) ReplaceGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "agent.grants", agentID, map[string]any{"grants": grants})
-	writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "grants": nonNilStrings(grants)})
+	writeJSON(w, http.StatusOK, grantsResponse{AgentID: agentID, Grants: nonNilStrings(grants)})
 }
 
 // RevokeAgent implements POST /v1/admin/agents/{id}/revoke.
@@ -389,6 +407,14 @@ type createOrderRequest struct {
 	AccountID      string   `json:"account_id"`
 	Trigger        string   `json:"trigger"`
 	IdempotencyKey string   `json:"idempotency_key"`
+}
+
+type orderAccepted struct {
+	OrderID       string                 `json:"order_id"`
+	Status        model.OrderStatus      `json:"status"`
+	Names         []string               `json:"names"`
+	ChallengeType protocol.ChallengeType `json:"challenge_type"`
+	Trigger       model.OrderTrigger     `json:"trigger"`
 }
 
 // CreateOrder implements POST /v1/admin/orders.
@@ -451,12 +477,12 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		"challenge_type": order.ChallengeType,
 		"trigger":        order.Trigger,
 	})
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"order_id":       order.ID,
-		"status":         order.Status,
-		"names":          nonNilStrings(order.Domains),
-		"challenge_type": order.ChallengeType,
-		"trigger":        order.Trigger,
+	writeJSON(w, http.StatusAccepted, orderAccepted{
+		OrderID:       order.ID,
+		Status:        order.Status,
+		Names:         nonNilStrings(order.Domains),
+		ChallengeType: order.ChallengeType,
+		Trigger:       order.Trigger,
 	})
 }
 
@@ -513,12 +539,19 @@ func (a *AdminAPI) RenewCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "certificate.renew", id, map[string]any{"renewal_id": renewal.ID, "trigger": renewal.Trigger})
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"renewal_id":     renewal.ID,
-		"certificate_id": renewal.CertificateID,
-		"status":         renewal.Status,
-		"scheduled_at":   renewal.ScheduledAt,
+	writeJSON(w, http.StatusAccepted, renewAccepted{
+		RenewalID:     renewal.ID,
+		CertificateID: renewal.CertificateID,
+		Status:        renewal.Status,
+		ScheduledAt:   renewal.ScheduledAt,
 	})
+}
+
+type renewAccepted struct {
+	RenewalID     string              `json:"renewal_id"`
+	CertificateID string              `json:"certificate_id"`
+	Status        model.RenewalStatus `json:"status"`
+	ScheduledAt   time.Time           `json:"scheduled_at"`
 }
 
 type revokeCertificateRequest struct {

@@ -35,6 +35,7 @@ func TestErrorCodeCoverage(t *testing.T) {
 		{"rate limited", protocol.CodeRateLimited, "rate_limited"},
 		{"ca unavailable", protocol.CodeCAUnavailable, "ca_unavailable"},
 		{"dns unavailable", protocol.CodeDNSUnavailable, "dns_unavailable"},
+		{"internal", protocol.CodeInternal, "internal_error"},
 	}
 
 	pattern := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
