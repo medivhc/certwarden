@@ -584,9 +584,15 @@ func validateKeyType(keyType protocol.KeyType, leaf *x509.Certificate) error {
 }
 
 func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x509.Certificate, []byte, error) {
+	if result == nil {
+		return nil, nil, errors.New("certrepo: issue result is required")
+	}
 	leaf, err := parseLeaf(result.CertPEM)
 	if err != nil {
 		return nil, nil, err
+	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	key, err := parsePrivateKey(result.PrivateKeyPEM)
 	if err != nil {
@@ -598,44 +604,35 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
-	if err := certutil.ValidateLeafProfile(leaf); err != nil {
-		return nil, nil, fmt.Errorf("certrepo: %w", err)
-	}
 	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
 		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
-
-	chainPEM := result.ChainPEM
 	var chainCerts []*x509.Certificate
-	if len(chainPEM) > 0 {
-		chainCerts, err = parseChain(chainPEM)
+	if len(result.ChainPEM) > 0 {
+		chainCerts, err = parseChain(result.ChainPEM)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	fullchain := result.FullchainPEM
-	if len(fullchain) > 0 {
-		fc, err := parseChain(fullchain)
+	if len(fullchain) == 0 {
+		fullchain = append(append([]byte(nil), result.CertPEM...), result.ChainPEM...)
+	} else {
+		fcCerts, err := parseChain(fullchain)
 		if err != nil {
 			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
 		}
-		if !bytes.Equal(fc[0].Raw, leaf.Raw) {
+		if !bytes.Equal(fcCerts[0].Raw, leaf.Raw) {
 			return nil, nil, errors.New("certrepo: fullchain does not start with the issued leaf")
 		}
-		if len(chainCerts) > 0 {
-			if len(fc) != len(chainCerts)+1 {
-				return nil, nil, errors.New("certrepo: fullchain length does not match chain")
-			}
-			for i, cert := range chainCerts {
-				if !bytes.Equal(fc[i+1].Raw, cert.Raw) {
-					return nil, nil, errors.New("certrepo: fullchain does not match chain")
-				}
-			}
-		} else {
-			chainCerts = fc[1:]
+		if len(fcCerts) != len(chainCerts)+1 {
+			return nil, nil, fmt.Errorf("certrepo: fullchain has %d certificates, want %d", len(fcCerts), len(chainCerts)+1)
 		}
-	} else {
-		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
+		for i, cert := range chainCerts {
+			if !bytes.Equal(fcCerts[i+1].Raw, cert.Raw) {
+				return nil, nil, fmt.Errorf("certrepo: fullchain certificate %d does not match chain", i+1)
+			}
+		}
 	}
 	if err := certutil.ValidateChain(leaf, chainCerts); err != nil {
 		return nil, nil, fmt.Errorf("certrepo: %w", err)

@@ -94,9 +94,6 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 	if err := certutil.ValidateValidity(leaf, now, 5*time.Minute); err != nil {
 		return nil, fmt.Errorf("agent: %w", err)
 	}
-	if _, err := certutil.ParseLeaf([]byte(b.FullchainPEM)); err != nil {
-		return nil, fmt.Errorf("agent: fullchain: %w", err)
-	}
 	if !i.hasKey {
 		return nil, fmt.Errorf("agent: bundle decryption key is not configured")
 	}

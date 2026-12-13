@@ -60,13 +60,14 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
 		return nil, invalidCert(err)
 	}
-	// An ACME server is required to return the issuer chain. Refusing an empty
-	// chain prevents a CA-signed leaf from being accepted without any
-	// signature or trust-anchor verification.
+	// An empty chain is only acceptable for an explicitly self-signed leaf
+	// (private CA mode). A CA-signed leaf must never be accepted without its
+	// issuer chain, which would skip signature and trust-anchor verification.
 	if len(chainPEM) == 0 {
-		return nil, fmt.Errorf("%w: issuer chain is missing", ErrCertificateInvalid)
-	}
-	if err := verifyChain(leaf, chainPEM, roots, now); err != nil {
+		if err := certutil.ValidateChain(leaf, nil); err != nil {
+			return nil, invalidCert(err)
+		}
+	} else if err := verifyChain(leaf, chainPEM, roots, now); err != nil {
 		return nil, err
 	}
 	fullchain := append(append([]byte(nil), certPEM...), chainPEM...)

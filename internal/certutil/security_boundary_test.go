@@ -17,10 +17,10 @@ import (
 )
 
 func TestNormalizeNamesDNSBoundaries(t *testing.T) {
-	exactLabel := strings.Repeat("a", maxDNSLabelLength) + ".example.com"
+	exactLabel := strings.Repeat("a", maxLabelLength) + ".example.com"
 	exactName := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
-	if len(exactName) != maxDNSNameLength {
-		t.Fatalf("test name length = %d, want %d", len(exactName), maxDNSNameLength)
+	if len(exactName) != maxNameLength {
+		t.Fatalf("test name length = %d, want %d", len(exactName), maxNameLength)
 	}
 	for _, name := range []string{
 		"example.com",
@@ -36,7 +36,7 @@ func TestNormalizeNamesDNSBoundaries(t *testing.T) {
 		}
 	}
 
-	overlongLabel := strings.Repeat("a", maxDNSLabelLength+1) + ".example.com"
+	overlongLabel := strings.Repeat("a", maxLabelLength+1) + ".example.com"
 	overlongName := exactName + "a"
 	for _, name := range []string{
 		"",
@@ -134,10 +134,11 @@ func TestValidateLeafProfileBoundaries(t *testing.T) {
 		leaf    *x509.Certificate
 		wantErr bool
 	}{
-		{"end entity", &x509.Certificate{DNSNames: []string{"example.com"}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, false},
-		{"no eku", &x509.Certificate{DNSNames: []string{"example.com"}}, false},
-		{"any eku", &x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}, false},
-		{"key encipherment", &x509.Certificate{KeyUsage: x509.KeyUsageKeyEncipherment}, false},
+		{"end entity", &x509.Certificate{DNSNames: []string{"example.com"}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, false},
+		{"no eku", &x509.Certificate{DNSNames: []string{"example.com"}, KeyUsage: x509.KeyUsageDigitalSignature}, false},
+		{"any eku", &x509.Certificate{KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}, false},
+		{"no key usage", &x509.Certificate{}, true},
+		{"key encipherment only", &x509.Certificate{KeyUsage: x509.KeyUsageKeyEncipherment}, true},
 		{"ca certificate", &x509.Certificate{IsCA: true, BasicConstraintsValid: true}, true},
 		{"cert sign usage", &x509.Certificate{KeyUsage: x509.KeyUsageCertSign}, true},
 		{"key agreement only", &x509.Certificate{KeyUsage: x509.KeyUsageKeyAgreement}, true},
@@ -280,7 +281,7 @@ func TestValidateChainBoundaries(t *testing.T) {
 			}
 		})
 	}
-	if err := ValidateChain(leaf.cert, make([]*x509.Certificate, MaxChainCertificates+1)); err == nil {
+	if err := ValidateChain(leaf.cert, make([]*x509.Certificate, maxChainCertificates+1)); err == nil {
 		t.Fatal("accepted an oversized chain")
 	}
 	if err := ValidateChain(leaf.cert, []*x509.Certificate{root.cert}); !errors.Is(err, ErrInvalid) {
@@ -361,17 +362,17 @@ func TestParseChainBoundaries(t *testing.T) {
 	if _, err := ParseChain(append(append([]byte(nil), certPEM...), []byte("GARBAGE")...)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("trailing garbage error = %v, want ErrInvalid", err)
 	}
-	if _, err := ParseChain(bytesRepeat(certPEM, MaxChainCertificates+1)); !errors.Is(err, ErrInvalid) {
+	if _, err := ParseChain(bytesRepeat(certPEM, maxChainCertificates+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized chain error = %v, want ErrInvalid", err)
 	}
 	if _, err := ParseChain(make([]byte, MaxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized PEM error = %v, want ErrInvalid", err)
 	}
 
-	// Additional non-certificate PEM blocks stay ignored for compatibility.
+	// Non-certificate PEM blocks must not be smuggled into a stored chain.
 	withBlock := append(append([]byte(nil), certPEM...), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")})...)
-	if certs, err := ParseChain(withBlock); err != nil || len(certs) != 1 {
-		t.Fatalf("ParseChain with a key block = %v, %d certs", err, len(certs))
+	if _, err := ParseChain(withBlock); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ParseChain with a key block error = %v, want ErrInvalid", err)
 	}
 }
 
@@ -384,10 +385,9 @@ func TestParseLeafBoundaries(t *testing.T) {
 	if _, err := ParseLeaf(make([]byte, MaxPEMInputSize+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized leaf error = %v, want ErrInvalid", err)
 	}
-	// ParseLeaf intentionally reads only the first block; the agent parses
-	// fullchains through it after splitting the leaf.
-	if leaf, err := ParseLeaf(append(append([]byte(nil), certPEM...), certPEM...)); err != nil || leaf == nil {
-		t.Fatalf("ParseLeaf with a trailing certificate = %v", err)
+	// cert.pem must be exactly one certificate; bundles go through ParseChain.
+	if _, err := ParseLeaf(append(append([]byte(nil), certPEM...), certPEM...)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ParseLeaf with a trailing certificate error = %v, want ErrInvalid", err)
 	}
 }
 

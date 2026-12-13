@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,26 +22,23 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// ErrInvalid marks malformed DNS names or certificate material. Callers can
-// use errors.Is to classify a validation failure without matching error text.
-var ErrInvalid = errors.New("invalid certificate material")
-
 const (
-	// MaxChainCertificates bounds the number of certificates accepted in one
-	// PEM chain, so a hostile response cannot force unbounded parsing.
-	MaxChainCertificates = 32
+	// maxNameLength is the DNS presentation-format limit (RFC 1035/5280).
+	maxNameLength = 253
+	// maxLabelLength is the per-label limit (RFC 1035).
+	maxLabelLength = 63
+	// maxChainCertificates bounds the number of certificates accepted in one
+	// PEM chain. Real-world chains rarely exceed four certificates.
+	maxChainCertificates = 10
 
 	// MaxPEMInputSize bounds each PEM input accepted by the parsers. Real
 	// leaf, chain, and key files are a few KiB.
 	MaxPEMInputSize = 4 << 20
-
-	// maxDNSNameLength is the maximum presentation-form length of a domain
-	// name, excluding the trailing root dot (RFC 1035).
-	maxDNSNameLength = 253
-
-	// maxDNSLabelLength is the maximum length of one DNS label (RFC 1035).
-	maxDNSLabelLength = 63
 )
+
+// ErrInvalid marks malformed DNS names or certificate material. Callers can
+// use errors.Is to classify a validation failure without matching error text.
+var ErrInvalid = errors.New("invalid certificate material")
 
 // invalidError carries a caller-facing message while still classifying the
 // failure as ErrInvalid. This keeps the historical message text (no sentinel
@@ -74,23 +72,20 @@ func NormalizeNames(names []string) ([]string, error) {
 		if name == "" {
 			return nil, invalidf("empty domain name")
 		}
-		if strings.Contains(name, "..") || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
-			return nil, invalidf("invalid domain %q", raw)
-		}
-		if strings.Contains(name, "*") {
-			if !strings.HasPrefix(name, "*.") || strings.Count(name, "*") != 1 || strings.TrimPrefix(name, "*.") == "" {
-				return nil, invalidf("invalid wildcard %q", raw)
-			}
-		}
 		if !IsASCII(name) {
 			ascii, err := idna.ToASCII(name)
 			if err != nil {
 				return nil, invalidf("invalid domain %q: %v", raw, err)
 			}
 			name = NormalizeName(ascii)
+			if name == "" {
+				return nil, invalidf("empty domain name")
+			}
 		}
-		if err := validateDNSName(name); err != nil {
-			return nil, err
+		// Validate after IDNA conversion: a Unicode input can map to an ASCII
+		// name with empty or over-long labels that the raw bytes would hide.
+		if err := validateNameSyntax(name); err != nil {
+			return nil, invalidf("invalid domain %q: %v", raw, err)
 		}
 		if _, ok := seen[name]; ok {
 			continue
@@ -104,42 +99,56 @@ func NormalizeNames(names []string) ([]string, error) {
 	return out, nil
 }
 
-// validateDNSName enforces the DNS presentation rules used by the issuer and
-// the repository: at most 253 bytes, labels of 1-63 bytes, and only letters,
-// digits, and interior hyphens. IP literals are rejected because this workflow
-// only orders DNS names, and wildcards must cover a name with at least two
-// labels (not a bare TLD).
-func validateDNSName(name string) error {
-	if len(name) > maxDNSNameLength {
-		return invalidf("domain is longer than %d bytes", maxDNSNameLength)
+// validateNameSyntax enforces the LDH (letters, digits, hyphen) rules that a
+// dNSName SAN must satisfy, plus wildcard placement. name is already lower-cased
+// and has no trailing dot.
+func validateNameSyntax(name string) error {
+	if len(name) > maxNameLength {
+		return fmt.Errorf("name exceeds %d characters", maxNameLength)
 	}
-	if net.ParseIP(name) != nil {
-		return invalidf("domain %q is an IP address, not a DNS name", name)
+	host := name
+	if strings.HasPrefix(host, "*.") {
+		host = host[len("*."):]
+		// A wildcard over a bare TLD (*.com) would match every second-level
+		// name under that TLD; no ACME CA should issue it.
+		if !strings.Contains(host, ".") {
+			return errors.New("wildcard must cover at least two labels")
+		}
+	} else if strings.Contains(host, "*") {
+		return errors.New("wildcard is only allowed as a leading label")
 	}
-	labels := strings.Split(name, ".")
-	if labels[0] == "*" {
-		if len(labels) < 3 {
-			return invalidf("wildcard %q must cover at least two labels", name)
-		}
-		labels = labels[1:]
+	if host == "" || strings.Contains(host, "*") {
+		return errors.New("wildcard is only allowed as a leading label")
 	}
-	for _, label := range labels {
-		if len(label) == 0 {
-			return invalidf("domain %q contains an empty label", name)
+	// An IP literal belongs in the IPAddresses SAN; treating it as a DNS name
+	// silently issues a certificate that no TLS client will match.
+	if net.ParseIP(name) != nil || net.ParseIP(host) != nil {
+		return errors.New("IP address must be requested as an IP SAN, not a DNS name")
+	}
+	for _, label := range strings.Split(host, ".") {
+		if err := validateLabel(label); err != nil {
+			return err
 		}
-		if len(label) > maxDNSLabelLength {
-			return invalidf("domain %q contains a label longer than %d bytes", name, maxDNSLabelLength)
+	}
+	return nil
+}
+
+func validateLabel(label string) error {
+	if label == "" {
+		return errors.New("empty label")
+	}
+	if len(label) > maxLabelLength {
+		return fmt.Errorf("label %q exceeds %d characters", label, maxLabelLength)
+	}
+	if label[0] == '-' || label[len(label)-1] == '-' {
+		return fmt.Errorf("label %q starts or ends with a hyphen", label)
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			continue
 		}
-		if label[0] == '-' || label[len(label)-1] == '-' {
-			return invalidf("domain %q contains a label that starts or ends with a hyphen", name)
-		}
-		for i := 0; i < len(label); i++ {
-			c := label[i]
-			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
-				continue
-			}
-			return invalidf("domain %q contains an illegal character %q", name, c)
-		}
+		return fmt.Errorf("label %q contains invalid character %q", label, c)
 	}
 	return nil
 }
@@ -164,7 +173,10 @@ func ContainsName(names []string, want string) bool {
 	return false
 }
 
-// ParseLeaf decodes the first PEM block and parses it as an X.509 certificate.
+// ParseLeaf decodes exactly one PEM certificate block and parses it as an
+// X.509 certificate. Data before or after the block, additional blocks, and
+// non-certificate blocks are rejected so the bytes validated here are the same
+// bytes that get persisted as cert.pem.
 func ParseLeaf(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) == 0 {
 		return nil, invalidf("leaf PEM is empty")
@@ -172,65 +184,87 @@ func ParseLeaf(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) > MaxPEMInputSize {
 		return nil, invalidf("leaf PEM is larger than %d bytes", MaxPEMInputSize)
 	}
-	block, _ := pem.Decode(certPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil, invalidf("leaf is not a PEM certificate")
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
+	certs, err := decodeCertificatesPEM(certPEM)
 	if err != nil {
 		return nil, invalidf("parse leaf: %v", err)
 	}
-	return leaf, nil
+	if len(certs) != 1 {
+		return nil, invalidf("leaf must contain exactly one certificate, got %d", len(certs))
+	}
+	return certs[0], nil
 }
 
-// ParseChain decodes every CERTIFICATE block in chainPEM, ignoring other PEM
-// block types. Inputs larger than MaxPEMInputSize, chains with more than
-// MaxChainCertificates, and trailing non-PEM data are rejected.
+// ParseChain decodes every CERTIFICATE block in chainPEM. Data outside PEM
+// blocks, non-certificate blocks, and chains longer than maxChainCertificates
+// are rejected.
 func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
 	if len(chainPEM) > MaxPEMInputSize {
 		return nil, invalidf("chain PEM is larger than %d bytes", MaxPEMInputSize)
 	}
-	var certs []*x509.Certificate
-	rest := chainPEM
-	for {
-		block, remaining := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = remaining
-		if block.Type != "CERTIFICATE" {
-			continue
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, invalidf("parse chain: %v", err)
-		}
-		certs = append(certs, cert)
-		if len(certs) > MaxChainCertificates {
-			return nil, invalidf("chain contains more than %d certificates", MaxChainCertificates)
-		}
+	certs, err := decodeCertificatesPEM(chainPEM)
+	if err != nil {
+		return nil, invalidf("parse chain: %v", err)
 	}
 	if len(certs) == 0 {
 		return nil, invalidf("chain contains no certificates")
 	}
-	if len(bytes.TrimSpace(rest)) > 0 {
-		return nil, invalidf("chain contains trailing non-PEM data")
-	}
 	return certs, nil
 }
 
-// ParsePrivateKey decodes a PEM-encoded PKCS#8, SEC1 EC, or PKCS#1 RSA private
-// key.
-func ParsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
-	if len(privateKeyPEM) == 0 {
-		return nil, invalidf("private key PEM is empty")
+// decodeCertificatesPEM walks a PEM document strictly: every byte outside a
+// block must be whitespace, every block must be a CERTIFICATE, and the block
+// count is bounded.
+func decodeCertificatesPEM(data []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	rest := data
+	for {
+		trimmed := bytes.TrimLeft(rest, " \t\r\n")
+		if len(trimmed) == 0 {
+			return certs, nil
+		}
+		if !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
+			return nil, errors.New("unexpected data outside a PEM block")
+		}
+		block, remaining := pem.Decode(trimmed)
+		if block == nil {
+			return nil, errors.New("malformed PEM block")
+		}
+		rest = remaining
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("unexpected PEM block %q", block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		certs = append(certs, cert)
+		if len(certs) > maxChainCertificates {
+			return nil, fmt.Errorf("more than %d certificates", maxChainCertificates)
+		}
 	}
+}
+
+// ParsePrivateKey decodes a PEM-encoded PKCS#8, SEC1 EC, or PKCS#1 RSA private
+// key. Only a single recognised private-key block is accepted.
+func ParsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
 	if len(privateKeyPEM) > MaxPEMInputSize {
 		return nil, invalidf("private key PEM is larger than %d bytes", MaxPEMInputSize)
 	}
-	block, _ := pem.Decode(privateKeyPEM)
+	trimmed := bytes.TrimLeft(privateKeyPEM, " \t\r\n")
+	if len(trimmed) == 0 || !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
+		return nil, invalidf("private key is not PEM")
+	}
+	block, rest := pem.Decode(trimmed)
 	if block == nil {
 		return nil, invalidf("private key is not PEM")
+	}
+	if len(bytes.TrimSpace(rest)) != 0 {
+		return nil, invalidf("private key PEM contains trailing data")
+	}
+	switch block.Type {
+	case "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY":
+	default:
+		return nil, invalidf("unsupported private key PEM block %q", block.Type)
 	}
 	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
 		return key, nil
@@ -244,30 +278,11 @@ func ParsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
 	return nil, invalidf("unsupported private key encoding")
 }
 
-// MatchPrivateKey verifies that privateKey is a crypto.Signer whose public
-// half matches the leaf certificate.
-func MatchPrivateKey(privateKey crypto.PrivateKey, leaf *x509.Certificate) error {
-	signer, ok := privateKey.(crypto.Signer)
-	if !ok {
-		return invalidf("private key does not implement crypto.Signer")
-	}
-	keyDER, err := x509.MarshalPKIXPublicKey(signer.Public())
-	if err != nil {
-		return invalidf("marshal private key public half: %v", err)
-	}
-	certDER, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
-	if err != nil {
-		return invalidf("marshal certificate public key: %v", err)
-	}
-	if !bytes.Equal(keyDER, certDER) {
-		return invalidf("private key does not match leaf certificate")
-	}
-	return nil
-}
-
-// ValidateLeafProfile rejects material that parses as a certificate but is not
-// a usable end-entity TLS leaf: CA certificates, leaves that carry non-DNS SAN
-// types, and leaves whose KeyUsage/ExtKeyUsage excludes TLS server use.
+// ValidateLeafProfile rejects certificate profiles that must never be stored
+// or served as a TLS end-entity certificate: CA certificates, signing-capable
+// keys, missing digitalSignature usage, non-serverAuth EKU, and non-DNS SANs.
+// The checks are deliberately independent of chain verification so they also
+// apply when the issuer returns no chain.
 func ValidateLeafProfile(leaf *x509.Certificate) error {
 	if leaf == nil {
 		return invalidf("certificate is nil")
@@ -275,28 +290,28 @@ func ValidateLeafProfile(leaf *x509.Certificate) error {
 	if leaf.IsCA {
 		return invalidf("certificate is a CA certificate, not an end-entity leaf")
 	}
-	if leaf.KeyUsage != 0 {
-		if leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
-			return invalidf("leaf certificate has the certificate-signing key usage")
-		}
-		if leaf.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment) == 0 {
-			return invalidf("leaf certificate key usage does not permit TLS server use")
-		}
+	if leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
+		return invalidf("leaf certificate has keyCertSign usage")
 	}
-	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 {
-		return invalidf("leaf certificate contains SAN entries other than DNS names")
+	if leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return invalidf("leaf certificate lacks digitalSignature key usage")
+	}
+	if len(leaf.UnknownExtKeyUsage) > 0 {
+		return invalidf("leaf certificate has unknown extended key usage")
 	}
 	if len(leaf.ExtKeyUsage) > 0 {
 		serverAuth := false
 		for _, usage := range leaf.ExtKeyUsage {
 			if usage == x509.ExtKeyUsageServerAuth || usage == x509.ExtKeyUsageAny {
 				serverAuth = true
-				break
 			}
 		}
 		if !serverAuth {
-			return invalidf("leaf certificate is not valid for TLS server authentication")
+			return invalidf("leaf certificate lacks serverAuth extended key usage")
 		}
+	}
+	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 {
+		return invalidf("leaf certificate contains SANs other than DNS names")
 	}
 	return nil
 }
@@ -334,8 +349,8 @@ func ValidateChain(leaf *x509.Certificate, chain []*x509.Certificate) error {
 	if leaf == nil {
 		return invalidf("certificate is nil")
 	}
-	if len(chain) > MaxChainCertificates {
-		return invalidf("chain contains more than %d certificates", MaxChainCertificates)
+	if len(chain) > maxChainCertificates {
+		return invalidf("chain contains more than %d certificates", maxChainCertificates)
 	}
 	if err := validateSignatureAlgorithm(leaf); err != nil {
 		return err
@@ -387,6 +402,27 @@ func validateSignatureAlgorithm(cert *x509.Certificate) error {
 	}
 }
 
+// MatchPrivateKey verifies that privateKey is a crypto.Signer whose public
+// half matches the leaf certificate.
+func MatchPrivateKey(privateKey crypto.PrivateKey, leaf *x509.Certificate) error {
+	signer, ok := privateKey.(crypto.Signer)
+	if !ok {
+		return invalidf("private key does not implement crypto.Signer")
+	}
+	keyDER, err := x509.MarshalPKIXPublicKey(signer.Public())
+	if err != nil {
+		return invalidf("marshal private key public half: %v", err)
+	}
+	certDER, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+	if err != nil {
+		return invalidf("marshal certificate public key: %v", err)
+	}
+	if !bytes.Equal(keyDER, certDER) {
+		return invalidf("private key does not match leaf certificate")
+	}
+	return nil
+}
+
 // MatchOptions controls SAN comparison.
 type MatchOptions struct {
 	// UseCommonName falls back to the subject CN when requested is empty.
@@ -412,7 +448,9 @@ func MatchNames(leaf *x509.Certificate, requested []string, opts MatchOptions) e
 	}
 	sort.Strings(want)
 	sort.Strings(got)
-	if strings.Join(want, "\x00") != strings.Join(got, "\x00") {
+	// Compare element-wise instead of joining with a separator: a NUL byte
+	// inside a SAN must not let two different name sets collide.
+	if !slices.Equal(want, got) {
 		return invalidf("SAN mismatch: requested %v, got %v", want, got)
 	}
 	return nil
