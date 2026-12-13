@@ -62,6 +62,50 @@ func TestLoadAgentAppliesDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadAgentRejectsUnsafeFileModes(t *testing.T) {
+	cases := []struct {
+		name  string
+		extra string
+		want  string
+	}{
+		{"world-readable key", "files:\n  key_mode: \"0644\"\n", "owner-only"},
+		{"group-readable key", "files:\n  key_mode: \"0640\"\n", "owner-only"},
+		{"world-writable cert", "files:\n  cert_mode: \"0666\"\n", "group/other writable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "agent.yaml", agentYAML(t, "https://warden.example.com", tc.extra))
+			if _, err := LoadAgent(path); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("LoadAgent error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	safe := writeConfig(t, "agent.yaml", agentYAML(t, "https://warden.example.com", "files:\n  key_mode: \"0600\"\n  cert_mode: \"0644\"\n"))
+	if _, err := LoadAgent(safe); err != nil {
+		t.Fatalf("safe file modes were rejected: %v", err)
+	}
+}
+
+func TestLoadServerRejectsUnencryptedBundles(t *testing.T) {
+	dataDir := t.TempDir()
+	path := writeConfig(t, "server.yaml", fmt.Sprintf("data_dir: %q\ndistribution:\n  encrypt_bundles: false\n", dataDir))
+	if _, err := LoadServer(path); err == nil || !strings.Contains(err.Error(), "encrypt_bundles") {
+		t.Fatalf("LoadServer error = %v, want encrypt_bundles rejection", err)
+	}
+}
+
+func TestLoadServerDefaultsEncryptBundlesOn(t *testing.T) {
+	dataDir := t.TempDir()
+	path := writeConfig(t, "server.yaml", fmt.Sprintf("data_dir: %q\n", dataDir))
+	cfg, err := LoadServer(path)
+	if err != nil {
+		t.Fatalf("LoadServer: %v", err)
+	}
+	if !cfg.Distribution.EncryptBundlesEnabled() {
+		t.Fatal("omitting encrypt_bundles did not default to enabled")
+	}
+}
+
 func TestLoadAgentHooksDisabled(t *testing.T) {
 	path := writeConfig(t, "agent.yaml", agentYAML(t, "https://warden.example.com", "hooks_disabled: true\n"))
 	cfg, err := LoadAgent(path)

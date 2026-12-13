@@ -20,6 +20,11 @@ var (
 	// ErrClosed is returned by operations on a store that has no live database
 	// handle.
 	ErrClosed = errors.New("store: database is not open")
+
+	// ErrEnrollNameMismatch reports that the enrollment request named a
+	// different agent than the one bound to the one-time token. The token is
+	// deliberately left unused so an agent_name typo does not strand the agent.
+	ErrEnrollNameMismatch = errors.New("store: enroll token name mismatch")
 )
 
 // invalidError keeps the historical "store: ..." message while still

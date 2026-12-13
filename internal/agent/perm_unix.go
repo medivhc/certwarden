@@ -15,3 +15,13 @@ func checkPrivateDir(path string, info os.FileInfo) error {
 	}
 	return nil
 }
+
+// checkNotGroupWritable rejects directories that non-owners could modify.
+// Certificate directories may be readable by a web server, but a group- or
+// world-writable directory would let another local user swap certificate files.
+func checkNotGroupWritable(label, path string, info os.FileInfo) error {
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("agent: %s %s is writable by group/other (%o)", label, path, info.Mode().Perm())
+	}
+	return nil
+}

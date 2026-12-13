@@ -861,7 +861,8 @@ PRAGMA user_version = 1;
 - bundle 中的私钥再用 agent 的 X25519 公钥封装：
   - `box.SealAnonymous`（X25519 + XSalsa20-Poly1305），输出 `ephemeral_pk(32B) || ciphertext`；nonce 由双方公钥派生，不额外存储；
   - 字段 `sealed_private_key`（base64）；agent 用本地 X25519 私钥 `box.OpenAnonymous` 解封。
-- `distribution.encrypt_bundles=false` 仅允许 dev；启动时打 warning，生产配置校验拒绝。
+- `distribution.encrypt_bundles` 只支持 `true`（省略等同 `true`）；显式 `false` 会被配置校验
+  拒绝并提示修复，因为 agent bundle 始终要求密封私钥。
 
 **日志/错误**：
 

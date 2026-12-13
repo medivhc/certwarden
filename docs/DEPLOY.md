@@ -286,7 +286,7 @@ distribution:
   token_ttl: "15m"
   refresh_ttl: "720h"
   enroll_ttl: "24h"
-  encrypt_bundles: true
+  encrypt_bundles: true            # 只支持 true；省略等同 true，false 会被拒绝
   request_signature_skew: "120s"
 
 dashboard:

@@ -111,13 +111,20 @@ type RenewalConfig struct {
 	ARI         bool `yaml:"ari"`
 }
 
-// DistributionConfig controls token lifetimes and bundle encryption.
+// DistributionConfig controls token lifetimes and bundle delivery.
 type DistributionConfig struct {
 	TokenTTL             string `yaml:"token_ttl"`
 	RefreshTTL           string `yaml:"refresh_ttl"`
 	EnrollTTL            string `yaml:"enroll_ttl"`
-	EncryptBundles       bool   `yaml:"encrypt_bundles"`
+	EncryptBundles       *bool  `yaml:"encrypt_bundles"`
 	RequestSignatureSkew string `yaml:"request_signature_skew"`
+}
+
+// EncryptBundlesEnabled reports whether sealed bundle delivery is enabled.
+// Omitting the field defaults to true; explicit false is rejected by
+// Validate because agent bundles always carry a sealed private key.
+func (c DistributionConfig) EncryptBundlesEnabled() bool {
+	return c.EncryptBundles == nil || *c.EncryptBundles
 }
 
 // DashboardConfig controls snapshot generation and publication.

@@ -441,17 +441,17 @@ func TestAgentGrantsAndEnrollToken(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}
-	agent, err := s.UseEnrollToken(ctx, hash, now)
+	agent, err := s.UseEnrollToken(ctx, hash, "vps-1", now)
 	if err != nil {
 		t.Fatalf("UseEnrollToken: %v", err)
 	}
 	if agent.ID != "agt_1" {
 		t.Fatalf("agent = %+v", agent)
 	}
-	if _, err := s.UseEnrollToken(ctx, hash, now); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UseEnrollToken(ctx, hash, "", now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("reuse error = %v, want ErrNotFound", err)
 	}
-	if _, err := s.UseEnrollToken(ctx, []byte("unknown"), now); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UseEnrollToken(ctx, []byte("unknown"), "", now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown error = %v, want ErrNotFound", err)
 	}
 	expired := []byte("expired-hash")
@@ -461,8 +461,35 @@ func TestAgentGrantsAndEnrollToken(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateToken expired: %v", err)
 	}
-	if _, err := s.UseEnrollToken(ctx, expired, now); !errors.Is(err, ErrNotFound) {
+	if _, err := s.UseEnrollToken(ctx, expired, "", now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestUseEnrollTokenNameMismatchDoesNotConsume(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	seedAgent(t, s)
+	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	hash := []byte("enroll-name-hash")
+	if err := s.CreateToken(ctx, &model.AgentToken{
+		ID: "tok_name", AgentID: "agt_1", Kind: model.TokenEnroll, FamilyID: "fam_name",
+		TokenHash: hash, ExpiresAt: now.Add(time.Hour), CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	if _, err := s.UseEnrollToken(ctx, hash, "not-the-agent", now); !errors.Is(err, ErrEnrollNameMismatch) {
+		t.Fatalf("name mismatch error = %v, want ErrEnrollNameMismatch", err)
+	}
+	agent, err := s.UseEnrollToken(ctx, hash, "vps-1", now)
+	if err != nil {
+		t.Fatalf("token was consumed by the name mismatch: %v", err)
+	}
+	if agent.ID != "agt_1" {
+		t.Fatalf("agent = %+v", agent)
+	}
+	if _, err := s.UseEnrollToken(ctx, hash, "vps-1", now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reuse error = %v, want ErrNotFound", err)
 	}
 }
 
