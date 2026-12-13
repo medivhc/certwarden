@@ -10,6 +10,10 @@
 
 ### Added
 
+- GA 发布说明（p35）：新增 [`docs/RELEASE-NOTES-GA.md`](docs/RELEASE-NOTES-GA.md)，
+  汇总 GA 亮点、升级/回滚注意事项、p29–p34 变更索引、已知限制与验收命令，
+  并为告警生命周期 ack / silence / recovery 提供可复制的值班用法示例；README、
+  `docs/RELEASE.md` 与 `RELEASE-CHECKLIST.md` 已加入口。
 - GA 候选（p33）验收收尾：新增 `internal/alerts/e2e_test.go`，用真实 SQLite、通知模板和
   HTTP webhook 覆盖 firing → 去重 → ack → 升级 → 静默 → 恢复 → 续期恢复 → 重复/清理；
   新增 `make alert-lifecycle-e2e`、`make docs-consistency` 并接入 `make ga-acceptance` 与 CI。
@@ -89,6 +93,11 @@
   100/500/1000 张证书）并纳入 `make bench-multica`；实测三档稳态吞吐约 196–210/s，
   聚合单张成本约 5.0–5.1 ms，说明批次大小不改变单实例吞吐上限，只放大整批耗时和
   fsync 停顿的尾部影响。数据与复现命令见 [`docs/benchmarks.md`](docs/benchmarks.md)。
+- p33 告警生命周期 API 并发基准：新增 `BenchmarkAlertLifecycleSQLite`，用生产 SQLite
+  `StateStore` 覆盖 create/ack/silence/resolve 在 50/500 并发下的 p50/p95 与吞吐，
+  新增 `make bench-alerts` 并写入 [`docs/benchmarks.md`](docs/benchmarks.md) 的 P33 段；
+  50 并发 p50 为 2.9–6.9 ms，500 并发吞吐稳定在 1.7k–3.7k ops/s，尾部由共享盘
+  WAL 停顿主导。这是该 API 的首个基线。
 - 演练常态化：新增 `deploy/ops-drill.sh` 与 `make ops-drill`，一条命令串起告警/轮换链路
   证据（`drill.result` 失败/成功、`alert-test` 全 preset 与 12 条并发风暴）、并行轮换风暴
   和 `BenchmarkRotationStorm` smoke，默认产出 `dist/ops-drill-<UTC>/` JSON/Markdown 报告；
@@ -178,7 +187,7 @@
 ### Fixed
 
 - 修复 `audit --json` 与 `GET /v1/admin/audit` 在无匹配记录时把 `entries` 返回为
-  `null` 的问题，现返回 `[]`，与 OpenAPI `AuditList.entries` 数组契约一致；新增空结果
+  `null` 的问题（p34），现返回 `[]`，与 OpenAPI `AuditList.entries` 数组契约一致；新增空结果
   回归测试和[管理员审计产品验收报告](docs/ACCEPTANCE-AUDIT.md)。
 - P32 发布迭代收敛 OpenAPI 响应契约：`POST /v1/admin/orders`、`/orders/{id}/continue` 和
   `/certificates/{id}/renew` 的 handler 把所有服务错误映射为 `400`/`409`，不会经过
@@ -189,7 +198,7 @@
   新增 `alerting.md` 的事件类型与 `--list-scenarios` 自检入口校验，并对换行后的旧措辞做
   空白归一化检查，避免负向断言漏检。`deploy/README.md` 同步把 `--list-scenarios` 描述为
   全部 preset（含 RUNBOOK §6 的四类故障场景）。
-- 修复 `p30-release-prep` 合入 `main` 时漏带的契约与监控改动：恢复
+- 修复 `p30-release-prep` 合入 `main` 时漏带的契约与监控改动（p31 回收）：恢复
   `internal/api/openapi_test.go` 的 `openAPIResponse` 类型、`docs/openapi.yaml` 的
   `401/404/410/429/500` 响应声明，以及 `AgentAPI.Routes` 让中间件与 `/metrics`
   复用同一 registry。修复前 `go vet ./...` 因 `resp.Ref` 编译失败，

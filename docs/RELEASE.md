@@ -26,6 +26,9 @@
   `make rotation-drill`、`make monitoring-integration`、`make verify-deployment`、
   `make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
 - 发布包、`SHA256SUMS`、`MANIFEST.json`、release notes 与验收报告应一起归档。
+- GA 发布说明见 [`RELEASE-NOTES-GA.md`](RELEASE-NOTES-GA.md)：汇总亮点、升级/回滚、
+  告警生命周期 ack/silence/recovery 用法与已知限制；`CHANGELOG.md` 的 `## [v1.0.0]` 段
+  仍是 GitHub Release 的提取来源。
 - 已知限制：dashboard 发布仍待接线；`serve` 已接入真实 ACME 订单/续期调度，真实公网 ACME/DNS 须在 staging 用真实域名和凭据完成验收。
 
 ### 1.2 Tag 与 GitHub Release
