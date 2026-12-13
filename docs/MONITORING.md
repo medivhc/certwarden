@@ -200,12 +200,15 @@ warden-server alert-test --dry-run
 journalctl -u certwarden -g 'alerts: webhook delivery failed|alert notification failed'
 ```
 
-`--scenario` 只改变合成 payload 的标题/消息/错误/剩余天数，`type` 仍是当前生产唯一会发的
-`renewal.failed`；它用于验证 receiver 模板与 on-call 阅读体验，不代表生产会发新的告警类型。
+`--scenario` 只改变合成 payload 的标题/消息/错误/剩余天数；除 `expiry` 使用
+`certificate.expiring`（`warning`、14 天、规则 `expiring-14d`）外，其余 preset 的 `type`
+仍是当前生产唯一会发的 `renewal.failed`。它用于验证 receiver 模板与 on-call 阅读体验，
+不代表生产会发新的告警类型。
 
 | 场景 | severity | days_left | error 关键字 | 对应演练 |
 |---|---|---|---|---|
 | `renewal` | `error` | 5 | `synthetic test alert` | 通用连通性 |
+| `expiry` | `warning` | 14 | —（到期告警，无 error） | 到期分级/告警规则（RUNBOOK §6） |
 | `ca-disconnect` | `critical` | 5 | `connection timed out` | RUNBOOK §6.1 |
 | `disk-full` | `critical` | 2 | `no space left on device` | RUNBOOK §6.2 |
 | `clock-skew` | `error` | 12 | `badNonce` | RUNBOOK §6.3 |

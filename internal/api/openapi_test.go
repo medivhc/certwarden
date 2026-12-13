@@ -31,11 +31,24 @@ type openAPIComponents struct {
 }
 
 type openAPIOperation struct {
-	OperationID string                `yaml:"operationId"`
-	Summary     string                `yaml:"summary"`
-	Security    []map[string][]string `yaml:"security"`
-	Parameters  []openAPIParameter    `yaml:"parameters"`
-	Responses   map[string]any        `yaml:"responses"`
+	OperationID string                     `yaml:"operationId"`
+	Summary     string                     `yaml:"summary"`
+	Security    []map[string][]string      `yaml:"security"`
+	Parameters  []openAPIParameter         `yaml:"parameters"`
+	Responses   map[string]openAPIResponse `yaml:"responses"`
+}
+
+// openAPIResponse captures the parts of a response object the contract tests
+// inspect. A response is either inline (description/content) or a $ref into
+// components.responses.
+type openAPIResponse struct {
+	Description string                      `yaml:"description"`
+	Ref         string                      `yaml:"$ref"`
+	Content     map[string]openAPIMediaType `yaml:"content"`
+}
+
+type openAPIMediaType struct {
+	Schema any `yaml:"schema"`
 }
 
 // openAPIParameter handles both inline parameters and `$ref` entries pointing
@@ -163,7 +176,7 @@ func routeKey(method, pattern string) string {
 	return strings.ToUpper(method) + " " + pattern
 }
 
-func hasSuccessOrReservedResponse(responses map[string]any) bool {
+func hasSuccessOrReservedResponse(responses map[string]openAPIResponse) bool {
 	for code := range responses {
 		switch {
 		case strings.HasPrefix(code, "2"):
@@ -175,7 +188,7 @@ func hasSuccessOrReservedResponse(responses map[string]any) bool {
 	return false
 }
 
-func responseCodes(responses map[string]any) []string {
+func responseCodes(responses map[string]openAPIResponse) []string {
 	codes := make([]string, 0, len(responses))
 	for code := range responses {
 		codes = append(codes, code)
