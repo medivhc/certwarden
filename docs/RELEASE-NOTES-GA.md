@@ -1,0 +1,238 @@
+# certwarden GA 发布说明
+
+- **版本基线**：[`VERSION`](../VERSION) → `v1.0.0`（GA）；逐条用户可见变更见
+  [`CHANGELOG.md`](../CHANGELOG.md)
+- **覆盖范围**：GA 基线能力 + p29–p34 收尾迭代（告警生命周期、契约门禁、审计与基准）。
+  p29–p34 的条目位于 `CHANGELOG.md` 的 `[Unreleased]`，正式 tag 时由发布负责人按
+  [`docs/RELEASE.md`](RELEASE.md) 从 CHANGELOG 提取 GitHub Release notes；本文是面向
+  升级与值班的合并说明。
+- **发布定位**：服务端分发、真实 ACME 调度、三级告警、告警生命周期与发布门禁均已接通；
+  dashboard 发布与真实公网 ACME/DNS staging 验收仍按第 5 节单独跟踪。
+- **验收记录**：GA 候选的自动化门禁与证据见
+  [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)；逐项签字见
+  [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
+
+本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
+[`docs/CLI.md`](CLI.md)、[`docs/alerting.md`](alerting.md) 与
+[`docs/openapi.yaml`](openapi.yaml) 为准。
+
+## 1. 发布亮点
+
+| 领域 | GA 能力 |
+|---|---|
+| 证书分发 | `serve` 提供 agent 注册、令牌刷新、按域名授权、密封 bundle 拉取与安装报告；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 全部接通真实分发链路 |
+| ACME 与续期 | 配置 `acme.cas` 后注册账户并运行订单 worker 与续期调度；支持多 CA 故障回退、DNS-01/HTTP-01、版本化入库、失败重试与告警 |
+| 告警闭环 | 三级到期/续期/可用性告警；新增 **ack / silence / recovery** 生命周期，状态落在 SQLite，重启与升级不丢值班状态 |
+| 发布门禁 | `make ga-acceptance` 串联告警生命周期 e2e、OpenAPI/文档一致性、轮换演练、监控接入与部署验证 |
+| 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；tracekit 事件作为第三条告警通道 |
+| 运维入口 | `check` 只读巡检、`audit` 管理审计、`alerts` 生命周期命令、容量/轮换/告警风暴基准与 RUNBOOK 演练 |
+
+## 2. 升级须知
+
+1. **先备份再升级**：`serve` 启动时执行幂等 `migrate`。当前 GA 分支（含 p29–p34）使用
+   **schema v2**，新增 `alert_state` 与 `alert_silences`；旧库会自动升级，旧表与数据保留。
+2. **升级顺序**：`server → canary agent → 全量 agent`。服务端分发 API 保持向后兼容，
+   旧 agent 仍可拉取；如后续版本标注破坏性变更，先升级 canary 并保留旧 agent 二进制。
+3. **配置兼容**：新增字段都有默认值，旧 `server.yaml` 无需改写。注意
+   `alerts.webhook_url` 与 `alerts.webhooks[]` **互斥**，不要同时配置。
+4. **数据库回滚**：回滚二进制不会回退 schema。若必须回到 v1 库，按
+   [`docs/RELEASE.md`](RELEASE.md) §6.2 恢复升级前备份，不要手工降级表结构。
+5. **验收命令**：升级后至少执行
+
+   ```bash
+   warden-server doctor
+   warden-server check --json
+   warden-server alerts list --status firing
+   ```
+
+   并按 §6 跑一遍发布门禁。
+
+## 3. 告警生命周期：ack / silence / recovery
+
+`serve` 在真实 Webhook/SMTP 渠道外包装 `alerts.Lifecycle`。所有状态写入 SQLite，
+`warden-server alerts` 与运行中的 `serve` 共享同一份数据；命令不需要 master key，
+也不要求 `serve` 正在运行。
+
+### 3.1 配置
+
+```yaml
+alerts:
+  webhooks:
+    - name: slack-oncall
+      url: "https://hooks.slack.com/services/T000/B000/XXXX"
+      format: slack
+      events: ["certificate.expiring", "renewal.failed", "certificate.recovered", "renewal.recovered"]
+    - name: pagerduty
+      url: "https://events.pagerduty.com/v2/enqueue"
+      format: pagerduty
+
+  min_interval: "1h"          # 同一告警记录的最小通知间隔；0s 关闭
+  repeat_interval: "4h"       # 未确认/未静默的 firing 告警重复提醒；0s 关闭
+  throttle_interval: "1m"     # 通知预算窗口
+  max_per_interval: 30        # 每窗口最多通知数；0 关闭预算
+  retention: "168h"           # resolved 记录保留时长；0 永久保留
+  title_template: "[{{.Severity}}] {{.Title}}"
+  message_template: "{{.Message}}\nrule={{.Rule}} domain={{.PrimaryDomain}} days_left={{.DaysLeft}}"
+```
+
+`events` 为空表示接收全部事件；`pagerduty` 会把 firing 映射为 `trigger`、恢复映射为
+`resolve`，`dedup_key` 按证书聚合。模板在配置加载时编译，语法错误会阻止启动。
+
+### 3.2 值班确认（ack）
+
+```bash
+# 确认某张证书的告警，并留下工单号
+warden-server alerts ack --certificate cert_... --by alice --note 'OPS-42'
+
+# 只确认某一档到期规则
+warden-server alerts ack --type certificate.expiring --rule expiring-30d --by alice
+
+# 查看确认后的队列
+warden-server alerts list --status acknowledged --json
+```
+
+行为：
+
+- `ack` 后同一级别的后续事件不再通知；severity 升级（例如 30d → 7d → 3d）会
+  **清除确认并重新通知**，避免旧确认掩盖升级。
+- 去重仍由 `min_interval` 控制同类通知的最小间隔；确认本身不会删除告警记录。
+- 确认不会阻止恢复通知；恢复事件始终投递。
+
+### 3.3 维护窗口静默（silence）
+
+```bash
+# DNS 维护：静默 example.com 相关告警 2 小时
+warden-server alerts silence --domain example.com --for 2h \
+  --by alice --note 'DNS maintenance'
+
+# 静默到指定时间（RFC3339）
+warden-server alerts silence --certificate cert_... --until 2026-12-13T18:00:00Z
+
+# 查看当前静默与到期时间
+warden-server alerts silences --json
+
+# 提前解除
+warden-server alerts unsilence --id sil_...
+```
+
+行为：
+
+- 过滤器支持 `--type`、`--certificate`、`--rule`、`--domain`、`--severity`，至少传一个，
+  避免误静默全部告警。
+- 静默抑制新的 firing 通知；到期自动失效，无需手工清理。
+- 静默不抑制恢复通知：方便值班确认“问题已修复”，随后记录进入 `resolved`。
+
+### 3.4 自动恢复（recovery）
+
+恢复由 `serve` 的调度 tick 驱动，不需要手工触发：
+
+| 场景 | 事件 | 说明 |
+|---|---|---|
+| 证书离开最宽到期窗口 | `certificate.recovered` | 例如续期成功或替换证书后剩余天数回到安全区 |
+| 续期从失败转为成功 | `renewal.recovered` | 与 `renewal.failed` 成对出现 |
+| 跨档位升级 | 旧档位静默关闭 | 关闭原因记录为 `superseded by rule <name>`；**不**额外发送恢复，避免重复告警 |
+| 人工关闭已知恢复的告警 | 无恢复通知 | 使用 `alerts resolve` 只改状态 |
+
+恢复通知不受 ack/silence 影响，并且会在投递后把记录标记为 `resolved`。`retention`
+到期后由调度 tick 清理 resolved 记录。
+
+### 3.5 人工关闭与机器读取
+
+```bash
+# 已知恢复但不想再发恢复通知时，按证书关闭
+warden-server alerts resolve --certificate cert_... --reason renewed
+
+# 按完整告警 key 关闭（type \x00 certificate \x00 rule）
+warden-server alerts resolve \
+  --key $'certificate.expiring\x00cert_...\x00expiring-30d' --reason renewed
+
+# 机器可读的 firing 队列，供看板/工单同步
+warden-server alerts list --status firing --json
+```
+
+完整语义、模板字段和端到端回归范围见 [`docs/alerting.md`](alerting.md) §4.4；
+`make alert-lifecycle-e2e` 会用真实 SQLite、模板与 HTTP webhook 依次验证
+firing → 去重 → ack → 升级 → silence → recovery → renewal recovery → repeat/prune。
+
+### 3.6 一次完整的值班流程
+
+```bash
+# 1) 收到到期告警，先看 firing 队列
+warden-server alerts list --status firing
+
+# 2) 确认并记录工单；同级告警不再重复通知
+warden-server alerts ack --certificate cert_... --by alice --note 'OPS-42'
+
+# 3) 需要改 DNS 时，为域名开一个维护窗口
+warden-server alerts silence --domain example.com --for 2h \
+  --by alice --note 'DNS maintenance'
+
+# 4) 续期成功后 serve 自动发送 certificate.recovered / renewal.recovered；
+#    恢复事件不受 ack/silence 影响，记录随后变为 resolved
+warden-server alerts list --status resolved --limit 20
+
+# 5) 维护结束后确认静默已到期；未到期可手工解除
+warden-server alerts silences --json
+warden-server alerts unsilence --id sil_...
+```
+
+## 4. 变更摘要（p29–p34）
+
+| 迭代 | 用户可见变化 |
+|---|---|
+| p29 | OpenAPI 响应码与 handler 对齐；`make ops-drill` 文档补齐告警阈值/L1–L3 升级路径；新增 100/500/1000 张三档多证书轮换基准 |
+| p30 | 发布产物携带 `docs/openapi.yaml`，`verify-release.sh`/`pre-release-check.sh` 校验 `info.version` 与 `VERSION` 一致；恢复被覆盖的 CHANGELOG 条目 |
+| p31 | 回收 p30 合入时漏带的契约与监控改动；对齐 `MONITORING.md`/`alerting.md` 的告警场景与 `--list-scenarios` 入口 |
+| p32 | 告警生命周期 ack/silence/recovery 与 SQLite schema v2；多 Webhook 格式与按事件过滤；收敛 OpenAPI 响应码并修正告警场景文档 |
+| p33 | GA 候选门禁：告警生命周期 e2e、 `docs-consistency`、验收报告；新增告警生命周期 API 50/500 并发基准 |
+| p34 | 管理审计验收报告；`audit --json` 与 `GET /v1/admin/audit` 空结果返回 `[]` |
+
+逐条变更与文档链接见 [`CHANGELOG.md`](../CHANGELOG.md) 的 `[Unreleased]` 段。
+
+## 5. 已知限制
+
+- **dashboard 发布**：静态页发布仍待接线，当前以 `/metrics` + Prometheus 告警为准。
+- **真实公网 ACME/DNS**：需按 [`docs/REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md) 在
+  staging 用真实域名与凭据验收；本地 CA `drill`/Pebble 不能替代公网签发证据。
+- **平台边界**：`warden-server` 只交付 Linux；agent 支持 Linux、Windows 原生服务与
+  Android/Termux，见 [`docs/PLATFORMS.md`](PLATFORMS.md)。
+- **告警通道**：服务端 webhook 没有 `tier` 标签，按剩余天数映射 L2/L3；需要完整
+  L1–L3 路由时使用 Prometheus/Alertmanager 通道。
+- **制品签名**：发布包提供 SHA-256 校验；对外分发建议再叠加 cosign/minisign 签名。
+
+## 6. 验证与验收
+
+```bash
+deploy/pre-release-check.sh
+make check cli-ux-smoke
+make alert-lifecycle-e2e docs-consistency
+make rotation-drill monitoring-integration verify-deployment
+make p8-acceptance e2e-acceptance post-install-acceptance
+make prometheus-verify clean-install-smoke
+make ga-acceptance
+```
+
+GA 候选的通过记录、门禁输出与已知限制见
+[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)。发布包的校验方式：
+
+```bash
+make release
+make release-verify
+(cd dist && sha256sum -c SHA256SUMS)
+```
+
+## 7. 回滚
+
+- 保留上一版本二进制、发布包、旧 agent 二进制和升级前备份。
+- 服务端回滚：`deploy/install.sh rollback`；agent 回滚用旧二进制重装。
+- schema 已升级到 v2 时，回滚二进制不会降级数据库；必须按
+  [`docs/RELEASE.md`](RELEASE.md) §6.2 恢复升级前备份。
+- 回滚后确认 `/healthz`、`/readyz`、`/metrics`、`alerts list` 与首轮续期恢复正常。
+
+## 8. 支持与反馈
+
+- 值班速查：[`docs/RUNBOOK.md`](RUNBOOK.md)
+- 部署与排障：[`docs/DEPLOY.md`](DEPLOY.md) / [`docs/FAQ.md`](FAQ.md)
+- CLI 与告警命令：[`docs/CLI.md`](CLI.md) / [`docs/alerting.md`](alerting.md)
+- 发布流程与检查单：[`docs/RELEASE.md`](RELEASE.md) /
+  [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)

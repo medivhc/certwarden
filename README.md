@@ -283,6 +283,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | [`docs/alerting.md`](docs/alerting.md) | 到期分级规则、webhook/SMTP、tracekit 事件与告警自检 |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | 签发/续期/SQLite/落盘/并发/调度基准、耗时与内存数据、容量建议与复现命令 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 版本化产物、校验、安装、升级顺序、agent 分批升级、回滚决策、发布清单 |
+| [`docs/RELEASE-NOTES-GA.md`](docs/RELEASE-NOTES-GA.md) | GA 发布说明：亮点、升级/回滚、ack/silence/recovery 用法与已知限制 |
 | [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) | 发布前逐项门禁、证据、安全/回滚准备与签字 |
 | [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | on-call 速查、巡检、容量与规模、故障处置、危险操作 |
 | [`docs/CLI.md`](docs/CLI.md) | 命令、flag、退出码、JSON 输出、环境变量 |

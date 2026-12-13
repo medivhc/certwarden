@@ -264,7 +264,9 @@ restore: ______________________________
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
-- [ ] 发布说明已准备：亮点、升级注意事项、破坏性变更、已知限制、回滚方式、支持联系人。
+- [ ] 发布说明已准备：亮点、升级注意事项、破坏性变更、已知限制、回滚方式、支持联系人；
+      以 [`docs/RELEASE-NOTES-GA.md`](docs/RELEASE-NOTES-GA.md) 为基线，并与
+      `CHANGELOG.md` 的当前版本段一致。
 - [ ] 如涉及 CLI 输出变化，已通知依赖文本解析的自动化维护者，或确认其使用 `--json`。
 
 ## 7. 安全与凭据
