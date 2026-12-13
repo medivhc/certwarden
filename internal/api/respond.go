@@ -66,7 +66,7 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, distribution.ErrNotModified):
 		w.WriteHeader(http.StatusNotModified)
 	default:
-		writeError(w, r, http.StatusInternalServerError, protocol.CodeBadRequest, "internal server error")
+		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "internal server error")
 	}
 }
 

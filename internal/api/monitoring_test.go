@@ -55,6 +55,23 @@ func TestReadyzReportsDependencyState(t *testing.T) {
 	}
 }
 
+// TestHealthzContentTypeMatchesContract guards docs/openapi.yaml's text/plain
+// media type. Calling WriteHeader before Write disables net/http's automatic
+// content sniffing, so the handler must set the header itself.
+func TestHealthzContentTypeMatchesContract(t *testing.T) {
+	rec := httptest.NewRecorder()
+	NewAgentAPI(nil, nil, nil, nil).Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthz status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
+		t.Fatalf("healthz Content-Type = %q, want text/plain", got)
+	}
+	if got := rec.Body.String(); got != "ok\n" {
+		t.Fatalf("healthz body = %q, want %q", got, "ok\n")
+	}
+}
+
 func TestMetricsEndpoint(t *testing.T) {
 	a, metrics := monitoringAPI(t, nil)
 	metrics.ObserveRenewal("succeeded")

@@ -221,6 +221,7 @@ const (
 	CodeRateLimited        ErrorCode = "rate_limited"
 	CodeCAUnavailable      ErrorCode = "ca_unavailable"
 	CodeDNSUnavailable     ErrorCode = "dns_unavailable"
+	CodeInternal           ErrorCode = "internal_error"
 )
 
 // APIError is the JSON error envelope returned by the HTTP API.

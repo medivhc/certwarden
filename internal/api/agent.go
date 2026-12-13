@@ -267,6 +267,10 @@ func (a *AgentAPI) RequestRenewal(w http.ResponseWriter, r *http.Request) {
 
 // Healthz reports process liveness.
 func (a *AgentAPI) Healthz(w http.ResponseWriter, _ *http.Request) {
+	// Set the media type explicitly: calling WriteHeader before Write disables
+	// net/http's content sniffing, and docs/openapi.yaml declares text/plain.
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok\n"))
 }

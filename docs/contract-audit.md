@@ -1,0 +1,223 @@
+# Certwarden OpenAPI 契约审计（W-42）
+
+- **审计对象**：`docs/openapi.yaml`、`internal/api/routes.go`、`internal/api/{admin,agent,respond}.go`、`pkg/protocol`。
+- **基线**：`origin/main` @ `ce53917`。
+- **分支**：`w42-contract-audit`。
+- **日期**：2026-12-13。
+- **结论**：**通过**。24 条路径 / 25 个操作全部有逐端点契约断言；发现并修复 8 项
+  文档或实现偏差，未发现需要修改路由面的缺口。残留风险见 §6。
+
+## 1. 范围与方法
+
+本次审计复用 p28 建立的双向路由契约，并在其上补充“逐端点响应/请求/媒体类型”
+与“组件 schema ↔ Go 线上类型”两层断言，避免只核对路径而漏掉字段改名、必填项、
+枚举、状态码或响应头漂移。
+
+三层断言：
+
+1. **路由契约**：`internal/api/openapi_test.go::TestOpenAPIRouteContract`
+   - 路由表与 OpenAPI 双向一致：多写、少写、重复注册都会失败。
+   - agent 鉴权端点必须同时声明 `agentBearer` 与 `agentHeader`；公开端点不得声明。
+   - 路径参数必须声明且不得多余；`operationId` 唯一、summary 非空。
+2. **操作契约**：`internal/api/openapi_test.go::TestOpenAPIResponseContract`
+   - `openAPIContracts` 为每个操作锁定响应码集合、请求体 schema/是否必填/
+     `application/json`、成功响应 code + media type + schema、响应头。
+   - 所有非 2xx/3xx 响应必须是 `ErrorEnvelope`；唯一例外是 `/readyz` 503
+     （返回 `Readiness`，便于探针读取每项检查）。
+3. **组件 schema 契约**：`internal/api/openapi_schema_test.go`
+   - 28 个 component schema 与 Go 类型一一映射；按 JSON tag 反射比对属性名、
+     类型（string/boolean/integer/int64/array/object/date-time）、必填数组与枚举。
+   - 请求 schema 必须声明 `additionalProperties: false`，与 `decodeJSON` 的
+     `DisallowUnknownFields` 一致。
+   - `APIError.code` 枚举直接由 `pkg/protocol` 常量生成断言，错误码词表只有一个来源。
+4. **参数契约**：`internal/api/openapi_test.go::TestOpenAPIParameterContract`
+   - 锁定 audit 的 `since/until/actor/action/target/limit`（含 1–1000/default 100）、
+     证书列表的 `domain`、bundle 的 `If-None-Match`。
+   - bearer 端点要求 `agentBearer` 与 `agentHeader` 出现在同一个 security
+     requirement 中（OpenAPI 的多个 requirement 是 OR，不能拆开写）。
+
+复现：
+
+```bash
+go test ./internal/api -run 'OpenAPI' -count=1
+go test ./pkg/protocol -count=1
+go build ./... && go vet ./... && go test ./...
+```
+
+## 2. 端点清单
+
+`Auth` 列：`socket` = 仅本地 admin Unix socket；`bearer` = access token +
+`X-CW-Agent` + CW1 请求签名；`public` = 无需 token。
+
+### 2.1 Admin API（仅本地 socket）
+
+| Method | Path | Auth | 请求 schema | 成功 | 状态码 |
+|---|---|---|---|---|---|
+| GET | `/v1/admin/status` | socket | — | 200 `AdminStatus` | 200, 500 |
+| GET | `/v1/admin/agents` | socket | — | 200 `AgentList` | 200, 500 |
+| POST | `/v1/admin/agents` | socket | `CreateAgentRequest` | 201 `CreateAgentResponse` | 201, 400, 409, 500, 503 |
+| GET | `/v1/admin/audit` | socket | — | 200 `AuditList` | 200, 400, 500, 503 |
+| POST | `/v1/admin/providers` | socket | — | — | 501 |
+| POST | `/v1/admin/domains` | socket | — | — | 501 |
+| POST | `/v1/admin/agents/{id}/grants` | socket | `GrantsRequest` | 200 `GrantsResponse` | 200, 400, 404, 500 |
+| POST | `/v1/admin/agents/{id}/revoke` | socket | — | 204 | 204, 404, 500 |
+| POST | `/v1/admin/orders` | socket | `CreateOrderRequest` | 202 `OrderAccepted` | 202, 400, 409, 503 |
+| POST | `/v1/admin/orders/{id}/continue` | socket | `ContinueOrderRequest`（可选） | 204 | 204, 400, 409, 503 |
+| POST | `/v1/admin/certificates/{id}/renew` | socket | — | 202 `RenewAccepted` | 202, 404, 409, 503 |
+| POST | `/v1/admin/certificates/{id}/revoke` | socket | `RevokeCertificateRequest`（可选） | 204 | 204, 400, 404, 500, 502, 503 |
+| POST | `/v1/admin/dashboard/publish` | socket | — | — | 501 |
+| POST | `/v1/admin/backup` | socket | — | — | 501 |
+| POST | `/v1/admin/verify` | socket | — | — | 501 |
+
+### 2.2 Agent API（网络监听）
+
+| Method | Path | Auth | 请求 schema | 成功 | 状态码 |
+|---|---|---|---|---|---|
+| POST | `/v1/agent/enroll` | public | `EnrollRequest` | 201 `EnrollResponse` | 201, 400, 401, 500, 503 |
+| POST | `/v1/agent/token/refresh` | public | `RefreshRequest` | 200 `RefreshResponse` | 200, 400, 401, 500, 503 |
+| GET | `/v1/agent/certificates` | bearer | — | 200 `CertificateList` | 200, 400, 401, 403, 500, 503 |
+| GET | `/v1/agent/certificates/{certID}` | bearer | — | 200 `CertificateMeta` | 200, 400, 401, 403, 404, 500, 503 |
+| GET | `/v1/agent/certificates/{certID}/bundle` | bearer | — | 200 `Bundle`（`ETag`/`X-CW-Fingerprint`；304 带 `ETag`） | 200, 304, 400, 401, 403, 404, 410, 500, 503 |
+| POST | `/v1/agent/reports` | bearer | `AgentReport` | 204 | 204, 400, 401, 403, 404, 410, 500, 503 |
+| POST | `/v1/agent/certificates/{certID}/renew-request` | bearer | `RenewRequest`（可选） | 202 `RenewalResponse` | 202, 400, 401, 403, 404, 410, 429, 500, 503 |
+
+### 2.3 系统端点
+
+| Method | Path | Auth | 成功 | 状态码 |
+|---|---|---|---|---|
+| GET | `/healthz` | public | 200 `text/plain`（`ok\n`） | 200 |
+| GET | `/readyz` | public | 200 `Readiness` | 200, 503 |
+| GET | `/metrics` | public | 200 `text/plain` Prometheus exposition | 200 |
+
+## 3. 组件 schema 断言
+
+28 个 schema 全部映射到实际序列化它们的 Go 类型：
+
+- 错误：`ErrorEnvelope` → `errorEnvelope`，`APIError` → `protocol.APIError`。
+- Admin：`AdminStatus`、`AgentList`/`AdminAgent`、`AuditList`/`AuditEntry`、
+  `CreateAgentRequest`/`CreateAgentResponse`、`GrantsRequest`/`GrantsResponse`、
+  `CreateOrderRequest`/`OrderAccepted`、`ContinueOrderRequest`、`RenewAccepted`、
+  `RevokeCertificateRequest`。
+- Agent：`EnrollRequest`/`EnrollResponse`、`RefreshRequest`/`RefreshResponse`、
+  `CertificateMeta`/`CertificateList`、`Bundle`、`AgentReport`、`RenewRequest`/
+  `RenewalResponse`。
+- 系统：`Readiness`、`HealthCheckResult`。
+
+断言内容：
+
+- 属性集合与 Go JSON tag 集合完全相等（多写/少写都失败）。
+- 类型一致；`time.Time` 必须是 `string` + `format: date-time`；`int64` 必须是
+  `format: int64`；数组元素递归核对。
+- `required` 数组逐 schema 显式锁定；请求 schema 可比 Go 类型更宽松（零值可省略）。
+- 封闭枚举逐项锁定；新增状态必须同步契约与测试。
+- 请求 schema `additionalProperties: false`。
+
+## 4. 发现与修复
+
+### D1（已修复）鉴权 GET 端点漏记 400
+
+`AgentAPI.authenticate` 对所有 bearer 端点读取并缓存请求体：读取失败或超过
+1 MiB 时返回 400。此前三个 GET 端点（证书列表、证书详情、bundle）只声明了
+401/403，客户端按契约生成代码时不会处理 400。
+
+修复：`docs/openapi.yaml` 为三个端点补 `400 BadRequest`，并同步
+`openAPIContracts`。
+
+### D2（已修复）`/healthz` 声明的 `text/plain` 实际未发送
+
+处理器先 `WriteHeader` 后 `Write`，Go 的 `net/http` 只在首次写响应时自动嗅探
+Content-Type；显式 `WriteHeader` 会跳过嗅探，实测响应没有 `Content-Type`。
+契约却声明 `text/plain`。
+
+修复：`Healthz` 显式设置 `Content-Type: text/plain; charset=utf-8` 与
+`X-Content-Type-Options: nosniff`；新增
+`TestHealthzContentTypeMatchesContract` 回归测试。
+
+### D3（已修复）bundle 304 未声明 `ETag`
+
+`GetBundle` 在 `distribution.ErrNotModified` 分支返回 304 并设置 `ETag`，
+OpenAPI 的 304 响应没有任何 header 声明。
+
+修复：304 增加 `ETag` header；操作契约按响应码锁定 header 集合。
+
+### D4（已修复）500 响应使用 `bad_request` 错误码
+
+`writeServiceError` 的默认分支返回 500，但错误码是 `bad_request`，会让客户端
+误以为是请求体问题。协议词表原本没有内部错误码。
+
+修复：
+
+- `pkg/protocol` 新增 `CodeInternal = "internal_error"`。
+- `writeServiceError` 默认分支改用 `internal_error`。
+- OpenAPI `APIError.code` 枚举、`pkg/protocol` 错误码覆盖测试、
+  `docs/DESIGN.md` 同步。
+- 新增 `TestWriteServiceErrorInternalUsesInternalCode`。
+
+### D5（已修复）请求体拒绝未知字段但契约未声明
+
+`decodeJSON` 使用 `DisallowUnknownFields`，所有 JSON 请求体都会拒绝未声明字段；
+OpenAPI 默认 `additionalProperties: true`，契约比实现宽松。
+
+修复：9 个请求 schema（`CreateAgentRequest`、`GrantsRequest`、
+`CreateOrderRequest`、`ContinueOrderRequest`、`RevokeCertificateRequest`、
+`EnrollRequest`、`RefreshRequest`、`AgentReport`、`RenewRequest`）补
+`additionalProperties: false`，并由 schema 测试强制。
+
+### D6（已修复）`docs/DESIGN.md` 错误表与实现漂移
+
+设计文档仍列出未使用的 `invalid_token_format`、`already_current`，把
+`certificate_invalid` 标成 422（实现/契约是 410），且没有 500 行。
+
+修复：错误表按 `writeServiceError` 与 OpenAPI 实际映射重写；明确
+`ca_unavailable`/`dns_unavailable` 为预留 code。
+
+### D7（已修复）三个响应状态字段缺少枚举
+
+`OrderAccepted.status`、`RenewAccepted.status`、`RenewalResponse.status` 在模型
+中是封闭状态机，但 OpenAPI 只写 `type: string`。
+
+修复：补充 order/renewal 状态枚举；同时为 `OrderAccepted.challenge_type` 与
+`trigger` 补上与请求一致、且与处理器分支一致的枚举。
+
+### D8（已修复）`/readyz` 503 易被误读为 `ErrorEnvelope`
+
+503 响应体实际是 `Readiness`，与 `ErrorEnvelope` 不同。契约测试已把它列为唯一
+非 envelope 的非 2xx 响应，但描述没有提醒客户端。
+
+修复：OpenAPI 503 描述明确“body is a `Readiness` document, not an
+`ErrorEnvelope`”。
+
+## 5. 负向验证
+
+为确认断言不是“永远通过”，临时制造漂移后运行测试，均按预期失败并恢复：
+
+| 临时改动 | 失败断言 |
+|---|---|
+| bundle 删除 400 | `TestOpenAPIResponseContract` 报响应集合不一致 |
+| `Bundle.digest_sha256` 改名为 `digest` | schema 测试报多字段/少字段/required 缺属性 |
+| 删除 `Healthz` 的 Content-Type | `TestHealthzContentTypeMatchesContract` 报 `Content-Type = ""` |
+| 请求 schema 增加未映射属性 | schema 测试报 documented property has no Go field |
+
+## 6. 残留风险
+
+- **R1 自动 405/404 未入契约**：`http.ServeMux` 对错误方法/未知路径自动返回
+  405/404，OpenAPI 未逐操作声明；这是标准库行为，客户端应按通用 HTTP 语义处理。
+- **R2 预留错误码未发射**：`ca_unavailable`/`dns_unavailable` 保留在词表中，
+  但当前 API 路径尚未映射 `acme.ErrCAUnavailable` 等上游错误；503 目前主要表示
+  “子系统未配置”。若要让客户端依赖这两个 code，需要后续把 ACME/DNS 错误边界
+  接入 `writeServiceError`。
+- **R3 请求体大小未入契约**：1 MiB 上限由中间件/解码器实现，OpenAPI 无法用
+  普通 object schema 表达；超限返回 400。
+- **R4 请求 Content-Type 未强制**：处理器只按 JSON 解码，不校验
+  `Content-Type: application/json`；契约声明了媒体类型，但服务端更宽松。
+- **R5 `AgentReport` 服务端较宽松**：schema 要求 `fingerprint_sha256` 与
+  `installed_at`，服务端接受缺失 `installed_at`（默认当前时间），也未校验
+  `fingerprint_sha256` 非空。契约是客户端义务，当前不构成路由缺口。
+- **R6 无真实 ACME/DNS 契约测试**：本次为静态契约 + 单元/集成测试审计，未启动
+  真实 CA 验证所有 4xx/5xx 上游路径。
+
+## 7. 结论
+
+OpenAPI 的 24 条路径、25 个操作、28 个 schema 均已建立逐端点与逐字段断言；
+本次修复的 8 项偏差都带有回归测试或负向验证。`go build ./...`、`go vet ./...`、
+`go test ./...` 全绿，可作为 W-42 的契约基线。
