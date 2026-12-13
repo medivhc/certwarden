@@ -313,7 +313,7 @@ func (s *Scheduler) ExpiryTick(ctx context.Context, now time.Time) error {
 	if s.expirySent == nil {
 		s.expirySent = make(map[string]string)
 	}
-	matched := make(map[string]struct{}, len(certs))
+	matched := make(map[string]string, len(certs))
 	for _, cert := range certs {
 		if cert == nil || cert.Status != model.CertificateActive {
 			continue
@@ -322,7 +322,7 @@ func (s *Scheduler) ExpiryTick(ctx context.Context, now time.Time) error {
 		if !ok {
 			continue
 		}
-		matched[cert.ID] = struct{}{}
+		matched[cert.ID] = rule.Name
 		if s.expirySent[cert.ID] == rule.Name {
 			continue
 		}
@@ -354,6 +354,14 @@ func (s *Scheduler) ExpiryTick(ctx context.Context, now time.Time) error {
 	for certID := range s.expirySent {
 		if _, ok := matched[certID]; !ok {
 			delete(s.expirySent, certID)
+		}
+	}
+	if lifecycle, ok := s.alerts.(alerts.RecoveryNotifier); ok {
+		if err := lifecycle.ReconcileExpiry(context.WithoutCancel(ctx), matched); err != nil {
+			s.logger.Warn("renewal: expiry recovery notification failed", "error", err)
+		}
+		if err := lifecycle.Tick(context.WithoutCancel(ctx)); err != nil {
+			s.logger.Warn("renewal: alert lifecycle tick failed", "error", err)
 		}
 	}
 	return nil
@@ -758,6 +766,11 @@ func (s *Scheduler) Execute(ctx context.Context, renewalID string) (err error) {
 		tracing.Int("version", int64(saved.CurrentVersion)),
 		tracing.Str("fingerprint_sha256", saved.FingerprintSHA256),
 	)
+	if lifecycle, ok := s.alerts.(alerts.RecoveryNotifier); ok {
+		if err := lifecycle.ResolveRenewal(context.WithoutCancel(ctx), cert.ID, "renewal "+r.ID+" succeeded"); err != nil {
+			s.logger.Warn("renewal: recovery notification failed", "cert_id", cert.ID, "error", err)
+		}
+	}
 	return nil
 }
 

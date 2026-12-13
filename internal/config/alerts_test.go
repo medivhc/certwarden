@@ -219,3 +219,94 @@ func TestServerValidateChecksAlertRulesFile(t *testing.T) {
 		t.Fatalf("Validate error = %v, want rules_file failure", err)
 	}
 }
+
+func TestAlertsWebhookListValidation(t *testing.T) {
+	cfg := AlertsConfig{Webhooks: []WebhookConfig{
+		{URL: "https://hooks.example.com/slack", Format: alerts.FormatSlack, Events: []string{alerts.EventExpiryWarning}},
+		{URL: "https://ntfy.example.com/topic", Format: alerts.FormatNtfy, Headers: map[string]string{"Authorization": "Bearer x"}},
+	}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	channel, err := cfg.Notifier()
+	if err != nil {
+		t.Fatalf("Notifier: %v", err)
+	}
+	fanout, ok := channel.(*alerts.Fanout)
+	if !ok || fanout.Len() != 2 {
+		t.Fatalf("Notifier = %T %+v", channel, channel)
+	}
+	_ = channel.Close(context.Background())
+
+	cases := map[string]AlertsConfig{
+		"missing url":     {Webhooks: []WebhookConfig{{Format: alerts.FormatJSON}}},
+		"bad url":         {Webhooks: []WebhookConfig{{URL: "not-a-url"}}},
+		"bad format":      {Webhooks: []WebhookConfig{{URL: "https://example.com", Format: "telegram"}}},
+		"duplicate name":  {Webhooks: []WebhookConfig{{Name: "a", URL: "https://example.com"}, {Name: "a", URL: "https://example.com/2"}}},
+		"mixed legacy":    {WebhookURL: "https://example.com/legacy", Webhooks: []WebhookConfig{{URL: "https://example.com"}}},
+		"negative budget": {MaxPerInterval: -1},
+		"bad repeat":      {RepeatInterval: "soon"},
+		"bad throttle":    {ThrottleInterval: "-1s"},
+		"bad retention":   {Retention: "forever"},
+		"broken template": {TitleTemplate: "{{.Broken"},
+	}
+	for name, cfg := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("Validate accepted %+v", cfg)
+			}
+		})
+	}
+}
+
+func TestAlertsLifecycleConfigDefaultsAndOverrides(t *testing.T) {
+	defaults, err := (AlertsConfig{}).LifecycleConfig()
+	if err != nil {
+		t.Fatalf("LifecycleConfig: %v", err)
+	}
+	if defaults.DedupInterval != time.Hour {
+		t.Fatalf("dedup default = %s", defaults.DedupInterval)
+	}
+	if defaults.Retention != 7*24*time.Hour {
+		t.Fatalf("retention default = %s", defaults.Retention)
+	}
+	if defaults.RepeatInterval != 0 || defaults.MaxPerInterval != 0 {
+		t.Fatalf("repeat/budget defaults = %s/%d", defaults.RepeatInterval, defaults.MaxPerInterval)
+	}
+	if defaults.Templates != nil {
+		t.Fatal("default templates are not nil")
+	}
+
+	overrides, err := (AlertsConfig{
+		MinInterval:      "15m",
+		RepeatInterval:   "6h",
+		ThrottleInterval: "30s",
+		MaxPerInterval:   5,
+		Retention:        "72h",
+		TitleTemplate:    "[{{.Severity}}] {{.Title}}",
+		MessageTemplate:  "{{.Message}} (rule {{.Rule}})",
+	}).LifecycleConfig()
+	if err != nil {
+		t.Fatalf("LifecycleConfig overrides: %v", err)
+	}
+	if overrides.DedupInterval != 15*time.Minute || overrides.RepeatInterval != 6*time.Hour {
+		t.Fatalf("intervals = %s/%s", overrides.DedupInterval, overrides.RepeatInterval)
+	}
+	if overrides.ThrottleInterval != 30*time.Second || overrides.MaxPerInterval != 5 {
+		t.Fatalf("throttle = %s/%d", overrides.ThrottleInterval, overrides.MaxPerInterval)
+	}
+	if overrides.Retention != 72*time.Hour || overrides.Templates == nil {
+		t.Fatalf("retention/templates = %s/%v", overrides.Retention, overrides.Templates)
+	}
+}
+
+func TestAlertsLegacyWebhookStillBuildsNotifier(t *testing.T) {
+	channel, err := (AlertsConfig{WebhookURL: "https://example.com/hook", Headers: map[string]string{"X-Token": "x"}}).Notifier()
+	if err != nil {
+		t.Fatalf("Notifier: %v", err)
+	}
+	if _, ok := channel.(*alerts.Webhook); !ok {
+		t.Fatalf("legacy notifier type = %T", channel)
+	}
+	_ = channel.Close(context.Background())
+}

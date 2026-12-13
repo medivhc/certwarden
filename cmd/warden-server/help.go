@@ -296,6 +296,34 @@ var serverCommandSpecs = map[string]commandSpec{
 			"Times use RFC3339; --since is inclusive and --until is exclusive.",
 		},
 	},
+	"alerts": {
+		summary: "list, acknowledge, silence, and resolve alerts",
+		usage: []string{
+			"warden-server alerts list [--status STATE] [filters] [--limit N] [--json]",
+			"warden-server alerts ack (--key KEY | filters) [--by NAME] [--note TEXT]",
+			"warden-server alerts silence (filters) [--for 2h | --until RFC3339] [--by NAME] [--note TEXT]",
+			"warden-server alerts silences [--json]",
+			"warden-server alerts unsilence --id ID",
+			"warden-server alerts resolve (--key KEY | filters) [--reason TEXT]",
+		},
+		description: []string{
+			"Manage the durable alert lifecycle in the certwarden database. Commands",
+			"operate on the same rows as a running serve process, so an acknowledgement",
+			"or silence takes effect without restarting the service.",
+			"Filters: --type, --certificate, --rule, --domain, --severity.",
+		},
+		examples: []cliui.Example{
+			{Command: "warden-server alerts list --status firing"},
+			{Command: "warden-server alerts ack --certificate cert_... --by oncall --note 'renewal ticket OPS-42'"},
+			{Command: "warden-server alerts silence --certificate cert_... --for 2h --note 'planned DNS maintenance'"},
+			{Command: "warden-server alerts silences --json"},
+		},
+		notes: []string{
+			"Acknowledgement suppresses repeats until the alert resolves or escalates in severity.",
+			"Recovery notifications are always sent, even for acknowledged or silenced alerts.",
+			"silence requires at least one filter and an end time in the future.",
+		},
+	},
 }
 
 func serverRootHelp(v string) cliui.Root {
@@ -333,6 +361,7 @@ func serverRootHelp(v string) cliui.Root {
 				Title: "Operations",
 				Commands: []cliui.Command{
 					{Name: "alert-test", Summary: "send one synthetic webhook alert"},
+					{Name: "alerts", Summary: "list, acknowledge, silence, and resolve alerts"},
 					{Name: "audit", Summary: "inspect the append-only admin audit log"},
 					{Name: "check", Summary: "summarize certificate, renewal, and agent health"},
 				},
@@ -419,7 +448,7 @@ func isKnownCommand(name string) bool {
 	}
 	if name == "migrate" || name == "backup" || name == "verify" || name == "restore" ||
 		name == "restore-drill" || name == "alert-test" || name == "doctor" || name == "drill" ||
-		name == "audit" || name == "check" {
+		name == "audit" || name == "alerts" || name == "check" {
 		return true
 	}
 	return isReservedCommand(name)
@@ -427,7 +456,7 @@ func isKnownCommand(name string) bool {
 
 func serverCommandNames() []string {
 	return []string{
-		"alert-test", "audit", "backup", "cert", "check", "dashboard", "dns", "doctor", "domain",
+		"alert-test", "alerts", "audit", "backup", "cert", "check", "dashboard", "dns", "doctor", "domain",
 		"drill", "help", "issue", "keys", "migrate", "order", "restore", "restore-drill",
 		"serve", "verify", "version", "agent",
 	}

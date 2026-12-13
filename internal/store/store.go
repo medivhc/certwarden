@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/model"
 )
 
@@ -74,6 +75,16 @@ type Store interface {
 	// Audit
 	RecordAudit(ctx context.Context, e *model.AuditEntry) error
 	ListAudit(ctx context.Context, filter AuditFilter) ([]*model.AuditEntry, error)
+
+	// Alert lifecycle
+	GetAlert(ctx context.Context, key string) (*alerts.Alert, error)
+	ListAlerts(ctx context.Context, match alerts.Match) ([]alerts.Alert, error)
+	PutAlert(ctx context.Context, alert alerts.Alert) error
+	ListSilences(ctx context.Context, now time.Time) ([]alerts.Silence, error)
+	PutSilence(ctx context.Context, silence alerts.Silence) error
+	DeleteSilence(ctx context.Context, id string) error
+	DeleteExpiredSilences(ctx context.Context, now time.Time) error
+	PruneAlerts(ctx context.Context, before time.Time) error
 }
 
 // AuditFilter narrows ListAudit results. Zero values mean "no constraint";

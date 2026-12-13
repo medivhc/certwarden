@@ -149,15 +149,32 @@ type PublishConfig struct {
 // ladder is reviewed and versioned on disk. Repeated failures for the same
 // certificate are suppressed for MinInterval.
 type AlertsConfig struct {
-	WebhookURL  string            `yaml:"webhook_url"`
-	RulesFile   string            `yaml:"rules_file"`
-	Rules       []alerts.Rule     `yaml:"rules"`
-	MinInterval string            `yaml:"min_interval"`
-	Timeout     string            `yaml:"timeout"`
-	MaxRetries  int               `yaml:"max_retries"`
-	QueueSize   int               `yaml:"queue_size"`
-	Headers     map[string]string `yaml:"headers"`
-	SMTP        SMTPConfig        `yaml:"smtp"`
+	WebhookURL       string            `yaml:"webhook_url"`
+	Webhooks         []WebhookConfig   `yaml:"webhooks"`
+	RulesFile        string            `yaml:"rules_file"`
+	Rules            []alerts.Rule     `yaml:"rules"`
+	MinInterval      string            `yaml:"min_interval"`
+	RepeatInterval   string            `yaml:"repeat_interval"`
+	ThrottleInterval string            `yaml:"throttle_interval"`
+	MaxPerInterval   int               `yaml:"max_per_interval"`
+	Retention        string            `yaml:"retention"`
+	TitleTemplate    string            `yaml:"title_template"`
+	MessageTemplate  string            `yaml:"message_template"`
+	Timeout          string            `yaml:"timeout"`
+	MaxRetries       int               `yaml:"max_retries"`
+	QueueSize        int               `yaml:"queue_size"`
+	Headers          map[string]string `yaml:"headers"`
+	SMTP             SMTPConfig        `yaml:"smtp"`
+}
+
+// WebhookConfig is one named webhook channel. webhooks[] extends the legacy
+// single webhook_url/headers pair with per-channel formats and event filters.
+type WebhookConfig struct {
+	Name    string            `yaml:"name"`
+	URL     string            `yaml:"url"`
+	Format  string            `yaml:"format"`
+	Headers map[string]string `yaml:"headers"`
+	Events  []string          `yaml:"events"`
 }
 
 // SMTPConfig configures the optional email notification channel. The password

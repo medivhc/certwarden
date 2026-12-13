@@ -109,18 +109,32 @@ dashboard:
 # Leave both channels disabled to turn alerting off. The payload contract and
 # the expiry rule ladder are documented in docs/alerting.md.
 alerts:
+  # Prefer webhooks[] for multiple receivers. webhook_url/headers remain
+  # supported for single-receiver deployments and must not be combined with
+  # webhooks[]. Formats: json (default), slack, discord, teams, ntfy, pagerduty.
+  webhooks: []
+  #  - name: slack-oncall
+  #    url: "https://hooks.slack.com/services/T000/B000/XXXX"
+  #    format: slack
+  #    events: ["certificate.expiring", "renewal.failed"]
   webhook_url: ""
+  headers: {}
   # Optional reviewed rule ladder. When omitted, the built-in 30/14/7/1 day
   # defaults apply. Inline rules are supported for tests; production should
   # use a file so changes are versioned. `warden-server check --rules-file`
   # can reuse this file so inspection and webhook alerts share thresholds.
   rules_file: ""
   rules: []
-  min_interval: "1h"
+  min_interval: "1h"          # per-alert notification dedup window; 0s disables
+  repeat_interval: "0s"       # re-notify unacknowledged firing alerts; 0s disables
+  throttle_interval: "1m"     # notification budget window
+  max_per_interval: 0         # notifications per window; 0 disables the budget
+  retention: "168h"           # keep resolved alerts for seven days; 0s keeps forever
+  title_template: ""          # e.g. "[{{.Severity}}] {{.Title}}"
+  message_template: ""        # data: Type Severity CertificateID PrimaryDomain Rule DaysLeft NotAfter RenewalID Trigger Error Title Message SentAt
   timeout: "10s"
   max_retries: 3
   queue_size: 128
-  headers: {}
   smtp:
     enabled: false
     host: ""

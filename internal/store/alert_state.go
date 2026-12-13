@@ -1,0 +1,254 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/medivhc/certwarden/internal/alerts"
+)
+
+// SQLiteStore implements the alert lifecycle persistence contract used by the
+// notification manager and the warden-server alerts CLI.
+var _ alerts.StateStore = (*SQLiteStore)(nil)
+
+const alertColumns = `key, type, certificate_id, rule, primary_domain, severity, status,
+	first_seen_at, last_seen_at, last_notified_at, notify_count,
+	ack_by, ack_note, ack_at, resolved_at, resolve_reason, updated_at, event_json`
+
+// GetAlert loads one alert lifecycle record.
+func (s *SQLiteStore) GetAlert(ctx context.Context, key string) (*alerts.Alert, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrClosed
+	}
+	if strings.TrimSpace(key) == "" {
+		return nil, invalidf("store: alert key is required")
+	}
+	row := s.db.QueryRowContext(ctx, `SELECT `+alertColumns+` FROM alert_state WHERE key = ?`, key)
+	alert, err := scanAlert(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, alerts.ErrAlertNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &alert, nil
+}
+
+// ListAlerts returns alert records matching every non-empty filter field.
+func (s *SQLiteStore) ListAlerts(ctx context.Context, match alerts.Match) ([]alerts.Alert, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrClosed
+	}
+	where, args := alertFilter(match)
+	query := `SELECT ` + alertColumns + ` FROM alert_state`
+	if where != "" {
+		query += ` WHERE ` + where
+	}
+	query += ` ORDER BY updated_at DESC, key`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: list alerts: %w", err)
+	}
+	return collectRows(rows, func(scanner interface{ Scan(...any) error }) (alerts.Alert, error) {
+		return scanAlert(scanner)
+	})
+}
+
+// PutAlert inserts or replaces an alert lifecycle record.
+func (s *SQLiteStore) PutAlert(ctx context.Context, alert alerts.Alert) error {
+	if s == nil || s.db == nil {
+		return ErrClosed
+	}
+	if strings.TrimSpace(alert.Key) == "" {
+		return invalidf("store: alert key is required")
+	}
+	eventJSON, err := json.Marshal(alert.Event)
+	if err != nil {
+		return fmt.Errorf("store: marshal alert event: %w", err)
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO alert_state (`+alertColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET
+			type = excluded.type,
+			certificate_id = excluded.certificate_id,
+			rule = excluded.rule,
+			primary_domain = excluded.primary_domain,
+			severity = excluded.severity,
+			status = excluded.status,
+			first_seen_at = excluded.first_seen_at,
+			last_seen_at = excluded.last_seen_at,
+			last_notified_at = excluded.last_notified_at,
+			notify_count = excluded.notify_count,
+			ack_by = excluded.ack_by,
+			ack_note = excluded.ack_note,
+			ack_at = excluded.ack_at,
+			resolved_at = excluded.resolved_at,
+			resolve_reason = excluded.resolve_reason,
+			updated_at = excluded.updated_at,
+			event_json = excluded.event_json`,
+		alert.Key, alert.Type, alert.CertificateID, alert.Rule, alert.PrimaryDomain, alert.Severity, alert.Status,
+		formatTime(alert.FirstSeenAt), formatTime(alert.LastSeenAt), nullTime(alert.LastNotifiedAt), alert.NotifyCount,
+		alert.AckBy, alert.AckNote, nullTime(alert.AckAt), nullTime(alert.ResolvedAt), alert.ResolveReason,
+		formatTime(alert.UpdatedAt), string(eventJSON))
+	return mapErr(err)
+}
+
+// ListSilences returns silences active at now. A zero now returns every stored
+// silence, including expired rows (useful for operator inspection).
+func (s *SQLiteStore) ListSilences(ctx context.Context, now time.Time) ([]alerts.Silence, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrClosed
+	}
+	query := `SELECT id, type, certificate_id, rule, primary_domain, severity,
+		created_by, note, created_at, until FROM alert_silences`
+	args := []any{}
+	if !now.IsZero() {
+		query += ` WHERE until > ?`
+		args = append(args, formatTime(now))
+	}
+	query += ` ORDER BY until, id`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: list alert silences: %w", err)
+	}
+	return collectRows(rows, func(scanner interface{ Scan(...any) error }) (alerts.Silence, error) {
+		var silence alerts.Silence
+		var createdAt, until string
+		if err := scanner.Scan(
+			&silence.ID, &silence.Match.Type, &silence.Match.CertificateID, &silence.Match.Rule,
+			&silence.Match.PrimaryDomain, &silence.Match.Severity, &silence.CreatedBy, &silence.Note,
+			&createdAt, &until,
+		); err != nil {
+			return alerts.Silence{}, err
+		}
+		parsedCreated, err := parseTime(createdAt)
+		if err != nil {
+			return alerts.Silence{}, err
+		}
+		parsedUntil, err := parseTime(until)
+		if err != nil {
+			return alerts.Silence{}, err
+		}
+		silence.CreatedAt = parsedCreated
+		silence.Until = parsedUntil
+		return silence, nil
+	})
+}
+
+// PutSilence inserts a silence. The id is generated by the lifecycle manager.
+func (s *SQLiteStore) PutSilence(ctx context.Context, silence alerts.Silence) error {
+	if s == nil || s.db == nil {
+		return ErrClosed
+	}
+	if strings.TrimSpace(silence.ID) == "" {
+		return invalidf("store: silence id is required")
+	}
+	if silence.Until.IsZero() {
+		return invalidf("store: silence until time is required")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO alert_silences
+		(id, type, certificate_id, rule, primary_domain, severity, created_by, note, created_at, until)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		silence.ID, silence.Match.Type, silence.Match.CertificateID, silence.Match.Rule,
+		silence.Match.PrimaryDomain, silence.Match.Severity, silence.CreatedBy, silence.Note,
+		formatTime(silence.CreatedAt), formatTime(silence.Until))
+	return mapErr(err)
+}
+
+// DeleteSilence removes one silence. Missing rows are reported as ErrNotFound.
+func (s *SQLiteStore) DeleteSilence(ctx context.Context, id string) error {
+	if s == nil || s.db == nil {
+		return ErrClosed
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM alert_silences WHERE id = ?`, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteExpiredSilences removes silences whose until time has passed.
+func (s *SQLiteStore) DeleteExpiredSilences(ctx context.Context, now time.Time) error {
+	if s == nil || s.db == nil {
+		return ErrClosed
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM alert_silences WHERE until <= ?`, formatTime(now))
+	return mapErr(err)
+}
+
+// PruneAlerts removes resolved alerts whose resolution predates before.
+func (s *SQLiteStore) PruneAlerts(ctx context.Context, before time.Time) error {
+	if s == nil || s.db == nil {
+		return ErrClosed
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM alert_state
+		WHERE status = ? AND resolved_at IS NOT NULL AND resolved_at < ?`,
+		alerts.StatusResolved, formatTime(before))
+	return mapErr(err)
+}
+
+func scanAlert(scanner interface{ Scan(...any) error }) (alerts.Alert, error) {
+	var alert alerts.Alert
+	var firstSeen, lastSeen, updated string
+	var lastNotified, ackAt, resolvedAt sql.NullString
+	var eventJSON string
+	if err := scanner.Scan(
+		&alert.Key, &alert.Type, &alert.CertificateID, &alert.Rule, &alert.PrimaryDomain,
+		&alert.Severity, &alert.Status, &firstSeen, &lastSeen, &lastNotified, &alert.NotifyCount,
+		&alert.AckBy, &alert.AckNote, &ackAt, &resolvedAt, &alert.ResolveReason, &updated, &eventJSON,
+	); err != nil {
+		return alerts.Alert{}, err
+	}
+	var err error
+	if alert.FirstSeenAt, err = parseTime(firstSeen); err != nil {
+		return alerts.Alert{}, err
+	}
+	if alert.LastSeenAt, err = parseTime(lastSeen); err != nil {
+		return alerts.Alert{}, err
+	}
+	if alert.UpdatedAt, err = parseTime(updated); err != nil {
+		return alerts.Alert{}, err
+	}
+	if alert.LastNotifiedAt, err = nullableTime(lastNotified); err != nil {
+		return alerts.Alert{}, err
+	}
+	if alert.AckAt, err = nullableTime(ackAt); err != nil {
+		return alerts.Alert{}, err
+	}
+	if alert.ResolvedAt, err = nullableTime(resolvedAt); err != nil {
+		return alerts.Alert{}, err
+	}
+	if eventJSON != "" {
+		if err := json.Unmarshal([]byte(eventJSON), &alert.Event); err != nil {
+			return alerts.Alert{}, fmt.Errorf("store: decode alert event: %w", err)
+		}
+	}
+	return alert, nil
+}
+
+func alertFilter(match alerts.Match) (string, []any) {
+	var clauses []string
+	var args []any
+	add := func(column, value string) {
+		if value == "" {
+			return
+		}
+		clauses = append(clauses, column+" = ?")
+		args = append(args, value)
+	}
+	add("key", match.Key)
+	add("type", match.Type)
+	add("certificate_id", match.CertificateID)
+	add("rule", match.Rule)
+	add("primary_domain", match.PrimaryDomain)
+	add("severity", match.Severity)
+	return strings.Join(clauses, " AND "), args
+}

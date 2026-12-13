@@ -98,15 +98,15 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatalf("migration version: %v", err)
 	}
-	if version != 1 {
-		t.Fatalf("schema version = %d, want 1", version)
+	if version != 2 {
+		t.Fatalf("schema version = %d, want 2", version)
 	}
 	var userVersion int
 	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&userVersion); err != nil {
 		t.Fatalf("user_version: %v", err)
 	}
-	if userVersion != 1 {
-		t.Fatalf("user_version = %d, want 1", userVersion)
+	if userVersion != 2 {
+		t.Fatalf("user_version = %d, want 2", userVersion)
 	}
 	for _, table := range []string{"certificates", "certificate_versions", "certificate_names", "orders", "agents", "agent_tokens"} {
 		var name string

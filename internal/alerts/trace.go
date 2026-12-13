@@ -18,6 +18,10 @@ const (
 	// TraceEventRenewalFailed is emitted when a scheduled renewal is marked
 	// failed, regardless of whether a webhook/SMTP channel is configured.
 	TraceEventRenewalFailed = "alert.renewal.failed"
+	// TraceEventExpiryRecovered is emitted when an expiry alert resolves.
+	TraceEventExpiryRecovered = "alert.certificate.recovered"
+	// TraceEventRenewalRecovered is emitted when a renewal failure resolves.
+	TraceEventRenewalRecovered = "alert.renewal.recovered"
 )
 
 // TraceEventName maps an alert payload type to its tracekit event name.
@@ -29,6 +33,10 @@ func TraceEventName(eventType string) string {
 		return TraceEventExpiry
 	case EventRenewalFailed:
 		return TraceEventRenewalFailed
+	case EventExpiryRecovered:
+		return TraceEventExpiryRecovered
+	case EventRenewalRecovered:
+		return TraceEventRenewalRecovered
 	default:
 		name := strings.TrimSpace(eventType)
 		if name == "" {

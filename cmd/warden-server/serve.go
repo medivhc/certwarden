@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/api"
 	"github.com/medivhc/certwarden/internal/auth"
 	"github.com/medivhc/certwarden/internal/certrepo"
@@ -99,12 +100,24 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 		defer cancel()
 		_ = notifier.Close(closeCtx)
 	}()
+	var alertNotifier alerts.Notifier
+	if notifier != nil {
+		lifecycleConfig, err := cfg.Alerts.LifecycleConfig()
+		if err != nil {
+			return err
+		}
+		lifecycle, err := alerts.NewLifecycle(st, notifier, lifecycleConfig)
+		if err != nil {
+			return err
+		}
+		alertNotifier = lifecycle
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	startCertificateInventory(ctx, st, metrics, logger)
 
-	acmeRuntime, err := buildACMERuntime(ctx, cfg, st, repo, master, logger, metrics, notifier)
+	acmeRuntime, err := buildACMERuntime(ctx, cfg, st, repo, master, logger, metrics, alertNotifier)
 	if err != nil {
 		return withHint(err, "check acme.cas, acme.challenge, and dns.default_provider in server.yaml; see deploy/examples/server.yaml and docs/DEPLOY.md")
 	}

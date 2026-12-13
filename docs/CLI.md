@@ -16,6 +16,7 @@
 | `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB、证书、配置、备份、磁盘 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成 webhook 告警 |
 | `warden-server audit` | 已实现 | 读取 append-only 管理审计日志（可按时间/动作/actor/target 过滤） |
+| `warden-server alerts` | 已实现 | 告警生命周期：list/ack/silence/silences/unsilence/resolve |
 | `warden-server check` | 已实现 | 巡检健康报告：数据库、到期分级、续期异常、agent 失联、磁盘 |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server version` | 已实现 | 打印构建版本 |
@@ -460,6 +461,40 @@ warden-server audit \
 
 Admin socket 也提供同一份数据：`GET /v1/admin/audit?since=<RFC3339>&until=<RFC3339>&action=<A>&actor=<A>&target=<T>&limit=<N>`。
 请求头 `X-Admin-Actor` 会写入 actor（默认 `admin`），`X-Request-ID` 会随记录保存。
+
+### 10.1 告警生命周期（alerts）
+
+```bash
+warden-server alerts list [--status firing|acknowledged|resolved] [filters] [--limit N] [--json]
+warden-server alerts ack (--key KEY | filters) [--by NAME] [--note TEXT]
+warden-server alerts silence (filters) [--for 2h | --until RFC3339] [--by NAME] [--note TEXT]
+warden-server alerts silences [--json]
+warden-server alerts unsilence --id ID
+warden-server alerts resolve (--key KEY | filters) [--reason TEXT]
+```
+
+过滤器：`--type`、`--certificate`、`--rule`、`--domain`、`--severity`，至少传一个（避免误操作
+全部告警）。`ack` 抑制同级重复，severity 升级会解除确认；`silence` 到期自动失效；恢复通知
+不受确认/静默影响。命令直接读写 SQLite，可在 `serve` 运行时执行，不需要 master key：
+
+```bash
+# 值班确认
+warden-server alerts ack --certificate cert_... --by alice --note 'OPS-42'
+
+# 维护窗口静默 2 小时
+warden-server alerts silence --domain example.com --for 2h --note 'DNS maintenance'
+
+# 查看并解除静默
+warden-server alerts silences --json
+warden-server alerts unsilence --id sil_...
+
+# 机器可读的 firing 队列
+warden-server alerts list --status firing --json
+```
+
+`alerts ack`/`resolve` 和 `silences` 的写操作只改告警状态，不会触发新的通知；恢复通知由
+`serve` 的续期 tick 在检测到证书恢复/续期成功时发出。完整语义和配置见
+[`alerting.md` §4.4](alerting.md#44-告警生命周期ack--silence--recovery)。
 
 ## 11. 巡检健康报告（check）
 
