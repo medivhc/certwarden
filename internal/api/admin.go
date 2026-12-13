@@ -475,6 +475,21 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	if len(names) == 0 {
 		names = req.Domains
 	}
+	accountID := strings.TrimSpace(req.AccountID)
+	if len(accountID) > 128 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "account_id is too long")
+		return
+	}
+	provider := strings.TrimSpace(req.DNSProvider)
+	if len(provider) > 128 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "dns_provider is too long")
+		return
+	}
+	idempotencyKey := strings.TrimSpace(req.IdempotencyKey)
+	if len(idempotencyKey) > 200 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "idempotency_key is too long")
+		return
+	}
 	challenge, ok := parseChallengeType(req.Challenge)
 	if !ok {
 		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "challenge must be dns-01 or http-01")
