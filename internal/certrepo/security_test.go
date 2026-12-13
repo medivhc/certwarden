@@ -130,7 +130,7 @@ func TestValidateIssuedRejectsForbiddenLeafProfiles(t *testing.T) {
 	})
 }
 
-func TestValidateIssuedRejectsInconsistentFullchain(t *testing.T) {
+func TestValidateIssuedRejectsInconsistentFullchainProfile(t *testing.T) {
 	names := []string{"example.com"}
 	base := makeProfileIssued(t, names, nil)
 	other := makeProfileIssued(t, names, nil)
@@ -231,7 +231,7 @@ func threeLevelChain(t *testing.T) (leafPEM, intermediatePEM, rootPEM []byte, ke
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 }
 
-func TestValidateIssuedChainBoundaries(t *testing.T) {
+func TestValidateIssuedChainBoundariesThreeLevel(t *testing.T) {
 	names := []string{"example.com"}
 	leafPEM, intermediatePEM, rootPEM, keyPEM := threeLevelChain(t)
 	newResult := func(chainPEM []byte) *acme.IssueResult {

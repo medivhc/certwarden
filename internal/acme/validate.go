@@ -44,6 +44,9 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err != nil {
 		return nil, err
 	}
+	if err := invalidCert(certutil.ValidateLeafProfile(leaf)); err != nil {
+		return nil, err
+	}
 	if leaf.IsCA {
 		return nil, fmt.Errorf("%w: issued certificate is a CA certificate", ErrCertificateInvalid)
 	}
@@ -61,9 +64,6 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 		return nil, err
 	}
 	if err := matchPrivateKey(privateKey, leaf); err != nil {
-		return nil, err
-	}
-	if err := invalidCert(certutil.ValidateLeaf(leaf)); err != nil {
 		return nil, err
 	}
 	if err := matchNames(leaf, requested); err != nil {

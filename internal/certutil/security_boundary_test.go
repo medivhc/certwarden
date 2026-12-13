@@ -1,7 +1,10 @@
 package certutil
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/x509"
+	"math/big"
 	"net"
 	"net/url"
 	"strings"
@@ -143,33 +146,37 @@ func TestValidateLeafStructuralChecks(t *testing.T) {
 	now := time.Now().UTC()
 	valid := func() *x509.Certificate {
 		return &x509.Certificate{
-			NotBefore:   now.Add(-time.Hour),
-			NotAfter:    now.Add(time.Hour),
-			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			SerialNumber: big.NewInt(1),
+			DNSNames:     []string{"example.com"},
+			NotBefore:    now.Add(-time.Hour),
+			NotAfter:     now.Add(time.Hour),
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			PublicKey:    &ecdsa.PublicKey{Curve: elliptic.P256()},
 		}
 	}
-	if err := ValidateLeaf(valid()); err != nil {
+	if err := ValidateLeaf(valid(), now, 0); err != nil {
 		t.Fatalf("rejected a well-formed leaf: %v", err)
 	}
-	if err := ValidateLeaf(&x509.Certificate{}); err == nil {
+	if err := ValidateLeaf(&x509.Certificate{}, now, 0); err == nil {
 		t.Fatal("accepted a nil-equivalent leaf")
 	}
 	cases := map[string]*x509.Certificate{
-		"ca leaf":           {IsCA: true, NotBefore: now, NotAfter: now.Add(time.Hour)},
-		"cert sign usage":   {KeyUsage: x509.KeyUsageCertSign, NotBefore: now, NotAfter: now.Add(time.Hour)},
-		"empty window":      {NotBefore: now, NotAfter: now},
-		"client auth only":  {NotBefore: now, NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
-		"code signing only": {NotBefore: now, NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}},
+		"ca leaf":           {SerialNumber: big.NewInt(1), IsCA: true, NotBefore: now, NotAfter: now.Add(time.Hour)},
+		"cert sign usage":   {SerialNumber: big.NewInt(1), KeyUsage: x509.KeyUsageCertSign, NotBefore: now, NotAfter: now.Add(time.Hour)},
+		"empty window":      {SerialNumber: big.NewInt(1), NotBefore: now, NotAfter: now},
+		"client auth only":  {SerialNumber: big.NewInt(1), NotBefore: now, NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
+		"code signing only": {SerialNumber: big.NewInt(1), NotBefore: now, NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}},
 	}
 	for name, leaf := range cases {
 		t.Run(name, func(t *testing.T) {
-			if err := ValidateLeaf(leaf); err == nil {
+			if err := ValidateLeaf(leaf, now, 0); err == nil {
 				t.Fatal("accepted a leaf that cannot serve TLS")
 			}
 		})
 	}
 	// No EKU extension means all usages are allowed by RFC 5280.
-	if err := ValidateLeaf(&x509.Certificate{NotBefore: now, NotAfter: now.Add(time.Hour)}); err != nil {
+	noEKU := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now, NotAfter: now.Add(time.Hour)}
+	if err := ValidateLeaf(noEKU, now, 0); err != nil {
 		t.Fatalf("rejected a leaf without an EKU extension: %v", err)
 	}
 }
@@ -188,9 +195,9 @@ func TestParsePEMRejectsTruncationAndAbuse(t *testing.T) {
 	if _, err := ParseLeaf(append(append([]byte(nil), certPEM...), keyPEM...)); err == nil {
 		t.Fatal("accepted a leaf followed by a private key block")
 	}
-	// A fullchain is a legitimate ParseLeaf input.
-	if _, err := ParseLeaf(append(append([]byte(nil), certPEM...), certPEM...)); err != nil {
-		t.Fatalf("rejected a fullchain: %v", err)
+	// ParseLeaf is deliberately single-certificate; fullchains must be split.
+	if _, err := ParseLeaf(append(append([]byte(nil), certPEM...), certPEM...)); err == nil {
+		t.Fatal("accepted a fullchain as a single leaf")
 	}
 
 	truncatedChain := append(append([]byte(nil), certPEM...), certPEM[:len(certPEM)/2]...)

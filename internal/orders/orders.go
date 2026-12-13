@@ -486,14 +486,14 @@ func normalizeNames(names []string) ([]string, error) {
 		filtered = append(filtered, name)
 	}
 	if len(filtered) == 0 {
-		return nil, fmt.Errorf("%w: at least one domain is required", ErrInvalidOrder)
+		return nil, fmt.Errorf("%w: %w: at least one domain is required", ErrInvalidOrder, certutil.ErrInvalid)
 	}
 	// Reuse the shared certificate-name validation. Orders are the entry point
 	// for operator-supplied names, so they must be rejected here rather than
 	// failing later at the ACME server or, worse, being stored as-is.
 	out, err := certutil.NormalizeNames(filtered)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidOrder, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidOrder, err)
 	}
 	return out, nil
 }

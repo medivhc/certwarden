@@ -73,7 +73,7 @@ func generateAuditChain(t *testing.T, mutate func(*x509.Certificate)) (certPEM, 
 	return certPEM, chainPEM, keyPEM, roots
 }
 
-func TestValidateIssuedRejectsUnsafeLeafProfiles(t *testing.T) {
+func TestValidateIssuedAuditUnsafeLeafProfiles(t *testing.T) {
 	now := time.Now().UTC()
 	tests := []struct {
 		name   string

@@ -24,16 +24,14 @@
 
 ### Added
 
-- OpenAPI 响应枚举校验与契约快照复核（p52-contract）：枚举期望不再手写字面量，而是从
-  `model`（order/renewal/agent 状态与触发者）、`protocol`（reload 状态）、
-  `dashboard.States`、`health`（readiness 与检查结果）派生；新增
-  `TestOpenAPIResponseEnumCoverage` 遍历所有响应（成功与错误、直接与嵌套），要求每个
-  响应枚举都能追溯到 Go 常量，响应里出现未登记枚举即失败。补齐
-  `AgentCertStatus.reload_status` 枚举，并在描述中说明 `AgentRow.last_reload_status`
-  在 agent 首次上报前为空；同步更新快照指纹（`7bca769a…` → `ba41065c…`）与
-  `docs/contract-audit.md` D9。生产代码只做行为等价重构（challenge/trigger 解析共用
-  枚举表、`protocol.ValidReloadStatus`、health 结果常量），不改响应值域。验收记录见
-  [`docs/acceptance/p52-contract.md`](docs/acceptance/p52-contract.md)。
+- GA 后运维回归入口（p52-ops-iter）：新增 `deploy/tests/post-ga-ops-regression.sh` 与
+  `make ops-regression`，一条命令串联告警生命周期、telemetry/文档契约与
+  `deploy/ops-drill.sh` 的告警/轮换链演练，输出 `ops-regression.json` / `.md`，记录每步
+  命令、耗时、退出码、detail 与日志路径；`--skip-drill`（快速复核）标记为 skipped 而
+  不判失败，`--bench` 追加 `BenchmarkRotationStorm` smoke，`--profile` 切换 quick/full。
+  `RUNBOOK.md` §3.2 给出频率、与 `ga-acceptance` 的分工及失败处置，`TELEMETRY.md`
+  §7.1 说明回归中的 telemetry 检查。本项不改生产行为；验收记录见
+  [`docs/acceptance/p52-ops-iter.md`](docs/acceptance/p52-ops-iter.md)。
 - 告警生命周期 API 基准复跑（p50-bench-iter）：在 `origin/main` @ `a405527` 上按
   P33/P36/P38 同口径复跑 `BenchmarkAlertLifecycleSQLite`（50/500 并发 ×
   create/ack/silence/resolve，`-count=5`，另对 500 并发 create/ack 做 7 轮定向复跑），
@@ -376,6 +374,15 @@
 
 ### Fixed
 
+- 修复 p51 security-audit 合并产生的重复声明与测试冲突（p52-ops-iter）：
+  `internal/certutil/certutil.go` 同时保留两套常量与两个 `ValidateLeaf`，
+  `internal/acme`、`internal/certrepo`、`internal/agent` 也重复调用
+  `ValidateLeaf`/`ValidateLeafProfile`，导致 `go build ./...` 与测试编译失败。现已收敛为
+  单一常量集与 `ValidateLeaf(leaf, now, skew)`（含 profile、SAN、序列号、有效期与密钥
+  强度校验），保留 `ValidateLeafProfile`/`ValidateValidity`；`ParseLeaf` 恢复单证书严格
+  语义，`MatchNames` 改回逐元素比较并拒绝非 DNS SAN；同步修复 `orders` 错误链（`%v` 改
+  `%w`）与重复测试函数名。全量门禁与 `make ops-regression` 复跑通过；验收记录见
+  [`docs/acceptance/p52-ops-iter.md`](docs/acceptance/p52-ops-iter.md)。
 - 看板发布告警选择永不命中的 `failed` 结果（p50-telemetry-wiring）：
   `CertwardenDashboardPublishFailed` 与 `MONITORING.md`/`TELEMETRY.md` 曾写
   `result=~"error|failed"`，但 `internal/dashboard/runner.go` 只发出 `ok`/`error`；

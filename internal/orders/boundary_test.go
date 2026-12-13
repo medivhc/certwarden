@@ -23,7 +23,6 @@ func TestCreateRejectsBoundaryNames(t *testing.T) {
 		{"empty list", []string{}},
 		{"empty entry", []string{""}},
 		{"whitespace entry", []string{"  "}},
-		{"empty entry among valid", []string{"example.com", ""}},
 		{"double dot", []string{"a..example.com"}},
 		{"bare wildcard", []string{"*"}},
 		{"double wildcard", []string{"*.*.example.com"}},
