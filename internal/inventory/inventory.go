@@ -18,6 +18,7 @@ import (
 type Source interface {
 	CertificateStatusCounts(ctx context.Context) (map[string]int, error)
 	ListCertificateExpiry(ctx context.Context) ([]*model.Certificate, error)
+	ListAgents(ctx context.Context) ([]*model.Agent, error)
 	ListReports(ctx context.Context, certID string) ([]*model.AgentReport, error)
 }
 
@@ -27,15 +28,19 @@ type Metrics interface {
 	SetCertificateExpiries(byDomain map[string]float64)
 	SetDashboardCertificateState(state string, total int)
 	SetDashboardDrift(total int)
+	SetAgentTotal(status string, total int)
+	SetAgentLastSeenSeries(byAgent map[string]time.Time)
 }
 
 // Summary is the projection computed in one refresh. It is returned for tests
 // and log lines; the gauges are already written when Refresh returns.
 type Summary struct {
-	Total    int
-	States   map[string]int
-	Drift    int
-	Expiries map[string]float64
+	Total       int
+	States      map[string]int
+	Drift       int
+	Expiries    map[string]float64
+	Agents      map[string]int
+	AgentSeries int
 }
 
 // Refresh reads the storage projection once and replaces the dashboard-derived
@@ -44,7 +49,13 @@ type Summary struct {
 // excluded from the expiry family: they are no longer expected to be renewed,
 // so an expiry alert on them is a false positive.
 func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, thresholds dashboard.Thresholds) (Summary, error) {
-	summary := Summary{States: make(map[string]int, len(dashboard.States))}
+	summary := Summary{
+		States: make(map[string]int, len(dashboard.States)),
+		Agents: map[string]int{
+			string(model.AgentActive):  0,
+			string(model.AgentRevoked): 0,
+		},
+	}
 	if src == nil {
 		return summary, errors.New("inventory: source is not configured")
 	}
@@ -68,6 +79,10 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 	reports, err := src.ListReports(ctx, "")
 	if err != nil {
 		return summary, fmt.Errorf("inventory: list agent reports: %w", err)
+	}
+	agents, err := src.ListAgents(ctx)
+	if err != nil {
+		return summary, fmt.Errorf("inventory: list agents: %w", err)
 	}
 
 	byID := make(map[string]*model.Certificate, len(certs))
@@ -96,9 +111,13 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 	summary.Expiries = expiries
 
 	drift := make(map[string]struct{})
+	reportSeen := make(map[string]time.Time)
 	for _, report := range reports {
 		if report == nil {
 			continue
+		}
+		if at := reportLastSeen(report); at.After(reportSeen[report.AgentID]) {
+			reportSeen[report.AgentID] = at
 		}
 		cert := byID[report.CertificateID]
 		if cert == nil {
@@ -112,6 +131,41 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 	}
 	summary.Drift = len(drift)
 
+	lastSeen := make(map[string]time.Time, len(agents))
+	for _, agent := range agents {
+		if agent == nil {
+			continue
+		}
+		status := string(agent.Status)
+		if status == "" {
+			status = string(model.AgentActive)
+		}
+		summary.Agents[status]++
+		if status == string(model.AgentRevoked) {
+			// Revoked agents are intentionally offline; keeping them in the
+			// stale series would page on-call forever.
+			continue
+		}
+		at := agent.CreatedAt
+		if agent.LastSeenAt != nil && agent.LastSeenAt.After(at) {
+			at = *agent.LastSeenAt
+		}
+		if reportSeen[agent.ID].After(at) {
+			at = reportSeen[agent.ID]
+		}
+		if at.IsZero() {
+			continue
+		}
+		label := agent.Name
+		if label == "" {
+			label = agent.ID
+		}
+		if existing, ok := lastSeen[label]; !ok || at.After(existing) {
+			lastSeen[label] = at
+		}
+	}
+	summary.AgentSeries = len(lastSeen)
+
 	for status, total := range statusCounts {
 		metrics.SetCertificateTotal(status, total)
 	}
@@ -120,5 +174,22 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 		metrics.SetDashboardCertificateState(state, summary.States[state])
 	}
 	metrics.SetDashboardDrift(summary.Drift)
+	for status, total := range summary.Agents {
+		metrics.SetAgentTotal(status, total)
+	}
+	metrics.SetAgentLastSeenSeries(lastSeen)
 	return summary, nil
+}
+
+// reportLastSeen returns the most useful freshness timestamp on a report. The
+// distribution API updates LastSeenAt on every sync; InstalledAt is the
+// fallback for rows written before that column was populated.
+func reportLastSeen(report *model.AgentReport) time.Time {
+	if report == nil {
+		return time.Time{}
+	}
+	if !report.LastSeenAt.IsZero() {
+		return report.LastSeenAt
+	}
+	return report.InstalledAt
 }

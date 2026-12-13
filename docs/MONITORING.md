@@ -97,10 +97,15 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 10%（默认 30s）需要优化。完整的复测命令、磁盘估算和分片处置见
 [`RUNBOOK.md`](RUNBOOK.md) §7。`certwarden_scheduler_tick_seconds` 由 `serve`
 的续期调度器在每次扫描后更新；`certwarden_certificates_total`、
-`certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total` 和
-`certwarden_dashboard_drift_total` 由 `serve` 按 `dashboard.refresh_interval`
+`certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total`、
+`certwarden_dashboard_drift_total`、`certwarden_agents_total` 和
+`certwarden_agent_last_seen_seconds` 由 `serve` 按 `dashboard.refresh_interval`
 （默认 60s）从 SQLite 刷新。看板 `status.json` 与这些 gauge 使用同一个
-`dashboard.Evaluate`，可直接对账；已吊销证书不进入到期序列。
+`dashboard.Evaluate`，可直接对账；已吊销证书不进入到期序列。agent 的最后上报时间取
+`last_seen_at` 与最近安装报告的较大值，缺失时回退到注册时间；已吊销 agent 计入
+`certwarden_agents_total{status="revoked"}`，但不进入 `certwarden_agent_last_seen_seconds`，
+因此 `CertwardenAgentStale` 不会对主动下线的节点误报。删除或吊销后的 agent 标签会随整族
+替换从 `/metrics` 消失。
 
 指标与告警的字段契约由测试锁定：
 
@@ -134,6 +139,9 @@ sum by (provider) (increase(certwarden_dns_present_total{result=~"error|failed"}
 
 # 分发 API 5xx
 sum by (code) (increase(certwarden_distribution_requests_total{code=~"5.."}[10m]))
+
+# agent 生命周期分布（revoked 不进入 stale 告警）
+sum by (status) (certwarden_agents_total)
 
 # 最久未上报的 agent
 topk(10, time() - certwarden_agent_last_seen_seconds)

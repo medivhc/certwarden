@@ -13,6 +13,7 @@ import (
 type fakeSource struct {
 	statusCounts map[string]int
 	certs        []*model.Certificate
+	agents       []*model.Agent
 	reports      []*model.AgentReport
 	err          error
 }
@@ -31,6 +32,13 @@ func (f *fakeSource) ListCertificateExpiry(context.Context) ([]*model.Certificat
 	return f.certs, nil
 }
 
+func (f *fakeSource) ListAgents(context.Context) ([]*model.Agent, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.agents, nil
+}
+
 func (f *fakeSource) ListReports(context.Context, string) ([]*model.AgentReport, error) {
 	if f.err != nil {
 		return nil, f.err
@@ -39,14 +47,21 @@ func (f *fakeSource) ListReports(context.Context, string) ([]*model.AgentReport,
 }
 
 type fakeMetrics struct {
-	totals   map[string]int
-	expiries map[string]float64
-	states   map[string]int
-	drift    int
+	totals      map[string]int
+	expiries    map[string]float64
+	states      map[string]int
+	agentTotals map[string]int
+	agentSeen   map[string]time.Time
+	drift       int
 }
 
 func newFakeMetrics() *fakeMetrics {
-	return &fakeMetrics{totals: map[string]int{}, states: map[string]int{}}
+	return &fakeMetrics{
+		totals:      map[string]int{},
+		states:      map[string]int{},
+		agentTotals: map[string]int{},
+		agentSeen:   map[string]time.Time{},
+	}
 }
 
 func (m *fakeMetrics) SetCertificateTotal(status string, total int) {
@@ -65,7 +80,19 @@ func (m *fakeMetrics) SetDashboardDrift(total int) {
 	m.drift = total
 }
 
+func (m *fakeMetrics) SetAgentTotal(status string, total int) {
+	m.agentTotals[status] = total
+}
+
+func (m *fakeMetrics) SetAgentLastSeenSeries(byAgent map[string]time.Time) {
+	m.agentSeen = byAgent
+}
+
 func fixture(now time.Time) *fakeSource {
+	seenA := now.Add(-5 * time.Minute)
+	seenReport := now.Add(-2 * time.Minute)
+	seenB := now.Add(-time.Hour)
+	revokedAt := now.Add(-30 * time.Minute)
 	return &fakeSource{
 		statusCounts: map[string]int{"active": 4, "revoked": 1, "expired": 0},
 		certs: []*model.Certificate{
@@ -75,9 +102,17 @@ func fixture(now time.Time) *fakeSource {
 			{ID: "cert_expired", PrimaryDomain: "expired.example.com", NotAfter: now.Add(-time.Hour), Status: model.CertificateActive, CurrentVersion: 1, FingerprintSHA256: "dd"},
 			{ID: "cert_revoked", PrimaryDomain: "revoked.example.com", NotAfter: now.Add(90 * 24 * time.Hour), Status: model.CertificateRevoked, CurrentVersion: 1, FingerprintSHA256: "ee"},
 		},
+		agents: []*model.Agent{
+			{ID: "agt_a", Name: "edge-a", Status: model.AgentActive, CreatedAt: now.Add(-24 * time.Hour), LastSeenAt: &seenA},
+			{ID: "agt_report", Name: "edge-report", Status: model.AgentActive, CreatedAt: now.Add(-2 * time.Hour)},
+			{ID: "agt_never", Name: "edge-never", Status: model.AgentActive, CreatedAt: now.Add(-20 * time.Minute)},
+			{ID: "agt_b", Name: "edge-b", Status: model.AgentRevoked, CreatedAt: now.Add(-48 * time.Hour), LastSeenAt: &seenB, RevokedAt: &revokedAt},
+			{ID: "agt_unnamed", Status: model.AgentActive, CreatedAt: now.Add(-10 * time.Minute)},
+		},
 		reports: []*model.AgentReport{
 			{AgentID: "agt_a", CertificateID: "cert_ok", Version: 2, FingerprintSHA256: "aa"},
 			{AgentID: "agt_a", CertificateID: "cert_crit", Version: 1, FingerprintSHA256: "stale"},
+			{AgentID: "agt_report", CertificateID: "cert_ok", Version: 2, FingerprintSHA256: "aa", LastSeenAt: seenReport},
 			{AgentID: "agt_b", CertificateID: "cert_revoked", Version: 1, FingerprintSHA256: "ee"},
 		},
 	}
@@ -121,6 +156,28 @@ func TestRefreshProjectsDashboardStateAndExpiry(t *testing.T) {
 	if got := metrics.expiries["expired.example.com"]; got >= 0 {
 		t.Fatalf("expired expiry seconds = %f, want negative", got)
 	}
+	if summary.Agents[string(model.AgentActive)] != 4 || summary.Agents[string(model.AgentRevoked)] != 1 {
+		t.Fatalf("agent status counts = %v, want active=4 revoked=1", summary.Agents)
+	}
+	if metrics.agentTotals[string(model.AgentActive)] != 4 || metrics.agentTotals[string(model.AgentRevoked)] != 1 {
+		t.Fatalf("agent gauges = %v", metrics.agentTotals)
+	}
+	if summary.AgentSeries != 4 || len(metrics.agentSeen) != 4 {
+		t.Fatalf("agent last-seen series = summary %d / metrics %d, want 4", summary.AgentSeries, len(metrics.agentSeen))
+	}
+	for label, want := range map[string]time.Time{
+		"edge-a":      now.Add(-5 * time.Minute),
+		"edge-report": now.Add(-2 * time.Minute),
+		"edge-never":  now.Add(-20 * time.Minute),
+		"agt_unnamed": now.Add(-10 * time.Minute),
+	} {
+		if got := metrics.agentSeen[label]; !got.Equal(want) {
+			t.Errorf("agent %q last seen = %v, want %v", label, got, want)
+		}
+	}
+	if _, ok := metrics.agentSeen["edge-b"]; ok {
+		t.Fatalf("revoked agent leaked into last-seen series: %v", metrics.agentSeen)
+	}
 }
 
 func TestRefreshReplacesStaleSeries(t *testing.T) {
@@ -147,6 +204,12 @@ func TestRefreshReplacesStaleSeries(t *testing.T) {
 		if total != 0 {
 			t.Errorf("state %s = %d, want zero", state, total)
 		}
+	}
+	if len(metrics.agentSeen) != 0 || summary.AgentSeries != 0 {
+		t.Fatalf("stale agent last-seen series survived: %v", metrics.agentSeen)
+	}
+	if metrics.agentTotals[string(model.AgentActive)] != 0 || metrics.agentTotals[string(model.AgentRevoked)] != 0 {
+		t.Fatalf("agent gauges after empty refresh = %v", metrics.agentTotals)
 	}
 }
 
@@ -199,7 +262,7 @@ func (d *dashboardSource) ListCertificateNames(context.Context, string) ([]strin
 }
 
 func (d *dashboardSource) ListAgents(context.Context) ([]*model.Agent, error) {
-	return nil, nil
+	return d.source.agents, nil
 }
 
 func (d *dashboardSource) ListRenewals(context.Context, string) ([]*model.Renewal, error) {

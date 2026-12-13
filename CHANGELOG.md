@@ -10,6 +10,16 @@
 
 ### Added
 
+- agent 生命周期遥测接线（p48-next）：`serve` 的 inventory 刷新现在同时从 SQLite 投影
+  agent 生命周期，新增 `certwarden_agents_total{status="active|revoked"}`，并把此前仅在
+  文档与规则中出现、生产路径未发出的 `certwarden_agent_last_seen_seconds{agent}` 真正接线。
+  最后上报时间取 agent `last_seen_at` 与最近一次安装报告时间的较大值，缺失时回退到注册
+  时间；已吊销 agent 只计入 `status="revoked"`，不进入 last-seen 序列，删除或吊销后的
+  标签随整族替换从 `/metrics` 消失，避免 `CertwardenAgentStale` 对主动下线的节点持续告警。
+  新增真实 SQLite 集成测试 `TestAgentTelemetryFollowsRevocation`，并同步更新
+  `deploy/prometheus/README.md`、`docs/MONITORING.md`、`docs/RUNBOOK.md` §4.1 与
+  `docs/DESIGN.md`；验收记录见
+  [`docs/acceptance/p48-next-agent-telemetry.md`](docs/acceptance/p48-next-agent-telemetry.md)。
 - OpenAPI 全量契约快照与备份损坏演练 cron 常态化（p47）：新增
   `TestOpenAPIContractSnapshot`，把 `docs/openapi.yaml` 规范化为带 SHA-256 的
   `internal/api/testdata/openapi.snapshot.json`；任何未显式更新的契约改动都会在

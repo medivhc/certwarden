@@ -25,6 +25,7 @@ import (
 	"github.com/medivhc/certwarden/internal/distribution"
 	"github.com/medivhc/certwarden/internal/health"
 	"github.com/medivhc/certwarden/internal/inventory"
+	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/internal/telemetry"
 )
@@ -281,6 +282,9 @@ func startCertificateInventory(ctx context.Context, st *store.SQLiteStore, metri
 			"expired", summary.States[dashboard.StateExpired],
 			"drift", summary.Drift,
 			"expiry_series", len(summary.Expiries),
+			"agents_active", summary.Agents[string(model.AgentActive)],
+			"agents_revoked", summary.Agents[string(model.AgentRevoked)],
+			"agent_series", summary.AgentSeries,
 			"interval", interval,
 		)
 	}
