@@ -462,6 +462,9 @@ warden-server audit \
 Admin socket 也提供同一份数据：`GET /v1/admin/audit?since=<RFC3339>&until=<RFC3339>&action=<A>&actor=<A>&target=<T>&limit=<N>`。
 请求头 `X-Admin-Actor` 会写入 actor（默认 `admin`），`X-Request-ID` 会随记录保存。
 
+产品验收用例矩阵、OpenAPI 一致性与残留风险见
+[`ACCEPTANCE-AUDIT.md`](ACCEPTANCE-AUDIT.md)。
+
 ### 10.1 告警生命周期（alerts）
 
 ```bash

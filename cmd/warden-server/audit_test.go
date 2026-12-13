@@ -71,6 +71,35 @@ func TestAuditCommandJSONAndFilters(t *testing.T) {
 	}
 }
 
+func TestAuditCommandJSONEmptyEntriesIsArray(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "certwarden.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	ui, out, _ := newTestUI()
+	if err := runAuditUI(ui, []string{"--data-dir", dir, "--since", "all", "--json"}); err != nil {
+		t.Fatalf("audit json: %v", err)
+	}
+	if strings.Contains(out.String(), `"entries": null`) {
+		t.Fatalf("empty audit report emitted null entries:\n%s", out.String())
+	}
+	var report auditReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v\n%s", err, out.String())
+	}
+	if report.Count != 0 || report.Entries == nil || len(report.Entries) != 0 {
+		t.Fatalf("empty report = %+v, want count=0 entries=[]", report)
+	}
+}
+
 func TestAuditCommandValidation(t *testing.T) {
 	dir := seedAuditDB(t)
 	ui, _, _ := newTestUI()
