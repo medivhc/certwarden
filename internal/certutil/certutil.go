@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,29 +25,19 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// Boundary limits applied to certificate requests and to material returned by
-// a CA. They are generous for real TLS certificates but stop degenerate input
-// (thousands of SANs, 60 KB labels, multi-decade validity) from reaching the
-// ACME client, the store, or disk.
 const (
-	// MaxNames is the largest number of DNS SANs accepted for one certificate.
-	MaxNames = 100
-	// MaxNameLength is the maximum length of a normalized DNS name, excluding
-	// the trailing root dot.
-	MaxNameLength = 253
-	// MaxLabelLength is the maximum length of one DNS label.
-	MaxLabelLength = 63
-	// MaxChainCertificates bounds the certificates accepted in one PEM chain.
-	MaxChainCertificates = 16
-	// MaxSerialBytes is the RFC 5280 limit for a certificate serial number.
-	MaxSerialBytes = 20
-	// MaxCertificateLifetime is the longest validity window accepted from a
-	// CA. Public TLS trust programs cap certificates well below this; the limit
-	// only rejects wildly out-of-range material from a broken or hostile CA.
-	MaxCertificateLifetime = 825 * 24 * time.Hour
-	// MaxPEMInputSize bounds each PEM input accepted by the parsers. Real
-	// certificate, chain, and key files are a few KiB.
+	// maxDNSNameLength is the maximum presentation length of a DNS name,
+	// excluding the optional trailing root dot (RFC 1035).
+	maxDNSNameLength = 253
+	// maxDNSLabelLength is the maximum length of a single DNS label.
+	maxDNSLabelLength = 63
+
+	// MaxPEMInputSize bounds every PEM blob accepted by the parsers. Real
+	// certificates, chains, and keys are a few KiB; a multi-megabyte blob is
+	// either a mistake or an attempt to exhaust memory.
 	MaxPEMInputSize = 4 << 20
+	// MaxChainCertificates bounds how many certificates a chain may contain.
+	MaxChainCertificates = 32
 )
 
 // ErrInvalid marks malformed DNS names or certificate material. Callers can
@@ -104,26 +95,20 @@ func NormalizeNames(names []string) ([]string, error) {
 		if name == "" {
 			return nil, invalidf("empty domain name")
 		}
+		// Reject obvious structural damage before IDNA conversion so the
+		// converter never sees a name with empty labels.
+		if strings.Contains(name, "..") || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
+			return nil, invalidf("invalid domain %q", raw)
+		}
 		if !IsASCII(name) {
 			ascii, err := idna.ToASCII(name)
 			if err != nil {
 				return nil, invalidf("invalid domain %q: %v", raw, err)
 			}
 			name = NormalizeName(ascii)
-			if name == "" {
-				return nil, invalidf("empty domain name")
-			}
-		}
-		// Validate after IDNA conversion: a Unicode input can map to an ASCII
-		// name with empty or over-long labels that the raw bytes would hide.
-		if err := validateNameSyntax(name); err != nil {
-			return nil, invalidf("invalid domain %q: %v", raw, err)
-		}
-		if err := validateDNSName(name); err != nil {
-			return nil, invalidf("invalid domain %q: %v", raw, err)
-		}
-		if err := ValidateName(name); err != nil {
-			return nil, invalidf("invalid domain %q: %v", raw, err)
+			// IDNA mapping can rewrite characters and change label lengths,
+			// so re-run the structural and wildcard checks on the ASCII form
+			// rather than trusting the pre-conversion input.
 		}
 		if err := validateDNSName(name); err != nil {
 			return nil, invalidf("invalid domain %q: %v", raw, err)
@@ -146,45 +131,50 @@ func NormalizeNames(names []string) ([]string, error) {
 	return out, nil
 }
 
-// validateDNSName enforces the wire-format limits and hostname alphabet that
-// ACME CAs apply. Without this check overlong names, control characters, or
-// underscores would reach the CA, logs, and persistent storage before being
-// rejected (or accepted by a more permissive private CA).
+// validateDNSName enforces the DNS presentation rules the ACME issuer and the
+// repository rely on for certificate DNS SANs: at most 253 bytes, labels of
+// 1-63 bytes, only lower-case letters, digits, and interior hyphens, and a
+// wildcard only as the entire left-most label. Names must already be
+// canonicalised (lower-case, no trailing dot) and ASCII.
 func validateDNSName(name string) error {
 	if len(name) > maxDNSNameLength {
-		return fmt.Errorf("name is %d bytes, limit is %d", len(name), maxDNSNameLength)
+		return invalidf("name longer than %d bytes", maxDNSNameLength)
 	}
-	host := name
-	if strings.HasPrefix(host, "*.") {
-		host = host[2:]
+	// An IP literal is not a DNS name. Accepting one here would later produce
+	// a DNS SAN that no client matches, and it invites confusion with the
+	// certificate's IP SANs.
+	if net.ParseIP(name) != nil {
+		return invalidf("IP address is not a DNS name")
 	}
-	if host == "" {
-		return errors.New("empty name")
-	}
-	for _, label := range strings.Split(host, ".") {
-		if err := validateDNSLabel(label); err != nil {
-			return err
+	labels := strings.Split(name, ".")
+	for i, label := range labels {
+		if label == "" {
+			return invalidf("empty label")
 		}
-	}
-	return nil
-}
-
-func validateDNSLabel(label string) error {
-	if len(label) == 0 {
-		return errors.New("empty label")
-	}
-	if len(label) > maxDNSLabelLength {
-		return fmt.Errorf("label is %d bytes, limit is %d", len(label), maxDNSLabelLength)
-	}
-	if label[0] == '-' || label[len(label)-1] == '-' {
-		return fmt.Errorf("label %q starts or ends with a hyphen", label)
-	}
-	for i := 0; i < len(label); i++ {
-		c := label[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+		if label == "*" {
+			// "*.com" is syntactically a wildcard although public CAs will
+			// refuse it; "*" alone and "*." are not.
+			if i != 0 || len(labels) < 2 {
+				return invalidf("misplaced wildcard")
+			}
 			continue
 		}
-		return fmt.Errorf("label %q contains invalid character %q", label, c)
+		if strings.Contains(label, "*") {
+			return invalidf("wildcard is only allowed as the left-most label")
+		}
+		if len(label) > maxDNSLabelLength {
+			return invalidf("label longer than %d bytes", maxDNSLabelLength)
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return invalidf("label starts or ends with a hyphen")
+		}
+		for j := 0; j < len(label); j++ {
+			c := label[j]
+			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
+				continue
+			}
+			return invalidf("illegal character %q", c)
+		}
 	}
 	return nil
 }
@@ -209,9 +199,11 @@ func ContainsName(names []string, want string) bool {
 	return false
 }
 
-// ParseLeaf decodes exactly one PEM CERTIFICATE block. Chains must be parsed
-// with ParseChain: accepting trailing data here would let malformed or
-// concatenated certificate files slip through issuance validation.
+// ParseLeaf decodes the first PEM block and parses it as an X.509 certificate.
+// Additional complete CERTIFICATE blocks are allowed (callers routinely pass a
+// fullchain), but truncated or non-certificate trailing data is rejected: a
+// silently dropped fragment would otherwise be persisted and served as if it
+// had been validated.
 func ParseLeaf(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) == 0 || len(certPEM) > MaxPEMInputSize {
 		return nil, invalidf("leaf PEM is empty or larger than %d bytes", MaxPEMInputSize)
@@ -227,15 +219,18 @@ func ParseLeaf(certPEM []byte) (*x509.Certificate, error) {
 	if err != nil {
 		return nil, invalidf("parse leaf: %v", err)
 	}
-	if len(certs) != 1 {
-		return nil, invalidf("leaf must contain exactly one certificate, got %d", len(certs))
+	if len(bytes.TrimSpace(rest)) > 0 {
+		if _, err := ParseChain(rest); err != nil {
+			return nil, invalidf("leaf has trailing data that is not a certificate chain: %v", err)
+		}
 	}
-	return certs[0], nil
+	return leaf, nil
 }
 
 // ParseChain decodes every CERTIFICATE block in chainPEM, ignoring other PEM
-// block types. Non-PEM trailing data and chains above MaxChainCertificates are
-// rejected.
+// block types. Trailing non-PEM bytes and unbounded chains are rejected so a
+// truncated or hostile response cannot be accepted or make the server allocate
+// without limit.
 func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
 	if len(chainPEM) > MaxPEMInputSize {
 		return nil, invalidf("chain PEM is larger than %d bytes", MaxPEMInputSize)
@@ -245,11 +240,17 @@ func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
 	for {
 		block, remaining := pem.Decode(rest)
 		if block == nil {
+			if len(bytes.TrimSpace(rest)) != 0 {
+				return nil, invalidf("chain contains trailing non-PEM data")
+			}
 			break
 		}
 		rest = remaining
 		if block.Type != "CERTIFICATE" {
 			continue
+		}
+		if len(certs) >= MaxChainCertificates {
+			return nil, invalidf("chain contains more than %d certificates", MaxChainCertificates)
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
@@ -504,8 +505,44 @@ type MatchOptions struct {
 	NormalizeLeafNames bool
 }
 
+// ValidateLeaf applies the structural checks shared by the ACME issuer and the
+// certificate repository. It rejects material this service never requests: a CA
+// certificate in the leaf slot, an empty validity window, or extended key usage
+// that cannot serve TLS.
+func ValidateLeaf(leaf *x509.Certificate) error {
+	if leaf == nil {
+		return invalidf("leaf certificate is nil")
+	}
+	if leaf.IsCA || leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
+		return invalidf("leaf certificate is a CA certificate")
+	}
+	if !leaf.NotAfter.After(leaf.NotBefore) {
+		return invalidf("certificate validity window is empty (%s .. %s)", leaf.NotBefore.UTC(), leaf.NotAfter.UTC())
+	}
+	if len(leaf.ExtKeyUsage) > 0 {
+		// An absent EKU means "any usage"; a present one must include server
+		// auth, otherwise the certificate cannot be deployed for TLS.
+		if !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) &&
+			!slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
+			return invalidf("certificate extended key usage does not allow server authentication")
+		}
+	}
+	return nil
+}
+
 // MatchNames verifies that the leaf SANs match the requested names exactly.
+// Only DNS SANs are considered: any IP, email, or URI SAN is unrequested and
+// rejected, as is a DNS SAN duplicated in the certificate. The comparison is
+// element-wise after sorting rather than a joined string, so names containing a
+// separator byte cannot collide with a different set of names.
 func MatchNames(leaf *x509.Certificate, requested []string, opts MatchOptions) error {
+	if leaf == nil {
+		return invalidf("leaf certificate is nil")
+	}
+	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 {
+		return invalidf("certificate contains unrequested SAN types (IP=%d, email=%d, URI=%d)",
+			len(leaf.IPAddresses), len(leaf.EmailAddresses), len(leaf.URIs))
+	}
 	want := append([]string(nil), requested...)
 	got := append([]string(nil), leaf.DNSNames...)
 	if len(want) == 0 && opts.UseCommonName && leaf.Subject.CommonName != "" {
@@ -516,10 +553,22 @@ func MatchNames(leaf *x509.Certificate, requested []string, opts MatchOptions) e
 			got[i] = NormalizeName(got[i])
 		}
 	}
+	seen := make(map[string]struct{}, len(got))
+	for _, name := range got {
+		if _, ok := seen[name]; ok {
+			return invalidf("certificate contains duplicate SAN %q", name)
+		}
+		seen[name] = struct{}{}
+	}
 	sort.Strings(want)
 	sort.Strings(got)
-	if !equalNames(want, got) {
+	if len(want) != len(got) {
 		return invalidf("SAN mismatch: requested %v, got %v", want, got)
+	}
+	for i := range want {
+		if want[i] != got[i] {
+			return invalidf("SAN mismatch: requested %v, got %v", want, got)
+		}
 	}
 	return nil
 }

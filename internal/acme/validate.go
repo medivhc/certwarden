@@ -63,6 +63,9 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err := matchPrivateKey(privateKey, leaf); err != nil {
 		return nil, err
 	}
+	if err := invalidCert(certutil.ValidateLeaf(leaf)); err != nil {
+		return nil, err
+	}
 	if err := matchNames(leaf, requested); err != nil {
 		return nil, err
 	}

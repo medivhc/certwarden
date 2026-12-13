@@ -476,19 +476,24 @@ func newOrderID() string {
 // certificate repository would later reject: doing so burns ACME rate limits
 // and retry attempts on input that can never succeed.
 func normalizeNames(names []string) ([]string, error) {
-	// Preserve the historical behaviour of skipping blank entries, but route
-	// the remaining names through the shared validator so an order cannot be
-	// queued with a name the issuer or repository would reject later.
-	cleaned := make([]string, 0, len(names))
+	// Drop blank entries first: a request that is only whitespace is reported as
+	// "at least one domain is required" rather than as an empty name.
+	filtered := make([]string, 0, len(names))
 	for _, name := range names {
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		cleaned = append(cleaned, name)
+		filtered = append(filtered, name)
 	}
-	out, err := certutil.NormalizeNames(cleaned)
+	if len(filtered) == 0 {
+		return nil, fmt.Errorf("%w: at least one domain is required", ErrInvalidOrder)
+	}
+	// Reuse the shared certificate-name validation. Orders are the entry point
+	// for operator-supplied names, so they must be rejected here rather than
+	// failing later at the ACME server or, worse, being stored as-is.
+	out, err := certutil.NormalizeNames(filtered)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidOrder, err)
+		return nil, fmt.Errorf("%w: %v", ErrInvalidOrder, err)
 	}
 	return out, nil
 }

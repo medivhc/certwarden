@@ -615,6 +615,9 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchPrivateKey(key, leaf); err != nil {
 		return nil, nil, err
 	}
+	if err := certutil.ValidateLeaf(leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
+	}
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
@@ -624,6 +627,7 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	chainPEM := result.ChainPEM
 	var chainCerts []*x509.Certificate
 	if len(chainPEM) > 0 {
+		var err error
 		chainCerts, err = parseChain(chainPEM)
 		if err != nil {
 			return nil, nil, err
@@ -646,8 +650,22 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
 		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
-	} else if err := validateFullchain(leaf, chainCerts, fullchain); err != nil {
-		return nil, nil, err
+	} else {
+		// The fullchain is stored and served to agents verbatim. It must carry
+		// exactly the leaf and chain validated above; otherwise an issuer
+		// result could smuggle a different certificate into deployment.
+		fullchainCerts, err := parseChain(fullchain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
+		}
+		if len(fullchainCerts) != 1+len(chainCerts) || !bytes.Equal(fullchainCerts[0].Raw, leaf.Raw) {
+			return nil, nil, errors.New("certrepo: fullchain does not match the validated leaf and chain")
+		}
+		for i, cert := range chainCerts {
+			if !bytes.Equal(fullchainCerts[i+1].Raw, cert.Raw) {
+				return nil, nil, fmt.Errorf("certrepo: fullchain entry %d does not match chain.pem", i+1)
+			}
+		}
 	}
 	return leaf, fullchain, nil
 }
