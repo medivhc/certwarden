@@ -95,10 +95,6 @@ type checkOptions struct {
 	Now             func() time.Time
 }
 
-func runCheck(args []string) error {
-	return runCheckUI(defaultUI(), args)
-}
-
 func runCheckUI(ui *cliui.UI, args []string) error {
 	fs := newFlagSet(ui, "check")
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")

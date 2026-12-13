@@ -21,8 +21,8 @@
 ### 1.1 1.0 正式发布
 
 - `VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md` 已按 `v1.0.0` 对齐；`go test ./deploy/tests` 会锁定版本/发布段一致。
-- 1.0 发布必须通过 `deploy/pre-release-check.sh`、`make alert-lifecycle-e2e`、
-  `make docs-consistency`、`make e2e-acceptance`、`make post-install-acceptance`、
+- 1.0 发布必须通过 `deploy/pre-release-check.sh`、`make lint`、`make security-scan`、
+  `make alert-lifecycle-e2e`、`make docs-consistency`、`make e2e-acceptance`、`make post-install-acceptance`、
   `make rotation-drill`、`make monitoring-integration`、`make verify-deployment`、
   `make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
 - 发布包、`SHA256SUMS`、`MANIFEST.json`、release notes 与验收报告应一起归档。
@@ -38,6 +38,8 @@
 ```bash
 deploy/pre-release-check.sh
 make check
+make lint
+make security-scan
 make alert-lifecycle-e2e
 make docs-consistency
 make e2e-acceptance
@@ -348,6 +350,8 @@ curl -fsS https://warden.example.com/healthz
 ```bash
 deploy/pre-release-check.sh  # 元数据 + 脚本 + 版本化构建 + gofmt/vet/test
 make check                   # gofmt + vet + go test（含发布契约测试）
+make lint                    # staticcheck（固定版本，安装到 bin/tools）
+make security-scan           # gosec + govulncheck（固定版本，必须零告警）
 make cli-ux-smoke            # CLI 帮助、建议、错误提示、退出码、颜色与 JSON 输出
 make alert-scenarios         # alert-test 全部场景 + 并发风暴 + 不可达 webhook
 make alert-selftest          # 三级告警矩阵、payload 与指标契约
@@ -359,7 +363,7 @@ make recovery-drill          # 一条命令重演备份 -> 恢复 -> 校验
 make rotation-drill          # 并发证书轮换演练 + JSON/Markdown 报告
 make monitoring-integration  # Prometheus/Alertmanager 配置 + 真实告警投递
 make verify-deployment       # 安装 -> serve -> 指标 -> agent -> 告警 + 报告
-make ga-acceptance           # GA 门禁：告警生命周期 + 文档一致性 + rotation + monitoring + deployment
+make ga-acceptance           # GA 门禁：lint + security + 告警生命周期 + 文档 + rotation + monitoring + deployment
 make p8-acceptance           # P8 验收：版本/演练/告警/发布包/staging 安装
 make e2e-acceptance          # P10 一键端到端验收 + JSON/Markdown 报告
 make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> 恢复 + 报告
@@ -426,6 +430,7 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `VERSION` 与 `CHANGELOG.md` 的版本段一致，CHANGELOG 已写清本次变更；
 - [ ] `deploy/pre-release-check.sh` 通过（版本、资产、脚本、构建、gofmt/vet/test）；
 - [ ] `make check` 与 `make cli-ux-smoke` 通过（含 CLI 帮助、错误提示与 JSON 输出检查）；
+- [ ] `make lint` 与 `make security-scan` 通过（staticcheck、gosec、govulncheck 零告警）；
 - [ ] `make alert-scenarios`、`make alert-selftest` 通过；
 - [ ] `make alert-lifecycle-e2e` 与 `make docs-consistency` 通过，验收记录写入
       [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)；

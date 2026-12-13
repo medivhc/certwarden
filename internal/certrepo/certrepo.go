@@ -517,6 +517,7 @@ func ensureDir(path string) (bool, error) {
 }
 
 func writeFileSync(path string, data []byte, mode os.FileMode) error {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return fmt.Errorf("certrepo: create %s: %w", filepath.Base(path), err)

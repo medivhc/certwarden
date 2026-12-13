@@ -131,6 +131,7 @@ func Extract(ctx context.Context, archivePath, dest string, opts ExtractOptions)
 		}
 	}
 
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return nil, fmt.Errorf("recovery: open archive: %w", err)
@@ -179,7 +180,7 @@ func Extract(ctx context.Context, archivePath, dest string, opts ExtractOptions)
 				return nil, fmt.Errorf("recovery: create directory %s: %w", name, err)
 			}
 			continue
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 		default:
 			return nil, fmt.Errorf("recovery: unsupported archive entry %q (type %d)", name, hdr.Typeflag)
 		}
@@ -199,6 +200,7 @@ func Extract(ctx context.Context, archivePath, dest string, opts ExtractOptions)
 		if err := rejectSymlinkPath(dest, target); err != nil {
 			return nil, err
 		}
+		// #nosec G304 -- path is an operator-configured or server-managed location
 		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			return nil, fmt.Errorf("recovery: create %s: %w", name, err)
@@ -378,6 +380,7 @@ func rejectSymlinkPath(root, target string) error {
 }
 
 func readManifest(dir string) (*backup.Manifest, error) {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
 		return nil, fmt.Errorf("recovery: read manifest: %w", err)
@@ -424,6 +427,7 @@ func verifyExtracted(dir string, manifest *backup.Manifest, extracted map[string
 }
 
 func fileSHA256(path string) (string, error) {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -472,6 +476,7 @@ func rewritePaths(ctx context.Context, dbPath, oldRoot, newRoot string) error {
 }
 
 func rewriteColumn(ctx context.Context, tx *sql.Tx, table, key, column, oldRoot, newRoot string) error {
+	// #nosec G202 -- fragment is built from internal constants and values are bound
 	rows, err := tx.QueryContext(ctx, `SELECT `+key+`, `+column+` FROM `+table)
 	if err != nil {
 		return fmt.Errorf("recovery: read %s.%s: %w", table, column, err)
@@ -499,6 +504,7 @@ func rewriteColumn(ctx context.Context, tx *sql.Tx, table, key, column, oldRoot,
 		return fmt.Errorf("recovery: close %s.%s: %w", table, column, err)
 	}
 	for _, update := range updates {
+		// #nosec G202 -- fragment is built from internal constants and values are bound
 		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET `+column+` = ? WHERE `+key+` = ?`, update.value, update.key); err != nil {
 			return fmt.Errorf("recovery: rewrite %s.%s: %w", table, column, err)
 		}
@@ -711,6 +717,7 @@ func checkCertificate(ctx context.Context, st store.Store, dataDir string, cert 
 	fullchainPath := dataFile(dataDir, version.FullchainPEMPath, filepath.Join(versionDir, "fullchain.pem"))
 	keyPath := dataFile(dataDir, version.PrivKeyEncPath, filepath.Join(versionDir, "privkey.pem.enc"))
 
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
 		result.fail("read certificate: %v", err)
@@ -772,6 +779,7 @@ func checkCertificate(ctx context.Context, st store.Store, dataDir string, cert 
 			result.warn("private key check skipped: master key not supplied")
 		}
 	} else {
+		// #nosec G304 -- path is an operator-configured or server-managed location
 		envelope, err := os.ReadFile(keyPath)
 		if err != nil {
 			result.fail("read encrypted private key: %v", err)
@@ -790,6 +798,7 @@ func checkCertificate(ctx context.Context, st store.Store, dataDir string, cert 
 		}
 	}
 
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	fullchainPEM, err := os.ReadFile(fullchainPath)
 	if err != nil {
 		result.fail("read fullchain: %v", err)
@@ -800,6 +809,7 @@ func checkCertificate(ctx context.Context, st store.Store, dataDir string, cert 
 		} else if err := verifyChain(leaf, chain); err != nil {
 			result.fail("%v", err)
 		}
+		// #nosec G304 -- path is an operator-configured or server-managed location
 		chainPEM, err := os.ReadFile(chainPath)
 		if err != nil {
 			result.fail("read chain: %v", err)

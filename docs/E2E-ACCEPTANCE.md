@@ -126,6 +126,8 @@ JSON 结构：
 | 命令 | 侧重点 |
 |---|---|
 | `make e2e-acceptance` | 一条命令跑通安装到恢复的完整生命周期，并产出报告 |
+| `make lint` | staticcheck 静态分析（固定版本，零告警） |
+| `make security-scan` | gosec 代码安全扫描 + govulncheck 依赖/标准库漏洞扫描（零告警） |
 | `make alert-lifecycle-e2e` | 告警生命周期：真实 SQLite + HTTP webhook 下的 ack/静默/升级/恢复/重复 |
 | `make docs-consistency` | OpenAPI 路由/响应契约与 CLI/发布清单/告警文档一致性 |
 | `make post-install-acceptance` | 从发布包安装到隔离目录，再对安装后的二进制跑签发 → 续期 → 恢复冒烟 |
@@ -137,4 +139,5 @@ JSON 结构：
 
 发布前建议全部执行，并按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 记录证据。
 GA 候选（p33-ga-rc）的告警生命周期与 OpenAPI/文档一致性复核结果见
-[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)。
+[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)；post-GA 的 lint/安全扫描收尾见
+[`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)。

@@ -76,6 +76,7 @@ func (s *SQLiteStore) ListAudit(ctx context.Context, filter AuditFilter) ([]*mod
 		args = append(args, filter.Target)
 	}
 	if len(conditions) > 0 {
+		// #nosec G202 -- fragment is built from internal constants and values are bound
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 	query += " ORDER BY at DESC, id DESC LIMIT ?"

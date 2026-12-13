@@ -40,7 +40,8 @@ func TestLegoDNSProviderPresentAndCleanUp(t *testing.T) {
 	const domain = "example.com"
 	const token = "token"
 	const keyAuth = "key-auth"
-	fqdn, value := dns01.GetRecord(domain, keyAuth)
+	info := dns01.GetChallengeInfo(domain, keyAuth)
+	fqdn, value := info.FQDN, info.Value
 
 	if err := provider.Present(domain, token, keyAuth); err != nil {
 		t.Fatalf("Present: %v", err)

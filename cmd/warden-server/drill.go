@@ -13,10 +13,6 @@ import (
 // runDrill exercises install-adjacent lifecycle code: issue, renew, backup,
 // restore, and verify. It uses an ephemeral local CA and an isolated work
 // directory; it never contacts a public ACME CA or the live data directory.
-func runDrill(args []string) error {
-	return runDrillUI(defaultUI(), args)
-}
-
 func runDrillUI(ui *cliui.UI, args []string) error {
 	fs := newFlagSet(ui, "drill")
 	workDir := fs.String("work-dir", "", "directory for drill data, backup, and restored state (default: temporary)")

@@ -239,6 +239,7 @@ func (r *failoverRunner) run(
 			if !retryable || n >= r.policy.MaxAttempts {
 				break
 			}
+			// #nosec G404 -- randomness is used only for retry and sync jitter
 			if err := r.sleep(ctx, r.policy.delay(n, rand.Float64())); err != nil {
 				r.breaker.release(ca.Name)
 				return nil, ca, err
@@ -303,10 +304,7 @@ func isRetryable(err error) bool {
 		return problem.HTTPStatus >= 500
 	}
 	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-	return false
+	return errors.As(err, &netErr)
 }
 
 // canFallback reports whether switching to another CA could help. Bad

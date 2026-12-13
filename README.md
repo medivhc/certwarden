@@ -23,13 +23,15 @@
 
 ## 技术选型（W-01 复核）
 
-- Go 1.25（`go.mod` 为 `go 1.25.0`，`toolchain go1.25.5`）；ACME 使用 lego v4
+- Go 1.26（`go.mod` 为 `go 1.26.0`，`toolchain go1.26.12`）；ACME 使用 lego v4
 - 存储：SQLite + 文件系统；分发走 HTTPS + nexus 网络
 
 ## 构建与部署
 
 ```bash
 make check          # gofmt + vet + go test
+make lint           # staticcheck 静态分析（固定版本）
+make security-scan  # gosec + govulncheck（固定版本）
 make pre-release-check # 发布前自检：版本/CHANGELOG/资产/脚本/构建/测试
 make cli-ux-smoke   # CLI 帮助、错误提示、退出码、颜色与 JSON 输出
 make build          # bin/warden-server、bin/warden-agent
@@ -47,7 +49,7 @@ make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> �
 make rotation-drill       # 并发证书轮换演练（workers x renewals）+ JSON/Markdown 报告
 make monitoring-integration # Prometheus/Alertmanager 配置契约 + 真实告警投递
 make verify-deployment    # 部署一键验证：安装 -> serve -> 指标 -> agent -> 告警
-make ga-acceptance        # GA 门禁：alert-lifecycle-e2e + docs-consistency + rotation + monitoring + deployment
+make ga-acceptance        # GA 门禁：lint + security + alert-lifecycle-e2e + docs + rotation + monitoring + deployment
 
 # 基准（不进 CI；在空闲机器上比较中位数，参数见 docs/benchmarks.md）
 make bench             # 控制面：Store 扫描/落盘/并发续期/调度 Tick

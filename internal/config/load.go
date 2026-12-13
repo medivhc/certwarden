@@ -53,6 +53,7 @@ func LoadAgent(path string) (*AgentConfig, error) {
 }
 
 func decodeYAML(path string, out any) error {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("config: %s: %w", path, err)

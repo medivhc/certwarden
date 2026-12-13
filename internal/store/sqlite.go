@@ -733,6 +733,7 @@ func (s *SQLiteStore) FindCertificatesForName(ctx context.Context, name string) 
 	for _, c := range candidates {
 		args = append(args, c)
 	}
+	// #nosec G202 -- fragment is built from internal constants and values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT `+certificateColumns+`
 		FROM certificates c
 		JOIN certificate_names n ON n.certificate_id = c.id

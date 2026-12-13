@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-alerts bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-alerts bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -36,6 +36,38 @@ fmt-check:
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 check: fmt-check vet test
+
+# Pinned static-analysis and security tooling. Tools are installed into the
+# git-ignored bin/tools directory so local runs and CI use identical versions.
+STATICCHECK_VERSION ?= v0.8.2
+GOSEC_VERSION ?= v2.30.0
+GOVULNCHECK_VERSION ?= v1.11.0
+TOOLS_BIN ?= $(CURDIR)/bin/tools
+
+tools: $(TOOLS_BIN)/staticcheck $(TOOLS_BIN)/gosec $(TOOLS_BIN)/govulncheck
+
+$(TOOLS_BIN)/staticcheck:
+	@mkdir -p $(TOOLS_BIN)
+	GOBIN=$(TOOLS_BIN) $(GO) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+
+$(TOOLS_BIN)/gosec:
+	@mkdir -p $(TOOLS_BIN)
+	GOBIN=$(TOOLS_BIN) $(GO) install github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION)
+
+$(TOOLS_BIN)/govulncheck:
+	@mkdir -p $(TOOLS_BIN)
+	GOBIN=$(TOOLS_BIN) $(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+# Static analysis. Suppressions in the tree must carry both a rule ID and a
+# justification (enforced by the security target below).
+lint: $(TOOLS_BIN)/staticcheck
+	$(TOOLS_BIN)/staticcheck ./...
+
+# gosec covers code-level security findings; govulncheck covers known
+# vulnerabilities in the standard library and module graph. Both must be clean.
+security-scan: $(TOOLS_BIN)/gosec $(TOOLS_BIN)/govulncheck
+	$(TOOLS_BIN)/gosec -quiet -nosec-require-justification -nosec-require-rules ./...
+	$(TOOLS_BIN)/govulncheck ./...
 
 # Fast local release gate: VERSION/CHANGELOG, required assets, shell scripts,
 # worktree hygiene, tracked secrets, versioned builds, and the Go test suite.
@@ -234,7 +266,7 @@ docker:
 clean:
 	rm -rf $(BIN_DIR)
 
-ga-acceptance: alert-lifecycle-e2e docs-consistency rotation-drill monitoring-integration verify-deployment
+ga-acceptance: lint security-scan alert-lifecycle-e2e docs-consistency rotation-drill monitoring-integration verify-deployment
 
 monitoring-integration:
 	@GO="$(GO)" bash deploy/tests/monitoring-integration.sh $(MONITORING_INTEGRATION_FLAGS)

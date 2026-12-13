@@ -87,6 +87,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			wait = failureDelay(failures, interval)
 		}
 		if jitter > 0 {
+			// #nosec G404 -- randomness is used only for retry and sync jitter
 			wait += time.Duration(rand.Int63n(int64(jitter)))
 		}
 		timer := time.NewTimer(wait)

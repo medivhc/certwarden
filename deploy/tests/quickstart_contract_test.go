@@ -94,11 +94,19 @@ func buildCLI(t *testing.T) (server, agent string) {
 	t.Helper()
 	goTool, err := exec.LookPath("go")
 	if err != nil {
-		candidate := filepath.Join(runtime.GOROOT(), "bin", "go")
-		if _, statErr := os.Stat(candidate); statErr != nil {
-			t.Fatalf("find go tool: %v", err)
+		// Fall back to an explicitly configured GOROOT. Do not derive it from
+		// runtime.GOROOT: that path is not meaningful when the test binary is
+		// copied to another machine.
+		if root := os.Getenv("GOROOT"); root != "" {
+			candidate := filepath.Join(root, "bin", "go")
+			if _, statErr := os.Stat(candidate); statErr == nil {
+				goTool = candidate
+				err = nil
+			}
 		}
-		goTool = candidate
+	}
+	if err != nil {
+		t.Fatalf("find go tool: %v", err)
 	}
 	dir := t.TempDir()
 	outputs := make(map[string]string, 2)

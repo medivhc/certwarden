@@ -311,6 +311,7 @@ func certificatePEMLoader(repo *certrepo.Service) func(context.Context, string) 
 		if version == nil || version.CertPEMPath == "" {
 			return nil, fmt.Errorf("serve: certificate %s has no leaf PEM", certID)
 		}
+		// #nosec G703 -- path is operator-configured or read from the server database
 		return os.ReadFile(version.CertPEMPath)
 	}
 }

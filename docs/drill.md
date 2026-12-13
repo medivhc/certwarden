@@ -186,7 +186,7 @@ artifact 上传；本地复跑时建议显式传 `--report-dir`，避免混入�
 | 现象 | 先查 | 处理 |
 |---|---|---|
 | `rotation-drill: FAILED` | `rotation-report.md` 的 worker 行 | 按 `detail` 定位；加 `--keep` 保留产物 |
-| `build warden-server` 失败 | Go 版本、`VERSION` | 使用 Go 1.25.x；确认仓库根目录 `VERSION` 可读 |
+| `build warden-server` 失败 | Go 版本、`VERSION` | 使用 Go 1.26.x；确认仓库根目录 `VERSION` 可读 |
 | `renewals=0, want N` | worker 的 `report.err` | 确认 `--renewals` 传给了 drill，且未被环境变量覆盖 |
 | `NotAfter did not move forward` | 本地 CA/时钟 | 检查系统时间；不要手工修改证书文件 |
 | `plaintext privkey.pem written` | certrepo 写入路径 | 立即停止发布，按安全问题处理；这是代码回归 |

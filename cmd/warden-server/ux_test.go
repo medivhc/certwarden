@@ -263,12 +263,12 @@ func TestDryRunJSONIsCleanAndValid(t *testing.T) {
 }
 
 func TestReportErrorCodesAndHints(t *testing.T) {
-	ui, _, errOut := newTestUI()
+	ui, _, _ := newTestUI()
 	if code := reportError(ui, flag.ErrHelp); code != 0 {
 		t.Fatalf("reportError(flag.ErrHelp) = %d, want 0", code)
 	}
 
-	ui, _, errOut = newTestUI()
+	ui, _, errOut := newTestUI()
 	if code := reportError(ui, usageErr("bad flag")); code != 2 {
 		t.Fatalf("reportError(usage) = %d, want 2", code)
 	}

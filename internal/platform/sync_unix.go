@@ -12,6 +12,7 @@ import (
 // SyncDir fsyncs a directory so renames survive a crash. Unix filesystems
 // support directory fsync; Windows does not expose an equivalent handle.
 func SyncDir(path string) error {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	dir, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open directory %s: %w", path, err)

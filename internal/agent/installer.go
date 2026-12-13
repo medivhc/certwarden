@@ -342,6 +342,7 @@ func writeSynced(path string, data []byte, mode os.FileMode) error {
 	// Open for read-write: FlushFileBuffers on Windows fails with access
 	// denied when the handle is read-only. The file was just written by this
 	// process, so write access is available on every supported platform.
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("agent: open %s: %w", path, err)

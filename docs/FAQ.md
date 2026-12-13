@@ -125,7 +125,7 @@ p20 基准建议 50k 活跃证书以内保持单实例；50k 起进入容量观�
 
 | 现象 | 可能原因 | 先查什么 | 处理 |
 |---|---|---|---|
-| `make build` 报 `go: command not found` | Go 未安装或不在 `PATH` | `go version`、`echo $PATH` | 安装 Go 1.25.x 或 `export PATH=/usr/local/go/bin:$PATH` |
+| `make build` 报 `go: command not found` | Go 未安装或不在 `PATH` | `go version`、`echo $PATH` | 安装 Go 1.26.x 或 `export PATH=/usr/local/go/bin:$PATH` |
 | `make build` 报模块下载失败 | 无网络/代理/ GOPROXY 配置 | `go env GOPROXY` | 配置可用代理或在有缓存的机器构建；CI 使用 setup-go |
 | `serve: listen tcp 127.0.0.1:18443: bind: address already in use` | 端口被其他进程占用 | `ss -ltnp \| grep 18443` | 停掉旧进程，或改 `listen`/`server_url` 端口 |
 | `curl: (7) Couldn't connect to server`（Unix socket） | `serve` 未启动或 socket 路径不一致 | `ls -l /tmp/cw-quick/admin.sock`、`tail -n 50 /tmp/cw-quick/serve.log` | 按配置路径启动 `serve`；不要手工创建 socket 文件 |

@@ -82,6 +82,7 @@ func LoadRulesFile(path string) ([]Rule, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("alerts: rules file path is required")
 	}
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("alerts: read rules file: %w", err)
