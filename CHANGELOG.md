@@ -30,6 +30,8 @@
   agent `grants`、order `names`、certificate/bundle `names` 空结果统一返回 `[]` 而非 `null`，
   并补充 `AgentReport.reload_status` 枚举；新增契约测试与
   [`docs/acceptance/p37-ga-polish.md`](docs/acceptance/p37-ga-polish.md) 验收记录。
+  本轮 GA 门禁复检覆盖 `go build`/`go vet`/`go test` 与 `make alert-lifecycle-e2e`，
+  结果见同一验收报告。
 - post-GA 安全与 lint 收尾（p36）：新增 `make lint`（staticcheck v0.8.2）与
   `make security-scan`（gosec v2.30.0 + govulncheck v1.11.0），两者与告警生命周期、
   文档一致性一起并入 `make ga-acceptance` 和 CI。修复 staticcheck 发现的未使用包装函数、
@@ -128,6 +130,11 @@
   500 并发 create/ack/silence 的 p50 中位为 153/186/58 ms、吞吐 2.35k/1.98k/4.97k ops/s，
   与 P33 基线的差异落在共享盘噪声与改善之间，尾部仍有 1.8–3.9 s p95 尖峰；对比与
   口径见 [`docs/benchmarks.md`](docs/benchmarks.md) 的 P36 段。
+- p38 告警生命周期基准复跑：在 `origin/main` @ `2b44807` 以 `-count=5` 复跑 50/500
+  并发，50 并发 p50 为 0.85–5.44 ms、500 并发 p50 为 58.6–193.1 ms；与 P36 相比
+  所有子项的 p50/吞吐中位均未出现 >10% 回归，500 并发吞吐为 1.8k–4.8k ops/s，
+  尾部仍由共享盘 fsync 停顿主导。对比、tmpfs 控制组与受争用轮次的判读见
+  [`docs/benchmarks.md`](docs/benchmarks.md) 的 P38 段。
 - 演练常态化：新增 `deploy/ops-drill.sh` 与 `make ops-drill`，一条命令串起告警/轮换链路
   证据（`drill.result` 失败/成功、`alert-test` 全 preset 与 12 条并发风暴）、并行轮换风暴
   和 `BenchmarkRotationStorm` smoke，默认产出 `dist/ops-drill-<UTC>/` JSON/Markdown 报告；
