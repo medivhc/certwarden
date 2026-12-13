@@ -110,6 +110,7 @@ func TestBenchmarkDocNamesExistInSource(t *testing.T) {
 	for _, name := range []string{
 		"internal/store/benchmark_test.go",
 		"internal/store/alert_lifecycle_benchmark_test.go",
+		"internal/store/alert_reconcile_benchmark_test.go",
 		"internal/certrepo/benchmark_test.go",
 		"internal/certrepo/validation_benchmark_test.go",
 		"internal/renewal/benchmark_test.go",
