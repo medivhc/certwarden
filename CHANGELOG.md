@@ -98,6 +98,10 @@
   新增 `make bench-alerts` 并写入 [`docs/benchmarks.md`](docs/benchmarks.md) 的 P33 段；
   50 并发 p50 为 2.9–6.9 ms，500 并发吞吐稳定在 1.7k–3.7k ops/s，尾部由共享盘
   WAL 停顿主导。这是该 API 的首个基线。
+- p36 告警生命周期基准复跑：在 `origin/main` @ `a3ce9f1` 以同口径复跑 50/500 并发，
+  500 并发 create/ack/silence 的 p50 中位为 153/186/58 ms、吞吐 2.35k/1.98k/4.97k ops/s，
+  与 P33 基线的差异落在共享盘噪声与改善之间，尾部仍有 1.8–3.9 s p95 尖峰；对比与
+  口径见 [`docs/benchmarks.md`](docs/benchmarks.md) 的 P36 段。
 - 演练常态化：新增 `deploy/ops-drill.sh` 与 `make ops-drill`，一条命令串起告警/轮换链路
   证据（`drill.result` 失败/成功、`alert-test` 全 preset 与 12 条并发风暴）、并行轮换风暴
   和 `BenchmarkRotationStorm` smoke，默认产出 `dist/ops-drill-<UTC>/` JSON/Markdown 报告；
