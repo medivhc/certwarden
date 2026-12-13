@@ -10,14 +10,6 @@
 
 ### Added
 
-- 发布审计与备份损坏演练（p43）：复核 p40–p42 合入的 CHANGELOG、验收记录与文档入口，
-  补齐 p41/p42 的验收报告链接；新增 `scripts/drill-backup-corruption.sh`
-  （`make backup-corruption-drill`）与
-  [`docs/runbook-backup-corruption.md`](docs/runbook-backup-corruption.md)，在隔离目录验证
-  截断、位翻转、解压超限归档被 `restore-drill`/`restore --force` 拒绝、现有
-  `certwarden.db` 校验和不变，完好备份仍可恢复并保留 `.pre-restore-*`；RUNBOOK §6.8、
-  `docs/drill.md`、Makefile 与契约测试同步。验收记录见
-  [`docs/acceptance/p43-release-audit.md`](docs/acceptance/p43-release-audit.md)。
 - 看板与 telemetry 对账（p42）：新增 `internal/inventory`，由 `serve` 按
   `dashboard.refresh_interval` 从 SQLite 投影证书到期、派生状态与 agent 漂移；
   `certwarden_certificate_expiry_seconds` 现在由生产 `serve` 逐证书刷新（已吊销证书不产生
@@ -26,7 +18,6 @@
   `dashboard.Evaluate`/`dashboard.thresholds`，可直接对账；删除的证书会随整族替换从
   `/metrics` 消失。`docs/RUNBOOK.md` 新增 §3.1 每周生命周期演练与 §4.1 看板/telemetry
   对账，`docs/MONITORING.md`、`deploy/prometheus/README.md`、`docs/DEPLOY.md` §6.3 同步。
-  验收记录见 [`docs/acceptance/p42-ops-iter.md`](docs/acceptance/p42-ops-iter.md)。
 - 到期看板接线（p41）：`internal/dashboard` 完成 SQLite → `protocol.Snapshot` 构建、内嵌
   `index.html`/`styles.css`/`app.js` 渲染与原子发布；新增 `warden-server dashboard --out DIR
   [--json] [--warning/--critical]`，`serve` 在 `dashboard.enabled: true` 时按
