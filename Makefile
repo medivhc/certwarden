@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-alerts bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill server test verify-deployment vet
+.PHONY: agent alert-lifecycle-e2e alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker docs-consistency e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill server test verify-deployment vet
 
 all: check build
 
