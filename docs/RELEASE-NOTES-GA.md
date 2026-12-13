@@ -46,6 +46,11 @@
    ```
 
    并按 §6 跑一遍发布门禁。
+6. **构建工具链**：源码构建与发布要求 Go 1.26+（`go.mod` 使用 `go 1.26.0` /
+   `toolchain go1.26.12`）。发布门禁新增 `make lint` 与 `make security-scan`；
+   `gosec` / `govulncheck` 必须零告警，已知依赖漏洞已随 Go 1.26 与
+   `x/net`/`x/crypto`/`go-jose` 升级清除。post-GA 收尾记录见
+   [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)。
 
 ## 3. 告警生命周期：ack / silence / recovery
 
