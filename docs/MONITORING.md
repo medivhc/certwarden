@@ -180,6 +180,9 @@ max_over_time(certwarden_scheduler_tick_seconds[10m]) > 30
 | 上下文取消 | 排障用 `Send` 在重试等待中可被取消 | `TestSendStopsRetryingOnContextCancel` |
 | Payload 隐私 | 仅证书元数据与截断错误，无密钥/token/密码；字段名固定 | `TestEventPayloadContract` |
 | 严重度升级 | 剩余 `<=7d` 为 critical，其余 error | `TestFailedRenewalAlertSeverityFollowsRemainingDays` |
+| 证书行不可读仍告警 | 证书查询失败时按 `certificate_id` 发送 error，省略到期字段 | `TestFailureAlertSurvivesCertificateLookupError` |
+| 持久化失败仍告警 | `failed` 行写库失败时仍写指标、trace 与告警，并带 `persist failure` | `TestFailureAlertSurvivesPersistError` |
+| 续期请求限流 | 剩余天数由服务端证书行计算，客户端 `days_left` 不能绕过 24h 冷却；≤7d 才可立即重试 | `TestRequestFromAgentRateLimitAndCriticalBypass`、`TestAgentRenewalCooldownUsesServerDerivedExpiry` |
 | 到期分级 | 按落盘规则选最紧急档位，同档只发一次，跨档升级 | `TestExpiryTickSendsEachTierOnce`、`TestEvaluateExpiryPicksMostUrgentRule` |
 | 告警故障隔离 | webhook 失败不影响续期失败记录、指标与重试 | `TestAlertDeliveryFailureDoesNotMaskRenewalFailure` |
 | trace 事件 | 到期档位、续期失败、drill 终态写入 tracekit；无通知渠道时仍然产生 | `TestTraceRecordsExpiryAndRenewalEvents`、`TestRunEmitsDrillResultTrace` |

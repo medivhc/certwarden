@@ -10,6 +10,16 @@
 
 ### Added
 
+- 证书轮换与失败告警安全加固（p45）：agent `renew-request` 的 `days_left` 改为纯提示，
+  服务端按证书行计算剩余时间；健康证书继续 24h 限一次，只有服务端确认剩余 ≤7d 才绕过
+  冷却，杜绝伪造 `days_left=1` 触发续期风暴。`renewal.failed` 告警不再依赖证书行或
+  `failed` 状态写库成功：证书不可读时按 `certificate_id` 发送 error 告警，持久化失败时
+  仍写指标、trace 与告警并附带 `persist failure`。新增
+  `TestRequestFromAgentRateLimitAndCriticalBypass`、
+  `TestFailureAlertSurvivesCertificateLookupError`、
+  `TestFailureAlertSurvivesPersistError` 与集成用例
+  `TestAgentRenewalCooldownUsesServerDerivedExpiry`。验收记录见
+  [`docs/acceptance/p45-security-hardening.md`](docs/acceptance/p45-security-hardening.md)。
 - 备份损坏演练闭环与 OpenAPI 抽查（p44）：备份损坏演练的完好基线/覆盖恢复场景现在
   捕获退出码、写 `*.exit`/`*.err` 和 `report.json`，并强制校验 `ok: true`；拒绝归档
   只接受退出码 1，避免把用法错误或崩溃当成安全拒绝。`make backup-corruption-drill`

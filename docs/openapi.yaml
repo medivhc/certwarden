@@ -1039,7 +1039,12 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string }
-        days_left: { type: integer }
+        days_left:
+          type: integer
+          description: >-
+            Advisory client hint. The server derives remaining lifetime from
+            the stored certificate and ignores this value for cooldown and
+            severity decisions.
     RenewalResponse:
       type: object
       required: [status]

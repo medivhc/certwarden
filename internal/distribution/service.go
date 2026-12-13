@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -260,12 +261,20 @@ func (s *Service) RecordReport(ctx context.Context, agentID string, report proto
 }
 
 // RequestRenewal schedules an early renewal once per cooldown window.
+//
+// daysLeft is advisory and intentionally ignored: the server derives the
+// remaining lifetime from the stored certificate. Trusting the agent hint let
+// a caller claim days_left=1 for a healthy certificate and bypass the cooldown,
+// producing an unlimited stream of ACME orders. The critical bypass is limited
+// to certificates that the server itself sees at <= 7 days, matching the
+// renewal failure/alert severity boundary.
 func (s *Service) RequestRenewal(ctx context.Context, agentID, certID, reason string, daysLeft int) (*protocol.RenewalResponse, error) {
 	_, cert, err := s.authorizedCertificate(ctx, agentID, certID)
 	if err != nil {
 		return nil, err
 	}
 	now := s.now().UTC()
+	daysLeft = int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
 	active, err := s.store.GetActiveRenewal(ctx, certID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("distribution: active renewal: %w", err)
@@ -277,7 +286,7 @@ func (s *Service) RequestRenewal(ctx context.Context, agentID, certID, reason st
 	if err != nil {
 		return nil, fmt.Errorf("distribution: renewal history: %w", err)
 	}
-	if len(history) > 0 && now.Sub(history[0].CreatedAt) < s.opts.RenewCooldown && cert.NotAfter.Sub(now) > 30*24*time.Hour {
+	if len(history) > 0 && now.Sub(history[0].CreatedAt) < s.opts.RenewCooldown && daysLeft > 7 {
 		return nil, ErrRateLimited
 	}
 	renewal := &model.Renewal{
@@ -295,7 +304,6 @@ func (s *Service) RequestRenewal(ctx context.Context, agentID, certID, reason st
 		return nil, fmt.Errorf("distribution: schedule renewal: %w", err)
 	}
 	_ = reason
-	_ = daysLeft
 	return &protocol.RenewalResponse{RenewalID: renewal.ID, Status: string(renewal.Status)}, nil
 }
 

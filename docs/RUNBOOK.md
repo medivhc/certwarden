@@ -313,7 +313,10 @@ webhook 与 Prometheus 的阈值**不是同一套**。同一张证书可能 webh
 特别地：**单次续期失败**在 webhook 通道是 L2 `error`，但在 Prometheus 通道若 1h 内无新增则是
 L1 `info`；**到期边界**在 webhook 是 ≤7d 升 L3，在 Prometheus 是 <3d 才升 L3。
 `days_left` 按剩余时长向上取整，7d12h 仍算 8 天（webhook `error`），6d23h 才算 7 天
-（`critical`）。
+（`critical`）。agent 的 `renew-request` 携带的 `days_left` 只是提示，服务端按证书行重新计算：
+健康证书 24h 内只能催一次，只有服务端确认剩余 ≤7d 才允许立即重试。若 `renewal.failed`
+payload 缺少 `days_left`/`not_after`，说明证书行本身读取失败；按 `certificate_id` 和
+`renewal_id` 排查存储，不要把它当成“无到期风险”。
 
 同一 `scenario` 的 L3 会抑制 L1/L2；webhook 通道没有自动抑制，用 `ack`/`silence` 做人工去重。
 Prometheus 与 webhook 是独立通道，同一事故可能两边都响，不要重复开工单。

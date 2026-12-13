@@ -362,7 +362,7 @@ warden-server alerts resolve --key 'certificate.expiring\x00cert_...\x0030d' --r
 | 事件名 | 触发点 | 关键字段 | trace level |
 |---|---|---|---|
 | `alert.certificate.expiring` | 证书进入或升级到更紧急的到期档位 | `alert_type`、`severity`、`certificate_id`、`primary_domain`、`rule`、`days_left`、`not_after` | 按 severity：`info`/`warn`/`error` |
-| `alert.renewal.failed` | 续期被标记 `failed`，无论是否配置通知渠道 | `alert_type`、`severity`、`certificate_id`、`renewal_id`、`trigger`、`days_left`、`not_after`、`error` | `error`（剩余 ≤7 天为 `error`，payload severity 为 `critical`） |
+| `alert.renewal.failed` | 续期被标记 `failed`，无论是否配置通知渠道 | `alert_type`、`severity`、`certificate_id`、`renewal_id`、`trigger`、`error`；证书行可读时追加 `days_left`、`not_after` | `error`（剩余 ≤7 天时 payload severity 为 `critical`） |
 | `drill.result` | 每次 `warden-server drill` 结束，成功或失败都发 | `ok`、`certificate_id`、`initial_version`、`renewed_version`、`renewals`、`initial_not_after`、`renewed_not_after`、`simulated_at`、`duration_ms` | `info`（成功）/`error`（失败） |
 
 约定：
@@ -373,6 +373,9 @@ warden-server alerts resolve --key 'certificate.expiring\x00cert_...\x0030d' --r
   `expirySent`，避免把未送达的档位误记为已处理；
 - `alert.renewal.failed` 的 trace 与 webhook 共用 `alerts.min_interval` 的
   `type + certificate_id` 冷却窗口，续期重试风暴不会按重试次数放大 trace 流量；
+- 续期失败告警不依赖数据库写成功：证书行无法读取时仍按 `renewal.certificate_id` 发送
+  `alert.renewal.failed`，省略 `days_left`/`not_after` 且 severity 固定为 `error`；终态
+  `failed` 行持久化失败时也会发送一条告警，`error` 字段带 `persist failure` 原因；
 - 生命周期在发送恢复事件时额外写入 `alert.certificate.recovered` / `alert.renewal.recovered`，
   字段与对应的 firing 事件一致（`certificate_id`、`primary_domain`、`rule`、`renewal_id`）；
   `min_interval: 0s` 同时关闭两边的去重；

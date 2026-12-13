@@ -536,7 +536,9 @@ func (p *manualProvider) Present(domain, token, keyAuth string) error {
   1. ARI `suggestedWindow.start` 已到（优先）；
   2. 无 ARI 时 `not_after - now <= 30d`；
   3. 生命周期比例兜底：剩余 <= 1/3 总寿命（防止 90d 证书在 30d 前被漏掉）；
-  4. agent 的 `renew-request`（限流 1 次/24h/证书）。
+  4. agent 的 `renew-request`（服务端按 `cert.not_after` 计算剩余时间，健康证书限流
+     1 次/24h/证书；剩余 ≤7d 的 critical 证书可绕过冷却；客户端 `days_left` 仅作参考，
+     不参与冷却或严重度判定）。
 - 去重：`renewals` 部分唯一索引 `WHERE status IN ('scheduled','running')`；插入冲突即跳过。
 - 批量执行：每轮最多取 100 条到期记录，默认 `renewal.concurrency: 8` 并发执行（1–64）；
   并发只跨证书，单证书仍由唯一索引保证最多一个 active renewal。
@@ -1238,7 +1240,8 @@ POST /v1/agent/certificates/cert_01j.../renew-request
 ```
 
 - 返回 `202 {"renewal_id":"..."}` 或 `200 {"status":"already_scheduled"}`；
-- 每证书 24h 限一次；仅当本地证书剩余天数 < `renew_before` 时接受。
+- 服务端按证书行计算剩余天数：健康证书每 24h 限一次，剩余 ≤7d 时可立即重试；
+  `days_left` 只是 agent 提示，不能用于绕过限流或改变 `renewal.failed` 严重度。
 
 ---
 

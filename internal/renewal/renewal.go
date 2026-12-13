@@ -472,6 +472,11 @@ func (s *Scheduler) Schedule(ctx context.Context, certID string, trigger model.R
 // certificate can only be requested once per cooldown window; critical
 // certificates (<= 7 days) bypass the cooldown so operators are not blocked by
 // an earlier request.
+//
+// daysLeft is advisory and intentionally ignored. The remaining lifetime is
+// derived from the stored certificate so a caller cannot claim a critical
+// certificate (for example days_left=1) to bypass the request cooldown and
+// force repeated ACME orders.
 func (s *Scheduler) RequestFromAgent(ctx context.Context, certID, agentID, reason string, daysLeft int) (*model.Renewal, error) {
 	if s == nil || s.store == nil {
 		return nil, errors.New("renewal: store is not configured")
@@ -484,11 +489,9 @@ func (s *Scheduler) RequestFromAgent(ctx context.Context, certID, agentID, reaso
 		return nil, fmt.Errorf("%w: %s", ErrInactiveCertificate, certID)
 	}
 	now := s.now().UTC()
-	if daysLeft <= 0 {
-		// Round up like EvaluateExpiry so "7d 12h left" is not treated as an
-		// already-critical certificate.
-		daysLeft = int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
-	}
+	// Round up like EvaluateExpiry so "7d 12h left" is not treated as an
+	// already-critical certificate.
+	daysLeft = int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
 	active, err := s.store.GetActiveRenewal(ctx, certID)
 	if err == nil {
 		return active, nil
@@ -798,60 +801,80 @@ func (s *Scheduler) fail(ctx context.Context, r *model.Renewal, now time.Time, c
 	finished := now
 	r.FinishedAt = &finished
 	r.Error = clip(cause.Error(), maxRenewalError)
-	if err := s.store.UpdateRenewal(ctx, r); err != nil {
-		return fmt.Errorf("renewal: mark failed: %w (original: %v)", err, cause)
+	// A persistence failure must not suppress the failure signal. Operators
+	// still get the metric, trace event, and alert, with the storage error
+	// folded into the cause; the returned error remains the original failure.
+	persistErr := s.store.UpdateRenewal(ctx, r)
+	alertCause := cause
+	if persistErr != nil {
+		alertCause = fmt.Errorf("%v (persist failure: %w)", cause, persistErr)
 	}
 	if s.metrics != nil {
 		s.metrics.ObserveRenewal(string(model.RenewalFailed))
 	}
-	tracing.EmitError(ctx, "renewal.execute.error", cause,
+	tracing.EmitError(ctx, "renewal.execute.error", alertCause,
 		tracing.Str("cert_id", r.CertificateID),
 		tracing.Str("renewal_id", r.ID),
 	)
-	s.logger.Warn("renewal failed", "cert_id", r.CertificateID, "renewal_id", r.ID, "error", cause)
+	s.logger.Warn("renewal failed", "cert_id", r.CertificateID, "renewal_id", r.ID, "error", cause, "persist_error", persistErr)
 
 	// Load the certificate before alerting so the payload can include the
-	// expiry information operators need to triage the failure.
+	// expiry information operators need to triage the failure. A missing or
+	// unreadable certificate must still produce an alert keyed by the renewal's
+	// certificate ID instead of failing silently.
 	cert, certErr := s.store.GetCertificate(ctx, r.CertificateID)
-	if certErr == nil {
-		s.notifyFailure(ctx, r, cert, cause, now)
-	}
+	s.notifyFailure(ctx, r, cert, alertCause, now)
 
 	// Schedule a retry unless the certificate is already expired. The failed
 	// row no longer occupies the unique active slot.
-	if certErr == nil && cert.Status == model.CertificateActive && cert.NotAfter.After(now) {
+	if certErr == nil && cert != nil && cert.Status == model.CertificateActive && cert.NotAfter.After(now) {
 		delay := s.retryDelay(ctx, r.CertificateID)
 		if _, retryErr := s.Schedule(ctx, r.CertificateID, r.Trigger, now.Add(delay)); retryErr != nil {
 			s.logger.Warn("renewal: schedule retry failed", "cert_id", r.CertificateID, "error", retryErr)
 		}
 	}
+	if persistErr != nil {
+		return fmt.Errorf("renewal: mark failed: %w (original: %v)", persistErr, cause)
+	}
 	return cause
 }
 
+// notifyFailure emits the renewal failure event. cert may be nil when the
+// certificate row cannot be loaded (for example a corrupt or partially
+// restored database); in that case the event keeps the certificate ID and the
+// error but omits expiry-derived fields so the failure is still not silent.
 func (s *Scheduler) notifyFailure(ctx context.Context, r *model.Renewal, cert *model.Certificate, cause error, now time.Time) {
-	if r == nil || cert == nil {
+	if r == nil {
 		return
 	}
-	// Round up to whole days, matching alerts.EvaluateExpiry and the documented
-	// ">7d error, <=7d critical" boundary: 7d12h is still an error, not critical.
-	daysLeft := int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
 	severity := "error"
-	if daysLeft <= 7 {
-		severity = "critical"
-	}
-	notAfter := cert.NotAfter.UTC()
+	title := "certwarden renewal failed: " + r.CertificateID
+	message := fmt.Sprintf("renewal %s for certificate %s failed: %v", r.ID, r.CertificateID, cause)
 	event := alerts.Event{
 		Type:          alerts.EventRenewalFailed,
 		Severity:      severity,
-		Title:         "certwarden renewal failed: " + cert.PrimaryDomain,
-		Message:       fmt.Sprintf("renewal %s for %s failed: %v", r.ID, cert.PrimaryDomain, cause),
-		CertificateID: cert.ID,
-		PrimaryDomain: cert.PrimaryDomain,
+		Title:         title,
+		Message:       message,
+		CertificateID: r.CertificateID,
 		RenewalID:     r.ID,
 		Trigger:       string(r.Trigger),
 		Error:         clip(cause.Error(), 1000),
-		NotAfter:      &notAfter,
-		DaysLeft:      &daysLeft,
+	}
+	if cert != nil {
+		// Round up to whole days, matching alerts.EvaluateExpiry and the
+		// documented ">7d error, <=7d critical" boundary: 7d12h is still an
+		// error, not critical.
+		daysLeft := int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
+		if daysLeft <= 7 {
+			severity = "critical"
+		}
+		notAfter := cert.NotAfter.UTC()
+		event.Severity = severity
+		event.Title = "certwarden renewal failed: " + cert.PrimaryDomain
+		event.Message = fmt.Sprintf("renewal %s for %s failed: %v", r.ID, cert.PrimaryDomain, cause)
+		event.PrimaryDomain = cert.PrimaryDomain
+		event.NotAfter = &notAfter
+		event.DaysLeft = &daysLeft
 	}
 	// Publish the failure to tracekit even when no notification channel is
 	// configured, so operators always have an event to correlate with the
@@ -862,7 +885,7 @@ func (s *Scheduler) notifyFailure(ctx context.Context, r *model.Renewal, cert *m
 		return
 	}
 	if err := s.alerts.Notify(context.WithoutCancel(ctx), event); err != nil {
-		s.logger.Warn("renewal: alert notification failed", "cert_id", cert.ID, "error", err)
+		s.logger.Warn("renewal: alert notification failed", "cert_id", r.CertificateID, "error", err)
 	}
 }
 

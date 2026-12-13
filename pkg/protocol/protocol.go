@@ -124,8 +124,11 @@ type RefreshResponse struct {
 
 // RenewRequest asks the server to schedule an early renewal.
 type RenewRequest struct {
-	Reason   string `json:"reason"`
-	DaysLeft int    `json:"days_left"`
+	Reason string `json:"reason"`
+	// DaysLeft is an advisory client hint. Servers must derive remaining
+	// lifetime from the stored certificate; it is not a trusted input for
+	// cooldown or alert severity decisions.
+	DaysLeft int `json:"days_left"`
 }
 
 // CertificateList is the response body for GET /v1/agent/certificates.

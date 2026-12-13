@@ -434,10 +434,13 @@ func TestARIDecisionControlsScheduleTime(t *testing.T) {
 }
 
 func TestRequestFromAgentRateLimitAndCriticalBypass(t *testing.T) {
+	ctx := context.Background()
+
+	// Healthy certificate: a caller claiming days_left=1 must not bypass the
+	// cooldown. The server derives remaining time from cert.NotAfter.
 	f := newFixture(t, time.Now().UTC().Add(100*24*time.Hour))
 	s := newTestScheduler(t, f, &fakeIssuer{}, Options{})
-
-	first, err := s.RequestFromAgent(context.Background(), f.cert.ID, "agt_1", "expiring", 60)
+	first, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "expiring", 1)
 	if err != nil {
 		t.Fatalf("first RequestFromAgent: %v", err)
 	}
@@ -448,13 +451,27 @@ func TestRequestFromAgentRateLimitAndCriticalBypass(t *testing.T) {
 	// cooldown check.
 	first.Status = model.RenewalFailed
 	first.Error = "test"
-	if err := f.store.UpdateRenewal(context.Background(), first); err != nil {
+	if err := f.store.UpdateRenewal(ctx, first); err != nil {
 		t.Fatalf("UpdateRenewal: %v", err)
 	}
-	if _, err := s.RequestFromAgent(context.Background(), f.cert.ID, "agt_1", "again", 60); !errors.Is(err, ErrRateLimited) {
+	if _, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "again", 1); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("second request error = %v, want ErrRateLimited", err)
 	}
-	if _, err := s.RequestFromAgent(context.Background(), f.cert.ID, "agt_1", "critical", 5); err != nil {
+
+	// Critical certificate: the server-derived <=7d window still bypasses the
+	// cooldown even when the caller claims a healthy remainder.
+	critical := newFixture(t, time.Now().UTC().Add(5*24*time.Hour))
+	criticalScheduler := newTestScheduler(t, critical, &fakeIssuer{}, Options{})
+	firstCritical, err := criticalScheduler.RequestFromAgent(ctx, critical.cert.ID, "agt_1", "critical", 60)
+	if err != nil {
+		t.Fatalf("first critical RequestFromAgent: %v", err)
+	}
+	firstCritical.Status = model.RenewalFailed
+	firstCritical.Error = "test"
+	if err := critical.store.UpdateRenewal(ctx, firstCritical); err != nil {
+		t.Fatalf("UpdateRenewal critical: %v", err)
+	}
+	if _, err := criticalScheduler.RequestFromAgent(ctx, critical.cert.ID, "agt_1", "still critical", 60); err != nil {
 		t.Fatalf("critical request: %v", err)
 	}
 }
@@ -518,22 +535,35 @@ func TestTickDoesNotScheduleOneSecondOutsideWindow(t *testing.T) {
 func TestRequestFromAgentSevenDayCriticalBoundary(t *testing.T) {
 	ctx := context.Background()
 	base := time.Now().UTC().Truncate(time.Second)
-	f := newFixture(t, base.Add(8*24*time.Hour))
-	s := newTestScheduler(t, f, &fakeIssuer{}, Options{})
 
-	first, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "eight days", 8)
+	eight := newFixture(t, base.Add(8*24*time.Hour))
+	eightScheduler := newTestScheduler(t, eight, &fakeIssuer{}, Options{})
+	first, err := eightScheduler.RequestFromAgent(ctx, eight.cert.ID, "agt_1", "eight days", 8)
 	if err != nil {
 		t.Fatalf("first RequestFromAgent: %v", err)
 	}
 	first.Status = model.RenewalFailed
 	first.Error = "test"
-	if err := f.store.UpdateRenewal(ctx, first); err != nil {
+	if err := eight.store.UpdateRenewal(ctx, first); err != nil {
 		t.Fatalf("UpdateRenewal: %v", err)
 	}
-	if _, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "still eight", 8); !errors.Is(err, ErrRateLimited) {
+	// Claiming seven days does not change the server-derived eight days.
+	if _, err := eightScheduler.RequestFromAgent(ctx, eight.cert.ID, "agt_1", "claimed seven", 7); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("eight-day request error = %v, want ErrRateLimited", err)
 	}
-	if _, err := s.RequestFromAgent(ctx, f.cert.ID, "agt_1", "seven days", 7); err != nil {
+
+	seven := newFixture(t, base.Add(7*24*time.Hour))
+	sevenScheduler := newTestScheduler(t, seven, &fakeIssuer{}, Options{})
+	first, err = sevenScheduler.RequestFromAgent(ctx, seven.cert.ID, "agt_1", "seven days", 7)
+	if err != nil {
+		t.Fatalf("first seven-day RequestFromAgent: %v", err)
+	}
+	first.Status = model.RenewalFailed
+	first.Error = "test"
+	if err := seven.store.UpdateRenewal(ctx, first); err != nil {
+		t.Fatalf("UpdateRenewal seven: %v", err)
+	}
+	if _, err := sevenScheduler.RequestFromAgent(ctx, seven.cert.ID, "agt_1", "still seven", 8); err != nil {
 		t.Fatalf("seven-day critical request: %v", err)
 	}
 }
