@@ -208,7 +208,7 @@ deploy/drill.sh --stage /var/tmp/cw-drill --json
 drill 使用本地临时 CA，验证真实的 `certrepo`、`renewal`、`backup`、`recovery` 路径；不访问公网 ACME。完整说明见 `docs/DEPLOY.md` §6.6 与 [`docs/drill.md`](../docs/drill.md)。
 
 三个演练脚本都可重复执行：`deploy/drill.sh`、`rotation-drill.sh`、`recovery-drill.sh` 会在
-`--stage`/`--work-dir` 下创建新的 `run-<UTC>`（恢复演练为 `seed-<UTC>`/`restored-<UTC>`）
+`--stage`/`--work-dir` 下创建新的 `run-<UTC>-<pid>`（恢复演练为 `seed-<UTC>-<pid>`/`restored-<UTC>-<pid>`）
 子目录，复跑不会复用上一次的 data 或 worker 状态。
 
 并行轮换演练会推进模拟时钟，让证书进入续期窗口后由真实 scheduler 自动轮换，并校验版本递增、
@@ -220,7 +220,7 @@ deploy/rotation-drill.sh --workers 2 --renewals 2 --report-dir /tmp/cw-rotation
 python3 -m json.tool /tmp/cw-rotation/rotation-report.json
 ```
 
-报告默认写入 `dist/rotation-<UTC>/`；字段、到期模拟机制和排障见 [`docs/drill.md`](../docs/drill.md)。
+报告默认写入 `dist/rotation-<UTC>-<pid>/`；字段、到期模拟机制和排障见 [`docs/drill.md`](../docs/drill.md)。
 
 告警链路与轮换风暴可以一条命令串起来，并额外跑一次 `BenchmarkRotationStorm` smoke：
 
@@ -230,7 +230,7 @@ make ops-drill OPS_DRILL_PROFILE=full       # 32 worker x 3 轮 + 500/32 smoke
 deploy/ops-drill.sh --skip-bench --json     # 机器可读，跳过基准 smoke
 ```
 
-报告默认写入 `dist/ops-drill-<UTC>/`（`ops-drill.json`/`.md`、告警证据、轮换报告和
+报告默认写入 `dist/ops-drill-<UTC>-<pid>/`（`ops-drill.json`/`.md`、告警证据、轮换报告和
 基准日志）；SOP、告警阈值与升级路径见 [`docs/RUNBOOK.md`](../docs/RUNBOOK.md) §6.7。
 `--skip-alert`/`--skip-rotation`/`--skip-bench` 跳过的步骤在报告中记为 `skipped`，不算失败；
 任一步失败时 work dir 自动保留，成功时用 `--keep` 保留现场。脚本不需要 root、systemd、

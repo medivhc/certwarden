@@ -242,3 +242,69 @@ func TestDrillScriptsUsePerRunDirectories(t *testing.T) {
 		}
 	}
 }
+
+// TestDrillScriptsUseCollisionProofRunIDs guards the part of the idempotency
+// contract that per-run timestamps alone cannot provide: two invocations that
+// start in the same UTC second (CI retry, cron catch-up, shell loop) must still
+// get distinct run directories instead of sharing data.
+func TestDrillScriptsUseCollisionProofRunIDs(t *testing.T) {
+	const uniqueStamp = `stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"`
+	for _, file := range []string{
+		"deploy/drill.sh",
+		"deploy/rotation-drill.sh",
+		"deploy/recovery-drill.sh",
+		"deploy/ops-drill.sh",
+	} {
+		script := readFile(t, file)
+		if !strings.Contains(script, uniqueStamp) {
+			t.Errorf("%s does not add a PID suffix to its UTC run stamp", file)
+		}
+	}
+
+	doc := strings.Join(strings.Fields(readFile(t, "docs/drill.md")), " ")
+	for _, want := range []string{"run-<UTC>-<pid>", "seed-<UTC>-<pid>", "restored-<UTC>-<pid>", "同一 UTC 秒"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("docs/drill.md is missing %q", want)
+		}
+	}
+}
+
+// TestAlertEscalationDocsKeepChannelThresholdsSeparate prevents the on-call
+// tables from collapsing the webhook ladder (L3 at <=7d) and the Prometheus
+// tiers (L3 at <3d) into one contradictory row. A single "single failure is
+// L2" rule is also wrong for Prometheus, where a failure with no repeat in the
+// last hour is L1.
+func TestAlertEscalationDocsKeepChannelThresholdsSeparate(t *testing.T) {
+	runbook := strings.Join(strings.Fields(readFile(t, "docs/RUNBOOK.md")), " ")
+	onePager := strings.Join(strings.Fields(readFile(t, "docs/runbook-alert-escalation.md")), " ")
+	alerting := strings.Join(strings.Fields(readFile(t, "docs/alerting.md")), " ")
+	monitoring := strings.Join(strings.Fields(readFile(t, "docs/MONITORING.md")), " ")
+
+	for file, text := range map[string]string{
+		"docs/RUNBOOK.md":                  runbook,
+		"docs/runbook-alert-escalation.md": onePager,
+	} {
+		for _, want := range []string{"Webhook `certificate.expiring`", "Prometheus `tier`", "单次续期失败", "<3d"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s is missing %q", file, want)
+			}
+		}
+		if strings.Contains(text, "| L2 `warning` | 剩余 8–14d；5xx >5%；单次续期失败；续期尝试异常放大") {
+			t.Errorf("%s still uses the merged webhook/Prometheus L2 row", file)
+		}
+	}
+
+	for file, text := range map[string]string{
+		"docs/alerting.md":   alerting,
+		"docs/MONITORING.md": monitoring,
+	} {
+		for _, want := range []string{"同一证书可能", "L3", "webhook", "Prometheus"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s is missing %q", file, want)
+			}
+		}
+	}
+	if !strings.Contains(alerting, "向上取整") {
+		t.Error("docs/alerting.md does not document the rounded-up days_left boundary")
+	}
+}

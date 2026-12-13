@@ -7,13 +7,15 @@
 #   deploy/drill.sh --stage /tmp/x  # keep the staged install for inspection
 #   deploy/drill.sh --json          # machine-readable drill report
 #
-# Each run writes drill artifacts to <stage>/var/lib/certwarden-drill/run-<UTC>,
+# Each run writes drill artifacts to <stage>/var/lib/certwarden-drill/run-<UTC>-<pid>,
 # so reusing --stage is safe and never replays a previous run's data.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 go=${GO:-go}
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+# Include the PID so two invocations started in the same UTC second (CI retry,
+# cron catch-up, or a shell loop) cannot share a run directory.
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 
 stage=""
 binary=""
@@ -27,7 +29,7 @@ usage: ${0##*/} [options]
 
 options:
   --stage DIR      staging root (default: a temporary directory); each run
-                   adds a fresh var/lib/certwarden-drill/run-<UTC> directory
+                   adds a fresh var/lib/certwarden-drill/run-<UTC>-<pid> directory
   --binary PATH    warden-server binary (default: build bin/warden-server)
   --domain DOMAIN  install domain used for the staged configuration
   --json           write the drill report as JSON

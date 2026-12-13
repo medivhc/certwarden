@@ -201,7 +201,7 @@ make alert-selftest
   │
   ├─ 4. 按告警类型进入处置
   │     certificate.expiring → 核对续期计划、ACME/DNS 凭据、出站网络；
-  │                             ≤7d 或续期失败按 §6.1/§6.3 处理
+  │                             webhook ≤7d / Prometheus <3d，或续期失败按 §6.1/§6.3 处理
   │     renewal.failed       → 用 renewal_id 查日志/CA/DNS/代理；风暴见 §6.4
   │     Prometheus 服务类    → /readyz、5xx、SQLite 锁、磁盘；见 §5/§6
   │
@@ -219,11 +219,19 @@ make alert-selftest
 
 **升级判据（与 [`alerting.md` §2.5](alerting.md#25-阈值与升级路径) 一致）**
 
-| 等级 | 典型信号 | 时限 | 未缓解时 |
-|---|---|---|---|
-| L1 `info` | 剩余 15–30d；5xx 1%–5%；容量 ≥50k | 当班 24h 内确认，12h 重复 | 记录并观察；进入 L2 窗口即按 L2 处理 |
-| L2 `warning` | 剩余 8–14d；5xx >5%；单次续期失败；续期尝试异常放大 | 4h 内给出处置/缓解结论，4h 重复 | 升级 L3，并补工单记录 |
-| L3 `critical` | 剩余 ≤7d；服务宕机/readiness 失败；6h 内 ≥3 次续期失败；临期 24h 无尝试 | on-call 立即响应，1h 重复 | 1h 未恢复：升级事故指挥官/发布负责人，冻结相关发布 |
+webhook 与 Prometheus 的阈值**不是同一套**。同一张证书可能 webhook 已升 L3，而 Prometheus
+仍在 L2；值班以实际 payload 的 `severity`/`tier` 为准，不要用一侧的等级覆盖另一侧。
+
+| 等级 | Webhook `certificate.expiring` | Webhook `renewal.failed` | Prometheus `tier` | 时限/重复 |
+|---|---|---|---|---|
+| L1 `info` | 剩余 15–30d（`expiring-30d`） | —（最低为 `error`） | 到期 14–30d；5xx 1%–5%；6h 内有失败但 1h 无新增；容量 ≥50k | 当班 24h 内确认，12h 重复 |
+| L2 `warning` | 剩余 8–14d（`expiring-14d`） | 剩余 >7d（`error`） | 到期 3–14d；5xx >5%；1h 内失败且 6h <3 次；10m 尝试量异常放大 | 4h 内处置，4h 重复 |
+| L3 `critical` | 剩余 ≤7d（`expiring-7d`/`expiring-1d`） | 剩余 ≤7d（`critical`） | 到期 <3d；服务宕机/readiness 失败；6h 内 ≥3 次失败；临期 24h 无尝试；分发 5xx | on-call 立即，1h 重复 |
+
+特别地：**单次续期失败**在 webhook 通道是 L2 `error`，但在 Prometheus 通道若 1h 内无新增则是
+L1 `info`；**到期边界**在 webhook 是 ≤7d 升 L3，在 Prometheus 是 <3d 才升 L3。
+`days_left` 按剩余时长向上取整，7d12h 仍算 8 天（webhook `error`），6d23h 才算 7 天
+（`critical`）。
 
 同一 `scenario` 的 L3 会抑制 L1/L2；webhook 通道没有自动抑制，用 `ack`/`silence` 做人工去重。
 Prometheus 与 webhook 是独立通道，同一事故可能两边都响，不要重复开工单。
@@ -255,8 +263,8 @@ Prometheus 与 webhook 是独立通道，同一事故可能两边都响，不要
 - 不要把演练数据写进生产目录；`drill`/`alert-test` 默认不碰生产。
 - 每个演练把 stdout/stderr 存到 `drills/fault-<UTC>/`，保留命令、退出码和关键日志。
 - 演练脚本可重复执行：`deploy/drill.sh`、`deploy/rotation-drill.sh`、`deploy/recovery-drill.sh`
-  每次在 `--stage`/`--work-dir` 下新建 `run-<UTC>`/`seed-<UTC>` 子目录，不复用上一次的
-  data/worker 状态；同一目录重跑不会污染上一次证据，适合 CI/cron 重试。
+  每次在 `--stage`/`--work-dir` 下新建 `run-<UTC>-<pid>`/`seed-<UTC>-<pid>` 子目录，不复用
+  上一次的 data/worker 状态；目录名带 PID，同一秒内的并发或重试也不会碰撞，适合 CI/cron 重试。
 - 真实公网故障（CA 断连、DNS provider 故障）建议先在隔离 VM/容器中排练；离线步骤和本地 Pebble 可随时执行。
 - 告警场景与本文一一对应，可先跑 `warden-server alert-test --list-scenarios`。
 
@@ -813,7 +821,7 @@ ACME 或网络访问；不会读写生产数据目录。默认三个步骤：
 > （200/16、500/32、500/64、1000/64）；其他组合会以 `produced no metrics` 失败，
 > 这不是数据面回归。
 
-产物默认写入 `dist/ops-drill-<UTC>/`：
+产物默认写入 `dist/ops-drill-<UTC>-<pid>/`：
 
 ```text
 ops-drill.json / ops-drill.md        # 汇总、逐步状态、配置与耗时

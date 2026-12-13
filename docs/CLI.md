@@ -217,7 +217,7 @@ JSON 关键字段：`ok`、`steps[]`（`name`/`status`/`duration_ms`/`detail`）
 `restored_certificates`、`kept`、`errors[]`。到期模拟与报告说明见 [`drill.md`](drill.md)。
 
 并行轮换演练用 `deploy/rotation-drill.sh --workers 4 --renewals 3`（或 `make rotation-drill`），
-汇总结果写入 `dist/rotation-<UTC>/rotation-report.{json,md}`。
+汇总结果写入 `dist/rotation-<UTC>-<pid>/rotation-report.{json,md}`。
 
 一键“部署 + 演练”：
 

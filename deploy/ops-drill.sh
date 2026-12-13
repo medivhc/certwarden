@@ -82,7 +82,7 @@ options:
   --binary PATH      prebuilt warden-server (default: build into the work dir)
   --work-dir DIR     keep drill artifacts in DIR
   --report-dir DIR   write ops-drill.json/.md to DIR
-                     (default: $repo/dist/ops-drill-<UTC>)
+                     (default: $repo/dist/ops-drill-<UTC>-<pid>)
   --skip-alert       skip the alert/rotation-chain step
   --skip-rotation    skip the rotation-storm step
   --skip-bench       skip the BenchmarkRotationStorm smoke
@@ -177,7 +177,9 @@ if [ -z "$version" ]; then
 	version=$(tr -d '[:space:]' <"$repo/VERSION")
 fi
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+# Include the PID so two invocations started in the same UTC second (CI retry,
+# cron catch-up, or a shell loop) get distinct default report directories.
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 if [ -z "$report_dir" ]; then
 	report_dir="$repo/dist/ops-drill-$stamp"
 fi
