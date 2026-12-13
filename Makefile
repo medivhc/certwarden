@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration ops-drill ops-drill-walkthrough p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill backup-corruption-drill-cron bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -317,6 +317,25 @@ ops-drill-walkthrough:
 BACKUP_CORRUPTION_FLAGS ?=
 backup-corruption-drill:
 	@GO="$(GO)" bash scripts/drill-backup-corruption.sh $(BACKUP_CORRUPTION_FLAGS)
+
+# Cron/systemd wrapper smoke: runs the scheduled backup-corruption drill into a
+# temporary tree, exercising the lock, timeout, report check and pruning paths.
+BACKUP_CORRUPTION_CRON_ROOT ?= $(CURDIR)/bin/backup-corruption-cron
+backup-corruption-drill-cron: server
+	@set -eu; \
+		root="$(BACKUP_CORRUPTION_CRON_ROOT)"; \
+		rm -rf "$$root"; \
+		DRILL_ROOT="$$root" REPORT_DIR="$$root/reports" \
+		LOCK_FILE="$$root/certwarden-backup-corruption.lock" \
+		WARDEN_SERVER_BIN="$(CURDIR)/$(BIN_DIR)/warden-server" \
+		DRILL_SCRIPT="$(CURDIR)/scripts/drill-backup-corruption.sh" \
+		bash deploy/scripts/certwarden-backup-corruption-drill.sh
+
+# Regenerate the OpenAPI contract snapshot after reviewing the docs/openapi.yaml
+# diff. The test in internal/api is the anti-drift gate; this target is the
+# explicit, reviewable escape hatch.
+openapi-snapshot-update:
+	@$(GO) test ./internal/api -run '^TestOpenAPIContractSnapshot$$' -update
 
 verify-deployment:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/verify-deployment.sh $(VERIFY_DEPLOYMENT_FLAGS)

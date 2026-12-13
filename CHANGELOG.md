@@ -10,6 +10,20 @@
 
 ### Added
 
+- OpenAPI 全量契约快照与备份损坏演练 cron 常态化（p47）：新增
+  `TestOpenAPIContractSnapshot`，把 `docs/openapi.yaml` 规范化为带 SHA-256 的
+  `internal/api/testdata/openapi.snapshot.json`；任何未显式更新的契约改动都会在
+  `go test ./internal/api` / `make docs-consistency` 失败，更新入口为
+  `make openapi-snapshot-update`。新增
+  `deploy/scripts/certwarden-backup-corruption-drill.sh`，把
+  `scripts/drill-backup-corruption.sh` 包装成 cron 可跑任务：`flock` 防重入、
+  `DRILL_TIMEOUT` 硬超时、`"ok": true` 与退出码双重判据、报告原子写入、
+  `RETENTION_RUNS` 保留、失败保留现场；安装器新增
+  `/etc/certwarden/backup-corruption.env` 与 `/usr/local/sbin/certwarden-backup-corruption*`
+  脚本，并提供 `deploy/examples/cron.d/certwarden-backup-corruption` 模板与
+  `make backup-corruption-drill-cron` 烟雾测试。`docs/RELEASE-NOTES-GA.md` 覆盖范围刷新到
+  p47。验收记录见
+  [`docs/acceptance/p47-contract-snapshot.md`](docs/acceptance/p47-contract-snapshot.md)。
 - post-merge 整合回归与 GA 发布说明刷新（p46）：新增 `internal/integration/post_merge_regression_test.go`
   三条真实 SQLite + HTTP webhook 场景——看板/telemetry 与告警生命周期在证书吊销后对账、
   伪造 `days_left` 仍按服务端剩余时间展示且限流、真实续期失败告警贯通 scheduler →

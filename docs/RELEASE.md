@@ -370,6 +370,7 @@ make product-drill           # 安装 + 签发/续期/备份/恢复全链路
 make recovery-drill          # 一条命令重演备份 -> 恢复 -> 校验
 make rotation-drill          # 并发证书轮换演练 + JSON/Markdown 报告
 make backup-corruption-drill # 截断/位翻转/超限归档被拒，坏备份不破坏现有库
+make backup-corruption-drill-cron # cron 包装：锁/超时/ok 判据/报告保留
 make monitoring-integration  # Prometheus/Alertmanager 配置 + 真实告警投递
 make verify-deployment       # 安装 -> serve -> 指标 -> agent -> 告警 + 报告
 make ga-acceptance           # GA 门禁：lint + security + 告警生命周期 + 文档 + rotation + monitoring + deployment
@@ -446,7 +447,7 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
       [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md) 与
       [`docs/acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；
 - [ ] `make install-test`、`make product-drill`、`make recovery-drill`、`make rotation-drill`、
-      `make backup-corruption-drill` 通过；
+      `make backup-corruption-drill`、`make backup-corruption-drill-cron` 通过；
 - [ ] `make monitoring-integration`、`make verify-deployment`、`make ga-acceptance` 通过；
 - [ ] `make p8-acceptance`、`make e2e-acceptance`、`make post-install-acceptance` 通过；
 - [ ] `make prometheus-verify` 与 `make clean-install-smoke` 通过；

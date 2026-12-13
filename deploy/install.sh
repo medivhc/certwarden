@@ -355,7 +355,7 @@ install_configs() {
 }
 
 install_env_files() {
-	local backup_env="$config_dir/backup.env" drill_env="$config_dir/restore-drill.env" lifecycle_env="$config_dir/drill.env"
+	local backup_env="$config_dir/backup.env" drill_env="$config_dir/restore-drill.env" lifecycle_env="$config_dir/drill.env" corruption_env="$config_dir/backup-corruption.env"
 	if [ ! -f "$(p "$backup_env")" ]; then
 		{
 			printf 'DATA_DIR=%s\n' "$data_dir"
@@ -394,12 +394,29 @@ install_env_files() {
 	else
 		say "keeping existing $lifecycle_env"
 	fi
+	if [ ! -f "$(p "$corruption_env")" ]; then
+		{
+			printf 'DRILL_ROOT=%s-backup-corruption\n' "$data_dir"
+			printf 'REPORT_DIR=%s-backup-corruption/reports\n' "$data_dir"
+			printf 'RETENTION_RUNS=8\n'
+			printf 'WARDEN_SERVER_BIN=%s/warden-server\n' "$bin_dir"
+			printf 'DRILL_DOMAIN=drill.certwarden.internal\n'
+			printf 'MAX_BYTES=1024\n'
+			printf 'LOCK_FILE=/run/lock/certwarden-backup-corruption.lock\n'
+			printf 'DRILL_SCRIPT=%s/certwarden-backup-corruption.sh\n' "$sbin_dir"
+			printf 'DRILL_TIMEOUT=1800\n'
+		} | write_file "$corruption_env" 0600 root:root
+	else
+		say "keeping existing $corruption_env"
+	fi
 }
 
 install_scripts() {
 	install_file "$repo_dir/deploy/scripts/certwarden-backup.sh" "$sbin_dir/certwarden-backup.sh" 0750 root:root
 	install_file "$repo_dir/deploy/scripts/certwarden-restore-drill.sh" "$sbin_dir/certwarden-restore-drill.sh" 0750 root:root
 	install_file "$repo_dir/deploy/scripts/certwarden-drill.sh" "$sbin_dir/certwarden-drill.sh" 0750 root:root
+	install_file "$repo_dir/scripts/drill-backup-corruption.sh" "$sbin_dir/certwarden-backup-corruption.sh" 0750 root:root
+	install_file "$repo_dir/deploy/scripts/certwarden-backup-corruption-drill.sh" "$sbin_dir/certwarden-backup-corruption-drill.sh" 0750 root:root
 }
 
 install_unit() {
@@ -816,7 +833,8 @@ cmd_doctor() {
 	done
 
 	local script
-	for script in "$sbin_dir/certwarden-backup.sh" "$sbin_dir/certwarden-restore-drill.sh"; do
+	for script in "$sbin_dir/certwarden-backup.sh" "$sbin_dir/certwarden-restore-drill.sh" \
+		"$sbin_dir/certwarden-backup-corruption.sh" "$sbin_dir/certwarden-backup-corruption-drill.sh"; do
 		if [ -x "$(p "$script")" ]; then
 			pass "script $script"
 		else

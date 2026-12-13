@@ -1,0 +1,2165 @@
+{
+  "comment": "Generated from docs/openapi.yaml by TestOpenAPIContractSnapshot -update. Do not edit by hand.",
+  "sha256": "7bca769a939c41646dd511e0f4e08ade96cea63ef990a31715542924b9a0959b",
+  "document": {
+    "components": {
+      "parameters": {
+        "AdminID": {
+          "description": "Certwarden object id.",
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        "CertID": {
+          "description": "Certificate id.",
+          "in": "path",
+          "name": "certID",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      },
+      "responses": {
+        "BadRequest": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "Invalid request payload, parameters, or an unreadable or oversized request body."
+        },
+        "Conflict": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "The requested operation conflicts with current state."
+        },
+        "Forbidden": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "Authenticated agent is revoked or lacks a domain grant."
+        },
+        "Gone": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "The certificate is revoked or expired."
+        },
+        "InternalError": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "Unexpected server-side failure."
+        },
+        "NotFound": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "Object not found."
+        },
+        "NotImplemented": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "Reserved admin endpoint; no implementation is wired yet."
+        },
+        "ServiceUnavailable": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "A required subsystem is not configured or unavailable."
+        },
+        "TooManyRequests": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "The renewal is already scheduled or rate limited."
+        },
+        "Unauthorized": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorEnvelope"
+              }
+            }
+          },
+          "description": "Missing, expired, or invalid agent credentials."
+        }
+      },
+      "schemas": {
+        "APIError": {
+          "properties": {
+            "code": {
+              "enum": [
+                "bad_request",
+                "unauthenticated",
+                "token_expired",
+                "bad_signature",
+                "domain_not_granted",
+                "agent_revoked",
+                "not_found",
+                "conflict",
+                "certificate_invalid",
+                "rate_limited",
+                "ca_unavailable",
+                "dns_unavailable",
+                "internal_error"
+              ],
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "request_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "request_id"
+          ],
+          "type": "object"
+        },
+        "AdminAgent": {
+          "properties": {
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "encryption_public_key": {
+              "type": "string"
+            },
+            "grants": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "id": {
+              "type": "string"
+            },
+            "last_seen_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "active",
+                "revoked"
+              ],
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "status",
+            "version",
+            "created_at",
+            "grants"
+          ],
+          "type": "object"
+        },
+        "AdminStatus": {
+          "properties": {
+            "agents": {
+              "type": "integer"
+            },
+            "certificates": {
+              "type": "integer"
+            },
+            "time": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "uptime_seconds": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "time",
+            "uptime_seconds",
+            "agents",
+            "certificates"
+          ],
+          "type": "object"
+        },
+        "AgentCertStatus": {
+          "properties": {
+            "agent_id": {
+              "type": "string"
+            },
+            "agent_name": {
+              "type": "string"
+            },
+            "drift": {
+              "type": "boolean"
+            },
+            "fingerprint": {
+              "type": "string"
+            },
+            "installed_version": {
+              "type": "integer"
+            },
+            "last_seen": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "reload_error": {
+              "type": "string"
+            },
+            "reload_status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent_id",
+            "agent_name",
+            "last_seen",
+            "installed_version",
+            "fingerprint",
+            "reload_status",
+            "reload_error",
+            "drift"
+          ],
+          "type": "object"
+        },
+        "AgentList": {
+          "properties": {
+            "agents": {
+              "items": {
+                "$ref": "#/components/schemas/AdminAgent"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "agents"
+          ],
+          "type": "object"
+        },
+        "AgentReport": {
+          "additionalProperties": false,
+          "properties": {
+            "certificate_id": {
+              "type": "string"
+            },
+            "fingerprint_sha256": {
+              "type": "string"
+            },
+            "installed_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "reload_error": {
+              "type": "string"
+            },
+            "reload_status": {
+              "enum": [
+                "ok",
+                "failed",
+                "skipped",
+                "pending"
+              ],
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "certificate_id",
+            "version",
+            "fingerprint_sha256",
+            "installed_at",
+            "reload_status"
+          ],
+          "type": "object"
+        },
+        "AgentRow": {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "installed_certificates": {
+              "type": "integer"
+            },
+            "last_reload_status": {
+              "type": "string"
+            },
+            "last_seen": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "version",
+            "last_seen",
+            "installed_certificates",
+            "last_reload_status"
+          ],
+          "type": "object"
+        },
+        "AuditEntry": {
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "actor": {
+              "type": "string"
+            },
+            "at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "detail_json": {
+              "description": "JSON object encoded as a string.",
+              "type": "string"
+            },
+            "id": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "request_id": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "at",
+            "actor",
+            "action",
+            "target",
+            "detail_json"
+          ],
+          "type": "object"
+        },
+        "AuditList": {
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/components/schemas/AuditEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "entries",
+            "count"
+          ],
+          "type": "object"
+        },
+        "Bundle": {
+          "properties": {
+            "certificate_id": {
+              "type": "string"
+            },
+            "chain_pem": {
+              "type": "string"
+            },
+            "digest_sha256": {
+              "type": "string"
+            },
+            "fingerprint_sha256": {
+              "type": "string"
+            },
+            "fullchain_pem": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "not_after": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "not_before": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "primary_domain": {
+              "type": "string"
+            },
+            "schema": {
+              "type": "string"
+            },
+            "sealed_key_alg": {
+              "type": "string"
+            },
+            "sealed_private_key": {
+              "type": "string"
+            },
+            "serial": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "schema",
+            "certificate_id",
+            "version",
+            "primary_domain",
+            "names",
+            "issuer",
+            "serial",
+            "not_before",
+            "not_after",
+            "fingerprint_sha256",
+            "chain_pem",
+            "fullchain_pem",
+            "sealed_private_key",
+            "sealed_key_alg",
+            "digest_sha256"
+          ],
+          "type": "object"
+        },
+        "CertRow": {
+          "properties": {
+            "agents": {
+              "items": {
+                "$ref": "#/components/schemas/AgentCertStatus"
+              },
+              "type": "array"
+            },
+            "current_version": {
+              "type": "integer"
+            },
+            "days_left": {
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "last_renewal": {
+              "$ref": "#/components/schemas/Renewal"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "not_after": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "primary_domain": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "ok",
+                "warning",
+                "critical",
+                "expired",
+                "revoked"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "primary_domain",
+            "names",
+            "issuer",
+            "not_after",
+            "days_left",
+            "state",
+            "current_version",
+            "agents"
+          ],
+          "type": "object"
+        },
+        "CertificateList": {
+          "properties": {
+            "certificates": {
+              "items": {
+                "$ref": "#/components/schemas/CertificateMeta"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "certificates"
+          ],
+          "type": "object"
+        },
+        "CertificateMeta": {
+          "properties": {
+            "bundle_etag": {
+              "type": "string"
+            },
+            "current_version": {
+              "type": "integer"
+            },
+            "fingerprint_sha256": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "not_after": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "not_before": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "primary_domain": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "primary_domain",
+            "names",
+            "issuer",
+            "not_before",
+            "not_after",
+            "current_version",
+            "fingerprint_sha256",
+            "bundle_etag"
+          ],
+          "type": "object"
+        },
+        "ContinueOrderRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "cancel": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "CreateAgentRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "grants": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "CreateAgentResponse": {
+          "properties": {
+            "agent_id": {
+              "type": "string"
+            },
+            "enroll_expires_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "enroll_token": {
+              "type": "string"
+            },
+            "grants": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent_id",
+            "name",
+            "enroll_token",
+            "enroll_expires_at",
+            "grants"
+          ],
+          "type": "object"
+        },
+        "CreateOrderRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string"
+            },
+            "challenge": {
+              "default": "dns-01",
+              "enum": [
+                "dns-01",
+                "http-01"
+              ],
+              "type": "string"
+            },
+            "dns_provider": {
+              "type": "string"
+            },
+            "domains": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idempotency_key": {
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "trigger": {
+              "default": "manual",
+              "enum": [
+                "manual",
+                "scheduler",
+                "agent",
+                "ari"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "EnrollRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "agent_version": {
+              "type": "string"
+            },
+            "encryption_public_key": {
+              "type": "string"
+            },
+            "enroll_token": {
+              "type": "string"
+            },
+            "name": {
+              "description": "Optional; when set it must match the name bound to the enrollment token.",
+              "type": "string"
+            },
+            "signing_public_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "enroll_token",
+            "signing_public_key",
+            "encryption_public_key"
+          ],
+          "type": "object"
+        },
+        "EnrollResponse": {
+          "properties": {
+            "access_expires_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "access_token": {
+              "type": "string"
+            },
+            "agent_id": {
+              "type": "string"
+            },
+            "refresh_token": {
+              "type": "string"
+            },
+            "server_time": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent_id",
+            "refresh_token",
+            "access_token",
+            "access_expires_at",
+            "server_time"
+          ],
+          "type": "object"
+        },
+        "ErrorEnvelope": {
+          "properties": {
+            "error": {
+              "$ref": "#/components/schemas/APIError"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        },
+        "GrantsRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "grants": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "grants"
+          ],
+          "type": "object"
+        },
+        "GrantsResponse": {
+          "properties": {
+            "agent_id": {
+              "type": "string"
+            },
+            "grants": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "agent_id",
+            "grants"
+          ],
+          "type": "object"
+        },
+        "HealthCheckResult": {
+          "properties": {
+            "critical": {
+              "type": "boolean"
+            },
+            "duration_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "error": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "ok",
+                "error"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "status",
+            "critical",
+            "duration_ms"
+          ],
+          "type": "object"
+        },
+        "OrderAccepted": {
+          "properties": {
+            "challenge_type": {
+              "enum": [
+                "dns-01",
+                "http-01"
+              ],
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "order_id": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "queued",
+                "awaiting_dns",
+                "processing",
+                "valid",
+                "invalid",
+                "expired",
+                "canceled"
+              ],
+              "type": "string"
+            },
+            "trigger": {
+              "enum": [
+                "manual",
+                "scheduler",
+                "agent",
+                "ari"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "order_id",
+            "status",
+            "names",
+            "challenge_type",
+            "trigger"
+          ],
+          "type": "object"
+        },
+        "Readiness": {
+          "properties": {
+            "checks": {
+              "items": {
+                "$ref": "#/components/schemas/HealthCheckResult"
+              },
+              "type": "array"
+            },
+            "status": {
+              "enum": [
+                "ready",
+                "not_ready"
+              ],
+              "type": "string"
+            },
+            "time": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "uptime_seconds": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "status",
+            "time",
+            "uptime_seconds",
+            "checks"
+          ],
+          "type": "object"
+        },
+        "RefreshRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "refresh_token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refresh_token"
+          ],
+          "type": "object"
+        },
+        "RefreshResponse": {
+          "properties": {
+            "access_expires_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "access_token": {
+              "type": "string"
+            },
+            "refresh_token": {
+              "type": "string"
+            },
+            "server_time": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "refresh_token",
+            "access_token",
+            "access_expires_at",
+            "server_time"
+          ],
+          "type": "object"
+        },
+        "RenewAccepted": {
+          "properties": {
+            "certificate_id": {
+              "type": "string"
+            },
+            "renewal_id": {
+              "type": "string"
+            },
+            "scheduled_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "scheduled",
+                "running",
+                "succeeded",
+                "failed",
+                "skipped"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "renewal_id",
+            "certificate_id",
+            "status",
+            "scheduled_at"
+          ],
+          "type": "object"
+        },
+        "RenewRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "days_left": {
+              "description": "Advisory client hint. The server derives remaining lifetime from the stored certificate and ignores this value for cooldown and severity decisions.",
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "Renewal": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "finished_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "scheduled_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "started_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "scheduled",
+                "running",
+                "succeeded",
+                "failed",
+                "skipped"
+              ],
+              "type": "string"
+            },
+            "trigger": {
+              "enum": [
+                "manual",
+                "scheduler",
+                "agent",
+                "ari"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "trigger",
+            "status",
+            "scheduled_at"
+          ],
+          "type": "object"
+        },
+        "RenewalResponse": {
+          "properties": {
+            "renewal_id": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "scheduled",
+                "running",
+                "succeeded",
+                "failed",
+                "skipped"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "RevokeCertificateRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "description": "ACME revocation reason code.",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "Snapshot": {
+          "properties": {
+            "agents": {
+              "items": {
+                "$ref": "#/components/schemas/AgentRow"
+              },
+              "type": "array"
+            },
+            "certificates": {
+              "items": {
+                "$ref": "#/components/schemas/CertRow"
+              },
+              "type": "array"
+            },
+            "generated_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "summary": {
+              "$ref": "#/components/schemas/Summary"
+            }
+          },
+          "required": [
+            "generated_at",
+            "summary",
+            "certificates",
+            "agents"
+          ],
+          "type": "object"
+        },
+        "Summary": {
+          "properties": {
+            "critical": {
+              "type": "integer"
+            },
+            "drift": {
+              "type": "integer"
+            },
+            "expired": {
+              "type": "integer"
+            },
+            "ok": {
+              "type": "integer"
+            },
+            "revoked": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "warning": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "ok",
+            "warning",
+            "critical",
+            "expired",
+            "revoked",
+            "drift"
+          ],
+          "type": "object"
+        }
+      },
+      "securitySchemes": {
+        "agentBearer": {
+          "bearerFormat": "opaque",
+          "description": "Access token returned by enroll/refresh.",
+          "scheme": "bearer",
+          "type": "http"
+        },
+        "agentHeader": {
+          "description": "Agent id matching the access token subject; required on every agent-authenticated endpoint.",
+          "in": "header",
+          "name": "X-CW-Agent",
+          "type": "apiKey"
+        }
+      }
+    },
+    "info": {
+      "description": "Certwarden exposes two HTTP surfaces:\n\n- **Agent API** on the configured network listener. Agents enroll with a\n  one-time token, refresh access tokens, fetch authorized certificate\n  metadata/bundles, and report install/reload results.\n- **Admin API** on a local Unix socket only (`admin_socket`). It is never\n  bound to a network address. The CLI talks to the same socket.\n\nAll error responses use the `ErrorEnvelope` schema with a stable\nmachine-readable `code`. Agent-authenticated endpoints require a bearer\naccess token plus the matching `X-CW-Agent` header.\n\nThis document is checked against the handler route tables by\n`internal/api/openapi_test.go`; adding or removing a route without updating\nthe contract fails `go test ./internal/api`. `info.version` tracks the\nrelease `VERSION` file and is verified by the release bundle checks.\n",
+      "title": "Certwarden HTTP API",
+      "version": "v1.0.0"
+    },
+    "openapi": "3.1.0",
+    "paths": {
+      "/healthz": {
+        "get": {
+          "operationId": "healthz",
+          "responses": {
+            "200": {
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "example": "ok\n",
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "Literal `ok` response."
+            }
+          },
+          "security": [],
+          "summary": "Process liveness probe.",
+          "tags": [
+            "system"
+          ]
+        }
+      },
+      "/metrics": {
+        "get": {
+          "operationId": "metrics",
+          "responses": {
+            "200": {
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "Prometheus text format."
+            }
+          },
+          "security": [],
+          "summary": "Prometheus text exposition.",
+          "tags": [
+            "system"
+          ]
+        }
+      },
+      "/readyz": {
+        "get": {
+          "operationId": "readyz",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Readiness"
+                  }
+                }
+              },
+              "description": "Every critical dependency is ready."
+            },
+            "503": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Readiness"
+                  }
+                }
+              },
+              "description": "At least one critical dependency is not ready. The body is a `Readiness` document, not an `ErrorEnvelope`, so probes can inspect each check."
+            }
+          },
+          "security": [],
+          "summary": "Dependency-aware readiness probe.",
+          "tags": [
+            "system"
+          ]
+        }
+      },
+      "/v1/admin/agents": {
+        "get": {
+          "operationId": "adminListAgents",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AgentList"
+                  }
+                }
+              },
+              "description": "Registered agents."
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            }
+          },
+          "summary": "List registered agents with grants and last-seen timestamps.",
+          "tags": [
+            "admin"
+          ]
+        },
+        "post": {
+          "operationId": "adminCreateAgent",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateAgentRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/CreateAgentResponse"
+                  }
+                }
+              },
+              "description": "Agent created; the enrollment token is shown once."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "409": {
+              "$ref": "#/components/responses/Conflict"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Create an agent and mint a one-time enrollment token.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/agents/{id}/grants": {
+        "post": {
+          "operationId": "adminReplaceAgentGrants",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/AdminID"
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantsRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GrantsResponse"
+                  }
+                }
+              },
+              "description": "Updated grants."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            }
+          },
+          "summary": "Replace the domain grants for an agent.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/agents/{id}/revoke": {
+        "post": {
+          "operationId": "adminRevokeAgent",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/AdminID"
+            }
+          ],
+          "responses": {
+            "204": {
+              "description": "Agent revoked."
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            }
+          },
+          "summary": "Revoke an agent and all of its tokens.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/audit": {
+        "get": {
+          "operationId": "adminListAudit",
+          "parameters": [
+            {
+              "description": "Inclusive lower bound (RFC3339 or YYYY-MM-DD).",
+              "in": "query",
+              "name": "since",
+              "schema": {
+                "examples": [
+                  "2026-12-13T00:00:00Z",
+                  "2026-12-13"
+                ],
+                "type": "string"
+              }
+            },
+            {
+              "description": "Exclusive upper bound (RFC3339 or YYYY-MM-DD).",
+              "in": "query",
+              "name": "until",
+              "schema": {
+                "examples": [
+                  "2026-12-13T00:00:00Z",
+                  "2026-12-13"
+                ],
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "actor",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "action",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "target",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "limit",
+              "schema": {
+                "default": 100,
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AuditList"
+                  }
+                }
+              },
+              "description": "Matching audit entries, newest first."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Query the administrative audit log.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/backup": {
+        "post": {
+          "operationId": "adminBackup",
+          "responses": {
+            "501": {
+              "$ref": "#/components/responses/NotImplemented"
+            }
+          },
+          "summary": "Create a consistent backup bundle. Reserved; currently returns 501.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/certificates/{id}/renew": {
+        "post": {
+          "operationId": "adminRenewCertificate",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/AdminID"
+            }
+          ],
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/RenewAccepted"
+                  }
+                }
+              },
+              "description": "Renewal scheduled."
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "409": {
+              "$ref": "#/components/responses/Conflict"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Schedule a manual renewal for a certificate.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/certificates/{id}/revoke": {
+        "post": {
+          "operationId": "adminRevokeCertificate",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/AdminID"
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeCertificateRequest"
+                }
+              }
+            },
+            "required": false
+          },
+          "responses": {
+            "204": {
+              "description": "Certificate revoked."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "502": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorEnvelope"
+                  }
+                }
+              },
+              "description": "The CA rejected or could not process the revocation."
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Revoke a certificate with the configured ACME issuer.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/dashboard/publish": {
+        "post": {
+          "operationId": "adminPublishDashboard",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Snapshot"
+                  }
+                }
+              },
+              "description": "Dashboard published."
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Rebuild and publish the static dashboard snapshot.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/domains": {
+        "post": {
+          "operationId": "adminAddDomain",
+          "responses": {
+            "501": {
+              "$ref": "#/components/responses/NotImplemented"
+            }
+          },
+          "summary": "Bind a domain/zone to a DNS provider. Reserved; currently returns 501.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/orders": {
+        "post": {
+          "operationId": "adminCreateOrder",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOrderRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/OrderAccepted"
+                  }
+                }
+              },
+              "description": "Order accepted for asynchronous processing."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "409": {
+              "$ref": "#/components/responses/Conflict"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Start an ACME order and return its initial state.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/orders/{id}/continue": {
+        "post": {
+          "operationId": "adminContinueOrder",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/AdminID"
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueOrderRequest"
+                }
+              }
+            },
+            "required": false
+          },
+          "responses": {
+            "204": {
+              "description": "Order continued or canceled."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "409": {
+              "$ref": "#/components/responses/Conflict"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Continue or cancel a manual DNS-01 order.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/providers": {
+        "post": {
+          "operationId": "adminAddDNSProvider",
+          "responses": {
+            "501": {
+              "$ref": "#/components/responses/NotImplemented"
+            }
+          },
+          "summary": "Add or update a DNS provider. Reserved; currently returns 501.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/status": {
+        "get": {
+          "operationId": "adminStatus",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AdminStatus"
+                  }
+                }
+              },
+              "description": "Current server status."
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            }
+          },
+          "summary": "Process version, uptime, and inventory counts.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/admin/verify": {
+        "post": {
+          "operationId": "adminVerify",
+          "responses": {
+            "501": {
+              "$ref": "#/components/responses/NotImplemented"
+            }
+          },
+          "summary": "Verify a restored data directory. Reserved; currently returns 501.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
+      "/v1/agent/certificates": {
+        "get": {
+          "operationId": "agentListCertificates",
+          "parameters": [
+            {
+              "description": "Optional domain filter.",
+              "in": "query",
+              "name": "domain",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/CertificateList"
+                  }
+                }
+              },
+              "description": "Authorized certificate metadata."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Forbidden"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "security": [
+            {
+              "agentBearer": [],
+              "agentHeader": []
+            }
+          ],
+          "summary": "List certificates granted to the authenticated agent.",
+          "tags": [
+            "agent"
+          ]
+        }
+      },
+      "/v1/agent/certificates/{certID}": {
+        "get": {
+          "operationId": "agentGetCertificate",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/CertID"
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/CertificateMeta"
+                  }
+                }
+              },
+              "description": "Certificate metadata."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Forbidden"
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "security": [
+            {
+              "agentBearer": [],
+              "agentHeader": []
+            }
+          ],
+          "summary": "Fetch metadata for one authorized certificate.",
+          "tags": [
+            "agent"
+          ]
+        }
+      },
+      "/v1/agent/certificates/{certID}/bundle": {
+        "get": {
+          "operationId": "agentGetBundle",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/CertID"
+            },
+            {
+              "description": "Previously returned bundle ETag.",
+              "in": "header",
+              "name": "If-None-Match",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/vnd.certwarden.bundle+json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Bundle"
+                  }
+                }
+              },
+              "description": "Certificate bundle.",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                "X-CW-Fingerprint": {
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "304": {
+              "description": "The cached bundle is still current.",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Forbidden"
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "410": {
+              "$ref": "#/components/responses/Gone"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "security": [
+            {
+              "agentBearer": [],
+              "agentHeader": []
+            }
+          ],
+          "summary": "Fetch the certificate bundle, optionally conditioned on ETag.",
+          "tags": [
+            "agent"
+          ]
+        }
+      },
+      "/v1/agent/certificates/{certID}/renew-request": {
+        "post": {
+          "operationId": "agentRequestRenewal",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/CertID"
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewRequest"
+                }
+              }
+            },
+            "required": false
+          },
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/RenewalResponse"
+                  }
+                }
+              },
+              "description": "Renewal request accepted or deduplicated."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Forbidden"
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "410": {
+              "$ref": "#/components/responses/Gone"
+            },
+            "429": {
+              "$ref": "#/components/responses/TooManyRequests"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "security": [
+            {
+              "agentBearer": [],
+              "agentHeader": []
+            }
+          ],
+          "summary": "Request an early renewal for an authorized certificate.",
+          "tags": [
+            "agent"
+          ]
+        }
+      },
+      "/v1/agent/enroll": {
+        "post": {
+          "operationId": "agentEnroll",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "201": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/EnrollResponse"
+                  }
+                }
+              },
+              "description": "Agent enrolled."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "security": [],
+          "summary": "Exchange a one-time enrollment token for access and refresh tokens.",
+          "tags": [
+            "agent"
+          ]
+        }
+      },
+      "/v1/agent/reports": {
+        "post": {
+          "operationId": "agentReportInstall",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReport"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "204": {
+              "description": "Report accepted."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Forbidden"
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "410": {
+              "$ref": "#/components/responses/Gone"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "security": [
+            {
+              "agentBearer": [],
+              "agentHeader": []
+            }
+          ],
+          "summary": "Record an install/reload result for a certificate version.",
+          "tags": [
+            "agent"
+          ]
+        }
+      },
+      "/v1/agent/token/refresh": {
+        "post": {
+          "operationId": "agentRefreshToken",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/RefreshResponse"
+                  }
+                }
+              },
+              "description": "Tokens rotated."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "security": [],
+          "summary": "Rotate the refresh token and issue a fresh access token.",
+          "tags": [
+            "agent"
+          ]
+        }
+      }
+    },
+    "security": [],
+    "servers": [
+      {
+        "description": "Admin API over the local Unix socket.",
+        "url": "http+unix:///run/certwarden/admin.sock"
+      },
+      {
+        "description": "Agent API on the configured listener.",
+        "url": "http://127.0.0.1:8443"
+      }
+    ],
+    "tags": [
+      {
+        "description": "Local operator API over the admin Unix socket.",
+        "name": "admin"
+      },
+      {
+        "description": "Network API used by enrolled agents.",
+        "name": "agent"
+      },
+      {
+        "description": "Liveness, readiness, and metrics endpoints.",
+        "name": "system"
+      }
+    ]
+  }
+}

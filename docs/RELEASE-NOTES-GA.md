@@ -2,12 +2,14 @@
 
 - **版本基线**：[`VERSION`](../VERSION) → `v1.0.0`（GA）；逐条用户可见变更见
   [`CHANGELOG.md`](../CHANGELOG.md)
-- **覆盖范围**：GA 基线能力 + p29–p46 收尾迭代。除 p29–p38 的告警生命周期、契约门禁、
-  审计、基准、post-GA 加固与 ops e2e 外，现包含 p40–p41 的告警升级文档、演练幂等性、
-  生命周期定时演练与到期看板接线；p42 的 inventory / telemetry 对账；p43–p44 的备份损坏
-  演练、发布审计与 OpenAPI 运行时抽查；p45 的轮换冷却与失败告警安全加固；p46 的合并后
-  整合回归。`CHANGELOG.md` 的 `[Unreleased]` 是逐条事实来源，正式 tag 时由发布负责人按
-  [`docs/RELEASE.md`](RELEASE.md) 提取 GitHub Release notes；本文是面向升级与值班的合并说明。
+- **覆盖范围**：GA 基线能力 + p29–p46 收尾迭代，并追加 p47 的契约快照与演练常态化。除
+  p29–p38 的告警生命周期、契约门禁、审计、基准、post-GA 加固与 ops e2e 外，现包含
+  p40–p41 的告警升级文档、演练幂等性、生命周期定时演练与到期看板接线；p42 的
+  inventory / telemetry 对账；p43–p44 的备份损坏演练、发布审计与 OpenAPI 运行时抽查；
+  p45 的轮换冷却与失败告警安全加固；p46 的合并后整合回归；p47 的 OpenAPI 全量契约
+  快照与备份损坏演练 cron 包装。`CHANGELOG.md` 的 `[Unreleased]` 是逐条事实来源，正式
+  tag 时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 提取 GitHub Release notes；
+  本文是面向升级与值班的合并说明。
 - **发布定位**：服务端分发、真实 ACME 调度、三级告警、告警生命周期、静态到期看板及其
   `/metrics` 对账、备份损坏演练与发布门禁均已接通。真实公网 ACME/DNS staging 验收与
   平台设备验收仍按第 5 节单独跟踪。
@@ -15,15 +17,16 @@
   [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固见
   [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)，最终回归与
   OpenAPI 契约修正见 [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)，告警场景矩阵见
-  [`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)，p40–p46 的运维、看板、
-  灾备、安全与合并后回归依次见
+  [`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)，p40–p47 的运维、看板、
+  灾备、安全、合并后回归与契约快照依次见
   [`acceptance/p40-ops-iter.md`](acceptance/p40-ops-iter.md)、
   [`acceptance/p41-ops-dashboard.md`](acceptance/p41-ops-dashboard.md)、
   [`acceptance/p42-ops-iter.md`](acceptance/p42-ops-iter.md)、
   [`acceptance/p43-release-audit.md`](acceptance/p43-release-audit.md)、
   [`acceptance/p44-ops-iteration.md`](acceptance/p44-ops-iteration.md)、
   [`acceptance/p45-security-hardening.md`](acceptance/p45-security-hardening.md)、
-  [`acceptance/p46-post-merge-regression.md`](acceptance/p46-post-merge-regression.md)；
+  [`acceptance/p46-post-merge-regression.md`](acceptance/p46-post-merge-regression.md)、
+  [`acceptance/p47-contract-snapshot.md`](acceptance/p47-contract-snapshot.md)；
   逐项签字见 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 
 本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
@@ -39,16 +42,18 @@
 | 告警闭环 | 三级到期/续期/可用性告警；新增 **ack / silence / recovery** 生命周期，状态落在 SQLite，重启与升级不丢值班状态 |
 | 运维看板 | `serve` 按刷新周期从 SQLite 构建并原子发布静态看板；`warden-server dashboard` 与 admin publish 可立即重建；页面 summary 与 `/metrics` 共用同一 `dashboard.Evaluate`，可直接对账 |
 | 安全加固 | agent 的 `days_left` 只作提示，冷却与严重度一律按服务端证书行计算；证书行不可读或失败终态写库失败时，`renewal.failed` 仍写指标、trace 与告警 |
-| 灾备与审计 | 备份损坏演练覆盖截断、位翻转与解压超限归档，完好备份仍可恢复；OpenAPI 端点做运行时契约抽查；发布审计补齐验收入口 |
-| 发布门禁 | `make ga-acceptance` 串联告警生命周期 e2e、OpenAPI/文档一致性、轮换演练、监控接入与部署验证；p46 另提供 `make post-merge-regression` |
-| 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；tracekit 事件作为第三条告警通道 |
+| 灾备与审计 | 备份损坏演练覆盖截断、位翻转与解压超限归档，完好备份仍可恢复；同一演练可用 `make backup-corruption-drill-cron` 或安装后的 cron 包装脚本定期运行；OpenAPI 端点做运行时契约抽查与全量快照防漂移 |
+| 发布门禁 | `make ga-acceptance` 串联告警生命周期 e2e、OpenAPI/文档一致性、轮换演练、监控接入与部署验证；p46 另提供 `make post-merge-regression`，p47 增加 `make backup-corruption-drill-cron` |
+| 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定，完整文档另由 `TestOpenAPIContractSnapshot` 快照锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；tracekit 事件作为第三条告警通道 |
 | 运维入口 | `check` 只读巡检、`audit` 管理审计、`alerts` 生命周期命令、容量/轮换/告警风暴基准与 RUNBOOK 演练 |
 
 ## 2. 升级须知
 
-1. **先备份再升级**：`serve` 启动时执行幂等 `migrate`。当前 GA 分支（含 p29–p46）使用
+1. **先备份再升级**：`serve` 启动时执行幂等 `migrate`。当前 GA 分支（含 p29–p47）使用
    **schema v2**，新增 `alert_state` 与 `alert_silences`；旧库会自动升级，旧表与数据保留。
-   升级前仍应完成一次可恢复备份，并按 `make backup-corruption-drill` 的隔离流程验证备份可用。
+   升级前仍应完成一次可恢复备份，并按 `make backup-corruption-drill` 的隔离流程验证备份可用；
+   生产环境可再按 [`docs/drill.md` §10.1](drill.md#101-备份损坏演练常态化cron) 配置 cron
+   定期复跑。
 2. **升级顺序**：`server → canary agent → 全量 agent`。服务端分发 API 保持向后兼容，
    旧 agent 仍可拉取；如后续版本标注破坏性变更，先升级 canary 并保留旧 agent 二进制。
 3. **配置兼容**：新增字段都有默认值，旧 `server.yaml` 无需改写。注意
@@ -207,7 +212,7 @@ warden-server alerts silences --json
 warden-server alerts unsilence --id sil_...
 ```
 
-## 4. 变更摘要（p29–p37 及后续至 p46）
+## 4. 变更摘要（p29–p37 及后续至 p47）
 
 | 迭代 | 用户可见变化 |
 |---|---|
@@ -229,6 +234,7 @@ warden-server alerts unsilence --id sil_...
 | p44 | 备份损坏演练输出退出码/`report.json` 并强制校验 `ok: true`；`TestOpenAPISpotCheckP44` 对 5 个端点做运行时契约抽查 |
 | p45 | 轮换/失败告警安全加固：`days_left` 仅作提示，健康证书 24h 冷却、≤7d 才绕过；证书不可读或终态写库失败仍发 `renewal.failed`，并在错误中保留 `persist failure` |
 | p46 | post-merge 整合回归：新增 `make post-merge-regression`，用真实 SQLite + HTTP webhook 覆盖看板/telemetry/告警生命周期对账、伪造 `days_left` 与真实续期失败告警；刷新本 GA 发布说明 |
+| p47 | OpenAPI 全量契约快照：`TestOpenAPIContractSnapshot` 将 `docs/openapi.yaml` 规范化为带 SHA-256 的 JSON 快照，任何未声明的契约改动都会失败，`make openapi-snapshot-update` 是显式更新入口；备份损坏演练新增 cron 包装脚本 `certwarden-backup-corruption-drill.sh`，带锁、超时、`ok: true` 判据、报告保留与失败留证 |
 
 逐条变更与文档链接见 [`CHANGELOG.md`](../CHANGELOG.md) 的 `[Unreleased]` 段。
 
@@ -244,6 +250,9 @@ warden-server alerts unsilence --id sil_...
 - **告警通道**：服务端 webhook 没有 `tier` 标签，按剩余天数映射 L2/L3；需要完整
   L1–L3 路由时使用 Prometheus/Alertmanager 通道。
 - **制品签名**：发布包提供 SHA-256 校验；对外分发建议再叠加 cosign/minisign 签名。
+- **定时演练**：生命周期与备份损坏演练默认只使用本地 CA 和隔离目录；cron 包装脚本要求
+  已安装 `warden-server`、`flock`、`timeout`，并需要 cron/systemd 调度器实际运行。它证明
+  坏归档会被拒绝，不替代真实 staging 备份恢复或公网 ACME/DNS 验收。
 
 ## 6. 验证与验收
 
@@ -251,7 +260,7 @@ warden-server alerts unsilence --id sil_...
 deploy/pre-release-check.sh
 make check cli-ux-smoke
 make alert-lifecycle-e2e docs-consistency
-make post-merge-regression backup-corruption-drill
+make post-merge-regression backup-corruption-drill backup-corruption-drill-cron
 make rotation-drill monitoring-integration verify-deployment
 make p8-acceptance e2e-acceptance post-install-acceptance
 make prometheus-verify clean-install-smoke
@@ -262,8 +271,10 @@ GA 候选的通过记录、门禁输出与已知限制见
 [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固与最终回归记录见
 [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md) 和
 [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)，告警场景矩阵与 on-call 决策树见
-[`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)，p40–p46 的运维、看板、灾备、
-安全与合并后回归记录见 [`acceptance/p46-post-merge-regression.md`](acceptance/p46-post-merge-regression.md)
+[`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)，p40–p47 的运维、看板、灾备、
+安全、合并后回归与契约快照记录见
+[`acceptance/p46-post-merge-regression.md`](acceptance/p46-post-merge-regression.md)、
+[`acceptance/p47-contract-snapshot.md`](acceptance/p47-contract-snapshot.md)
 及其引用的 p40–p45 报告。发布包的校验方式：
 
 ```bash

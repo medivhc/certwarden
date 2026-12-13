@@ -143,6 +143,10 @@ copy_payload() {
 		[ -f "$repo/$file" ] && cp "$repo/$file" "$root/"
 	done
 	cp -a "$repo/deploy" "$root/deploy"
+	# The backup-corruption drill lives in scripts/ during development but is
+	# installed by deploy/install.sh, so the release bundle must carry it.
+	mkdir -p "$root/scripts"
+	cp "$repo/scripts/drill-backup-corruption.sh" "$root/scripts/"
 	# Never ship local secrets or rendered configs from a developer checkout.
 	rm -rf "$root/deploy/secrets"
 	mkdir -p "$root/deploy/secrets"
