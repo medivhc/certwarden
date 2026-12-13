@@ -123,7 +123,7 @@ certwarden drill: OK
 ==> verify: checking /tmp/cw-quick/drill/data
 recovery check: OK
   data dir: /tmp/cw-quick/drill/data
-  database: /tmp/cw-quick/drill/data/certwarden.db (schema 1)
+  database: /tmp/cw-quick/drill/data/certwarden.db (schema 2)
   certificates: 1, signing keys: 0
   cert_a7c274585f3a445ca5ec quickstart.example v2: ok (expires 2027-05-12T04:19:25Z, 150 days left)
   warning: token-signing directory contains no keys

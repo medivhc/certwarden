@@ -1,4 +1,4 @@
--- certwarden schema v1 (docs/DESIGN.md §5.2).
+-- certwarden schema v2 (docs/DESIGN.md §5.2; v2 adds alert lifecycle state).
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version     INTEGER PRIMARY KEY,
   applied_at  TEXT NOT NULL

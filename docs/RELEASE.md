@@ -21,9 +21,10 @@
 ### 1.1 1.0 正式发布
 
 - `VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md` 已按 `v1.0.0` 对齐；`go test ./deploy/tests` 会锁定版本/发布段一致。
-- 1.0 发布必须通过 `deploy/pre-release-check.sh`、`make e2e-acceptance`、
-  `make post-install-acceptance`、`make rotation-drill`、`make monitoring-integration`、
-  `make verify-deployment`、`make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
+- 1.0 发布必须通过 `deploy/pre-release-check.sh`、`make alert-lifecycle-e2e`、
+  `make docs-consistency`、`make e2e-acceptance`、`make post-install-acceptance`、
+  `make rotation-drill`、`make monitoring-integration`、`make verify-deployment`、
+  `make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
 - 发布包、`SHA256SUMS`、`MANIFEST.json`、release notes 与验收报告应一起归档。
 - 已知限制：dashboard 发布仍待接线；`serve` 已接入真实 ACME 订单/续期调度，真实公网 ACME/DNS 须在 staging 用真实域名和凭据完成验收。
 
@@ -34,6 +35,8 @@
 ```bash
 deploy/pre-release-check.sh
 make check
+make alert-lifecycle-e2e
+make docs-consistency
 make e2e-acceptance
 make post-install-acceptance
 make clean-install-smoke
@@ -345,13 +348,15 @@ make check                   # gofmt + vet + go test（含发布契约测试）
 make cli-ux-smoke            # CLI 帮助、建议、错误提示、退出码、颜色与 JSON 输出
 make alert-scenarios         # alert-test 全部场景 + 并发风暴 + 不可达 webhook
 make alert-selftest          # 三级告警矩阵、payload 与指标契约
+make alert-lifecycle-e2e     # ack/静默/升级/恢复/重复 + 真实 SQLite 与 HTTP webhook
+make docs-consistency        # OpenAPI 路由契约 + CLI/发布清单/告警文档一致性
 make install-test            # 安装器 staging 端到端
 make product-drill           # 安装 + 签发/续期/备份/恢复全链路
 make recovery-drill          # 一条命令重演备份 -> 恢复 -> 校验
 make rotation-drill          # 并发证书轮换演练 + JSON/Markdown 报告
 make monitoring-integration  # Prometheus/Alertmanager 配置 + 真实告警投递
 make verify-deployment       # 安装 -> serve -> 指标 -> agent -> 告警 + 报告
-make ga-acceptance           # GA 门禁：rotation + monitoring + deployment
+make ga-acceptance           # GA 门禁：告警生命周期 + 文档一致性 + rotation + monitoring + deployment
 make p8-acceptance           # P8 验收：版本/演练/告警/发布包/staging 安装
 make e2e-acceptance          # P10 一键端到端验收 + JSON/Markdown 报告
 make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> 恢复 + 报告
@@ -400,8 +405,12 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - **配置兼容**：新增配置项均有默认值。例如 p23 的 `renewal.concurrency` 未配置时为 8（范围 1–64），
   旧配置无需改写；设为 `1` 可恢复串行续期用于对照排障。
 - **备份格式**：恢复校验 manifest、校验和与路径重写；跨版本恢复前先用 `restore-drill` 验证。
-- **数据库 schema**：`serve` 启动时执行幂等 `migrate`；截至本次审计，Unreleased 未提升 schema 版本
-  （仍为 1）。后续如提升 schema，回滚二进制不会回退 schema，必须按第 6.2 节恢复升级前备份。
+- **数据库 schema**：`serve` 启动时执行幂等 `migrate`；当前 schema 为 **v2**，新增
+  `alert_state` / `alert_silences` 两张告警生命周期表（v1 库会自动升级，旧表与数据保留）。
+  升级前先备份；回滚二进制不会回退 schema，若需回到旧版本必须按第 6.2 节恢复升级前备份。
+- **告警生命周期**：确认、静默和 resolved 记录都在 SQLite 中，`serve` 与 `warden-server alerts`
+  共享同一份状态；升级不会丢失值班确认或静默窗口。发布验收必须包含
+  `make alert-lifecycle-e2e` 与 `docs/acceptance/p33-ga-rc.md` 记录。
 - **master key**：不在发布包和备份包内，必须离线双份保管；丢失后所有私钥不可用。
 - **代理/镜像**：交叉编译使用 `CGO_ENABLED=0`，不依赖目标机 libc；`modernc.org/sqlite` 为纯 Go 实现。
 - **制品签名**：当前产物提供 SHA-256 校验；对外发布时建议在制品库层再加签名（cosign/minisign）并保留 `MANIFEST.json`。
@@ -415,6 +424,8 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `deploy/pre-release-check.sh` 通过（版本、资产、脚本、构建、gofmt/vet/test）；
 - [ ] `make check` 与 `make cli-ux-smoke` 通过（含 CLI 帮助、错误提示与 JSON 输出检查）；
 - [ ] `make alert-scenarios`、`make alert-selftest` 通过；
+- [ ] `make alert-lifecycle-e2e` 与 `make docs-consistency` 通过，验收记录写入
+      [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)；
 - [ ] `make install-test`、`make product-drill`、`make recovery-drill`、`make rotation-drill` 通过；
 - [ ] `make monitoring-integration`、`make verify-deployment`、`make ga-acceptance` 通过；
 - [ ] `make p8-acceptance`、`make e2e-acceptance`、`make post-install-acceptance` 通过；

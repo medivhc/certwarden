@@ -108,6 +108,8 @@ cli-ux smoke: PASS / FAIL
 ```bash
 make alert-scenarios
 make alert-selftest
+make alert-lifecycle-e2e
+make docs-consistency
 make install-test
 make product-drill
 make recovery-drill
@@ -124,13 +126,17 @@ make clean-install-smoke
 
 - [ ] `make alert-scenarios` 通过：全部 `alert-test` 场景、并发风暴和不可达 webhook 失败路径。
 - [ ] `make alert-selftest` 通过：三级告警矩阵、`tier`/`severity` 映射与真实投递 payload。
+- [ ] `make alert-lifecycle-e2e` 通过：真实 SQLite 与 HTTP 接收端覆盖 firing → 去重 → ack →
+      升级 → 静默 → 恢复 → 续期恢复 → 重复/清理，并断言恢复通知不受 ack/silence 影响。
+- [ ] `make docs-consistency` 通过：OpenAPI 路由/响应契约与 CLI、告警、发布清单文档一致。
 - [ ] `make install-test` 通过：安装器在 staging 目录完成安装、自检与清理。
 - [ ] `make product-drill` 通过：安装 → 本地 CA 签发 → 续期 → 备份 → 恢复 → 校验全链路。
 - [ ] `make recovery-drill` 通过：真实备份 → 第二目录恢复 → 独立 `verify`。
 - [ ] `make rotation-drill` 通过：并行 worker 轮换、版本递增、加密私钥与到期模拟断言。
 - [ ] `make monitoring-integration` 通过：Prometheus/Alertmanager 配置契约与三档真实投递。
 - [ ] `make verify-deployment` 通过：隔离安装 → `serve` → 指标 → agent → 告警 → 优雅退出。
-- [ ] `make ga-acceptance` 通过：rotation、monitoring、deployment 三项 GA 门禁。
+- [ ] `make ga-acceptance` 通过：告警生命周期、OpenAPI/文档一致性、rotation、monitoring、
+      deployment 五项 GA 门禁。
 - [ ] `make p8-acceptance` 通过：版本一致性、全链路 drill、告警投递、发布包校验和、staging 安装。
 - [ ] `make e2e-acceptance` 通过：一条命令完成安装 → 签发 → 续期 → 备份 → 恢复 → 独立校验，
       并生成 `e2e-report.json` / `e2e-report.md`（`ok: true`）。
@@ -152,6 +158,9 @@ make clean-install-smoke
 ```text
 alert-scenarios: ______________________________
 alert-selftest: ______________________________
+alert-lifecycle-e2e: ______________________________
+docs-consistency: ______________________________
+acceptance report: docs/acceptance/p33-ga-rc.md
 install-test: ______________________________
 product-drill: ______________________________
 recovery-drill: ______________________________
@@ -250,6 +259,8 @@ restore: ______________________________
 - [ ] `docs/CLI.md`：新增/变更命令、flag、退出码、输出约定、示例已更新。
 - [ ] `docs/RELEASE.md`：版本、产物、升级/回滚流程与本清单链接已更新。
 - [ ] `docs/E2E-ACCEPTANCE.md`：一键验收用法、报告字段与通过标准已更新。
+- [ ] `docs/acceptance/p33-ga-rc.md`：GA 候选告警生命周期 e2e、OpenAPI/文档一致性复核与
+      门禁证据已记录，并与本清单、CHANGELOG 的版本/变更一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

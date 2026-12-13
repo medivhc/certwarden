@@ -271,7 +271,7 @@ alerts:
 | 节流 | `max_per_interval` 限制 `throttle_interval` 窗口内的通知总数，超限返回 `ErrThrottled` 并在下轮重试 |
 | 确认 | `ack` 后同级别事件不再通知；升级到更高 severity 会清除确认并重新通知 |
 | 静默 | 按 `type`/`certificate_id`/`rule`/`primary_domain`/`severity` 任意组合匹配，到期自动失效 |
-| 恢复 | 证书离开到期窗口、跨档位或续期成功时发送 `certificate.recovered` / `renewal.recovered`；恢复通知不受确认/静默影响 |
+| 恢复 | 证书离开最宽到期窗口或续期成功时发送 `certificate.recovered` / `renewal.recovered`；跨档位只静默关闭旧档位（`superseded by rule <name>`），不额外发恢复。恢复通知不受确认/静默影响 |
 | 保留 | resolved 记录超过 `retention` 后由调度 tick 清理 |
 
 模板数据（`text/template`，缺失字段按零值）：
@@ -305,6 +305,11 @@ warden-server alerts resolve --key $'certificate.expiring\x00cert_...\x0030d' --
 确认只抑制同级重复；静默到期后自动恢复通知。恢复事件始终投递（便于确认修复），随后记录
 状态变为 `resolved`。`alerts` 命令直接读写数据库，不需要 master key，也不要求 `serve` 在运行；
 但恢复/重复/节流逻辑由 `serve` 的调度 tick 驱动。
+
+生命周期端到端回归由 `make alert-lifecycle-e2e` 覆盖：真实 SQLite、模板渲染、HTTP webhook，
+依次验证 firing → 去重 → ack → 升级 → silence → recovery → renewal recovery → repeat/prune，
+并断言恢复事件不受确认/静默影响。GA 候选的完整门禁与证据记录见
+[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)。
 
 ## 5. tracekit 事件（结构化证据）
 

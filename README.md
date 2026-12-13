@@ -37,6 +37,8 @@ make cross-check    # windows/amd64、android/arm64 构建/vet/测试编译
 make docker         # 多角色容器镜像
 make alert-scenarios      # alert-test 全部场景、并发风暴与不可达 webhook
 make alert-selftest       # 三级告警矩阵、payload 与指标契约
+make alert-lifecycle-e2e  # 告警 ack/静默/恢复/重复 + 真实 SQLite 与 HTTP webhook
+make docs-consistency     # OpenAPI 与 CLI/发布清单/告警文档一致性
 make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
 make e2e-acceptance # P10 一键端到端：安装/签发/续期/备份/恢复/校验 + 报告
 make prometheus-verify    # 指标/规则契约测试 + promtool 语法校验（有则执行）
@@ -45,7 +47,7 @@ make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> �
 make rotation-drill       # 并发证书轮换演练（workers x renewals）+ JSON/Markdown 报告
 make monitoring-integration # Prometheus/Alertmanager 配置契约 + 真实告警投递
 make verify-deployment    # 部署一键验证：安装 -> serve -> 指标 -> agent -> 告警
-make ga-acceptance        # GA 门禁：rotation + monitoring + deployment
+make ga-acceptance        # GA 门禁：alert-lifecycle-e2e + docs-consistency + rotation + monitoring + deployment
 
 # 基准（不进 CI；在空闲机器上比较中位数，参数见 docs/benchmarks.md）
 make bench             # 控制面：Store 扫描/落盘/并发续期/调度 Tick

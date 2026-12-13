@@ -126,6 +126,8 @@ JSON 结构：
 | 命令 | 侧重点 |
 |---|---|
 | `make e2e-acceptance` | 一条命令跑通安装到恢复的完整生命周期，并产出报告 |
+| `make alert-lifecycle-e2e` | 告警生命周期：真实 SQLite + HTTP webhook 下的 ack/静默/升级/恢复/重复 |
+| `make docs-consistency` | OpenAPI 路由/响应契约与 CLI/发布清单/告警文档一致性 |
 | `make post-install-acceptance` | 从发布包安装到隔离目录，再对安装后的二进制跑签发 → 续期 → 恢复冒烟 |
 | `make product-drill` | 安装 + drill 的快速产品演练（无报告） |
 | `make recovery-drill` | 备份 → 恢复 → 独立 verify 的恢复专项 |
@@ -134,3 +136,5 @@ JSON 结构：
 | `make clean-install-smoke` | 发布包在 `env -i` 干净环境中的安装冒烟 |
 
 发布前建议全部执行，并按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 记录证据。
+GA 候选（p33-ga-rc）的告警生命周期与 OpenAPI/文档一致性复核结果见
+[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)。

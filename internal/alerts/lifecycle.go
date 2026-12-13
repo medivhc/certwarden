@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -479,24 +480,69 @@ func (l *Lifecycle) ReconcileExpiry(ctx context.Context, active map[string]strin
 	}
 	now := l.now().UTC()
 	var errs []error
-	for _, alert := range alerts {
-		if alert.Status == StatusResolved {
+	for _, group := range groupAlerts(alerts) {
+		certID := group[0].CertificateID
+		rule, stillActive := active[certID]
+		if stillActive {
+			// A certificate that moved to a different tier keeps only the
+			// record for the active rule; older tiers are closed silently so
+			// the ladder does not accumulate firing rows.
+			for _, alert := range group {
+				if alert.Rule == rule {
+					continue
+				}
+				if err := l.resolve(ctx, alert, "superseded by rule "+rule, now, true); err != nil {
+					errs = append(errs, err)
+				}
+			}
 			continue
 		}
-		if rule, ok := active[alert.CertificateID]; ok {
-			if rule == alert.Rule {
-				continue
-			}
-			if err := l.resolve(ctx, alert, "superseded by rule "+rule, now, true); err != nil {
+		// The certificate left the ladder entirely. Emit exactly one recovery
+		// event per certificate even when several tier records were firing,
+		// then close the remaining rows silently.
+		for i, alert := range group {
+			silent := i > 0
+			if err := l.resolve(ctx, alert, "certificate left the expiry window", now, silent); err != nil {
 				errs = append(errs, err)
+				break
 			}
-			continue
-		}
-		if err := l.resolve(ctx, alert, "certificate left the expiry window", now, false); err != nil {
-			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// groupAlerts filters resolved records and groups the rest by certificate. The
+// groups are ordered by certificate ID and each group is ordered most urgent
+// first, so a recovery notification carries the highest severity that was
+// firing when several tiers were open at once.
+func groupAlerts(records []Alert) [][]Alert {
+	grouped := make(map[string][]Alert, len(records))
+	for _, alert := range records {
+		if alert.Status == StatusResolved {
+			continue
+		}
+		grouped[alert.CertificateID] = append(grouped[alert.CertificateID], alert)
+	}
+	ids := make([]string, 0, len(grouped))
+	for id := range grouped {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([][]Alert, 0, len(ids))
+	for _, id := range ids {
+		group := grouped[id]
+		sort.SliceStable(group, func(i, j int) bool {
+			if rankI, rankJ := severityRank(group[i].Severity), severityRank(group[j].Severity); rankI != rankJ {
+				return rankI > rankJ
+			}
+			if !group[i].LastSeenAt.Equal(group[j].LastSeenAt) {
+				return group[i].LastSeenAt.After(group[j].LastSeenAt)
+			}
+			return group[i].Key < group[j].Key
+		})
+		out = append(out, group)
+	}
+	return out
 }
 
 // ResolveRenewal emits renewal.recovered for a certificate whose renewal has
@@ -511,12 +557,13 @@ func (l *Lifecycle) ResolveRenewal(ctx context.Context, certificateID, reason st
 	}
 	now := l.now().UTC()
 	var errs []error
-	for _, alert := range alerts {
-		if alert.Status == StatusResolved {
-			continue
-		}
-		if err := l.resolve(ctx, alert, reason, now, false); err != nil {
-			errs = append(errs, err)
+	for _, group := range groupAlerts(alerts) {
+		for i, alert := range group {
+			silent := i > 0
+			if err := l.resolve(ctx, alert, reason, now, silent); err != nil {
+				errs = append(errs, err)
+				break
+			}
 		}
 	}
 	return errors.Join(errs...)
