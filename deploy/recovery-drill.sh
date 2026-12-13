@@ -9,8 +9,9 @@
 #
 # The seed phase uses the local-CA `warden-server drill`; no public ACME, DNS
 # credentials, root, systemd, or production data are involved. Every invocation
-# creates seed-<UTC>/ and restored-<UTC>/ under --work-dir, so repeating the
-# drill with the same directory does not reuse a previous seed.
+# creates seed-<UTC>-<pid>/ and restored-<UTC>-<pid>/ under --work-dir, so
+# repeating the drill with the same directory does not reuse a previous seed,
+# even when two invocations start in the same second.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -32,7 +33,7 @@ usage() {
 usage: ${0##*/} [options]
 
 options:
-  --work-dir DIR    keep artifacts in DIR (a new seed-<UTC>/restored-<UTC>
+  --work-dir DIR    keep artifacts in DIR (a new seed-<UTC>-<pid>/restored-<UTC>-<pid>
                     pair per invocation; default: temporary, removed on success)
   --keep            keep an automatically created work directory
   --json            write a machine-readable report to stdout
@@ -100,7 +101,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+# Include the PID so two invocations started in the same UTC second (CI retry,
+# cron catch-up, or a shell loop) cannot share seed/restored directories.
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 seed_dir="$work/seed-$stamp"
 restore_dir="$work/restored-$stamp"
 

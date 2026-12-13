@@ -12,9 +12,9 @@
 #
 #   build -> N workers (issue -> rotate x R) -> assertions -> JSON/Markdown report
 #
-# Each invocation writes to a fresh run-<UTC> directory under --work-dir (or a
-# temporary root), so rerunning with the same paths is safe: previous worker
-# data and certificates are never replayed.
+# Each invocation writes to a fresh run-<UTC>-<pid> directory under --work-dir
+# (or a temporary root), so rerunning with the same paths is safe: previous
+# worker data and certificates are never replayed, even within the same second.
 #
 # No root, systemd, DNS, public ACME, or network access is required.
 #
@@ -67,9 +67,9 @@ options:
                      (default: rotation.certwarden.internal)
   --binary PATH      prebuilt warden-server (default: build from source)
   --work-dir DIR     keep drill artifacts under DIR; each run uses a new
-                     run-<UTC> subdirectory so reruns are idempotent
+                     run-<UTC>-<pid> subdirectory so reruns are idempotent
   --report-dir DIR   write rotation-report.json/.md to DIR
-                     (default: $repo/dist/rotation-<UTC>)
+                     (default: $repo/dist/rotation-<UTC>-<pid>)
   --keep             keep an automatically created work directory on success
   --json             print the JSON report to stdout
   --dry-run          run the full pipeline in throwaway directories and discard
@@ -152,7 +152,9 @@ if [ -z "$version" ]; then
 	version=$(tr -d '[:space:]' <"$repo/VERSION")
 fi
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+# Include the PID so two invocations started in the same UTC second (CI retry,
+# cron catch-up, or a shell loop) cannot share a run directory.
+stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 if [ -z "$report_dir" ]; then
 	report_dir="$repo/dist/rotation-$stamp"
 fi

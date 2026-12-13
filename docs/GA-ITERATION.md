@@ -78,7 +78,7 @@ deploy/verify-deployment.sh --renewals 3 --keep
 7. `make verify-deployment`：安装、serve、指标、admin、agent、告警、优雅退出全部通过；
 8. 完整门禁 `make check`、`make race`、`make e2e-acceptance`、`make post-install-acceptance` 不回归。
 
-报告默认写入 `dist/rotation-<UTC>/` 与 `dist/deploy-<UTC>/`，CI 会作为 artifact 上传；
+报告默认写入 `dist/rotation-<UTC>-<pid>/` 与 `dist/deploy-<UTC>/`，CI 会作为 artifact 上传；
 GA 候选的告警生命周期与文档一致性复核记录见
 [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固与最终 GA polish 回归见
 [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md) 和

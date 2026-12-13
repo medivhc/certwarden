@@ -65,6 +65,11 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 服务端 webhook 没有 `tier` 标签，按 [`alerting.md` §2.5](alerting.md#25-阈值与升级路径)
 的剩余天数映射到 L2/L3，并按 `type + certificate_id` 去重。
 
+> **两侧边界不同。** Prometheus 的到期 L3 是 `<3d`，webhook 阶梯在 `≤7d` 就已升 L3；
+> 剩余 3–7 天时同一证书可能 webhook 已 `critical`、Prometheus 仍 `warning`。单次续期失败
+> 在 webhook 是 L2 `error`，在 Prometheus 若 1h 内无新增则是 L1 `info`。按实际
+> `severity`/`tier` 执行对应时限，不要用一侧覆盖另一侧。
+
 `warden-server check` 默认沿用上表的 14 天/3 天到期窗口；如果服务端用 `alerts.rules_file`
 自定义了 webhook 到期分级，可用 `check --rules-file` 复用同一份规则（默认阶梯推导为
 30 天 WARN / 7 天 FAIL），避免巡检与通知阈值漂移。

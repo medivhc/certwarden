@@ -20,11 +20,20 @@
 
 ## 2. 等级、时限与通知通道
 
-| 等级 | 典型信号 | 首响时限 | 未缓解时 | 重复间隔 |
+webhook 与 Prometheus 的阈值**不是同一套**；同一张证书可能 webhook 已升 L3，而 Prometheus
+仍在 L2。值班以实际 payload 的 `severity`/`tier` 为准，不要用一侧的等级覆盖另一侧。
+
+| 等级 | Webhook `certificate.expiring` | Webhook `renewal.failed` | Prometheus `tier` | 首响/重复 |
 |---|---|---|---|---|
-| L1 `info` | 证书剩余 15–30d；5xx 1%–5%；容量 ≥50k | 当班 24h 内确认 | 记录并观察；进入 L2 窗口按 L2 处理 | 12h |
-| L2 `warning` | 证书剩余 8–14d；5xx >5%；单次续期失败；续期尝试异常放大 | 4h 内给出处置/缓解结论 | 升级 L3，并补工单记录 | 4h |
-| L3 `critical` | 证书剩余 ≤7d；服务宕机/readiness 失败；6h 内 ≥3 次续期失败；临期 24h 无尝试 | on-call 立即响应 | 1h 未恢复升级事故指挥官/发布负责人，冻结相关发布 | 1h |
+| L1 `info` | 剩余 15–30d | —（最低为 `error`） | 到期 14–30d；5xx 1%–5%；6h 内有失败但 1h 无新增；容量 ≥50k | 24h 确认，12h 重复 |
+| L2 `warning` | 剩余 8–14d | 剩余 >7d（`error`） | 到期 3–14d；5xx >5%；1h 内失败且 6h <3 次；10m 尝试量异常放大 | 4h 处置，4h 重复 |
+| L3 `critical` | 剩余 ≤7d | 剩余 ≤7d（`critical`） | 到期 <3d；服务宕机/readiness；6h 内 ≥3 次失败；临期 24h 无尝试；分发 5xx | 立即，1h 重复 |
+
+因此：
+
+- **单次续期失败**在 webhook 是 L2 `error`，在 Prometheus 若 1h 内无新增则是 L1 `info`；
+- **到期边界**webhook 在 ≤7d 升 L3，Prometheus 在 <3d 才升 L3；
+- `days_left` 按剩余时长向上取整：7d12h 仍算 8 天（`error`），6d23h 才算 7 天（`critical`）。
 
 通道差异：
 
@@ -62,7 +71,7 @@
   │
   ├─ 4. 按告警类型进入处置
   │     certificate.expiring → 核对续期计划、ACME/DNS 凭据、出站网络；
-  │                             ≤7d 或续期失败按 RUNBOOK §6.1/§6.3 处理
+  │                             webhook ≤7d / Prometheus <3d，或续期失败按 RUNBOOK §6.1/§6.3 处理
   │     renewal.failed       → 用 renewal_id 查日志/CA/DNS/代理；风暴见 RUNBOOK §6.4
   │     Prometheus 服务类    → /readyz、5xx、SQLite 锁、磁盘；见 RUNBOOK §5/§6
   │
@@ -170,7 +179,7 @@ warden-server alerts silences --json 2>/dev/null
 
 | 场景 | 先看 | 处置与升级 |
 |---|---|---|
-| `certificate.expiring`（L1/L2） | 续期计划、ACME/DNS 凭据、出站网络 | 确认续期任务；≤7d 直接按 L3 处理；见 [`RUNBOOK.md` §6.1](RUNBOOK.md#61-ca-断连) |
+| `certificate.expiring`（L1/L2） | 续期计划、ACME/DNS 凭据、出站网络 | 确认续期任务；webhook ≤7d / Prometheus <3d 直接按 L3 处理；见 [`RUNBOOK.md` §6.1](RUNBOOK.md#61-ca-断连) |
 | `certificate.expiring`（L3） | 剩余天数、最近续期结果、CA/ DNS 日志 | on-call 立即处置并准备手工重签；1h 未恢复升级事故指挥官 |
 | `renewal.failed`（L2/L3） | `renewal_id`、CA 状态、DNS/代理、429 | 按 [`RUNBOOK.md` §6.1/§6.4](RUNBOOK.md#64-并发续期风暴) 处理；≤7d 按 L3 |
 | Prometheus 服务类（L2/L3） | `/readyz`、5xx、SQLite 锁、磁盘、`check --json` | 先止血再定位；1h 未恢复升级事故指挥官并冻结发布 |

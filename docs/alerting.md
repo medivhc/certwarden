@@ -119,7 +119,8 @@ Prometheus 规则是独立通道，阈值直接写在
 
 服务端 webhook/SMTP 与 Prometheus 是独立通道，阈值和升级语义不同；值班时应以**事件的实际
 severity/tier 和下方阈值**为准，不要把“已收到通知”当成“已处置”。服务端 payload 本身没有
-`tier` 标签，续期失败按剩余天数映射到 L2/L3：
+`tier` 标签，续期失败按剩余天数（向上取整）映射到 L2/L3；webhook 的到期 L3 边界是 ≤7d，
+Prometheus 的到期 L3 边界是 <3d，3–7d 区间两侧等级可能不同：
 
 | 通道/事件 | 级别 | 触发阈值 | 建议通知 | 首响与升级 |
 |---|---|---|---|---|
@@ -131,6 +132,11 @@ severity/tier 和下方阈值**为准，不要把“已收到通知”当成“�
 | Prometheus `tier=L1` | `info` | 到期 `14–30d`；5xx `1%–5%`；6h 内有失败但 1h 无新增；容量 ≥50k | chat | 记录并观察，12h 重复 |
 | Prometheus `tier=L2` | `warning` | 到期 `3–14d`；5xx `>5%`；1h 内单次续期失败；10m 续期尝试异常放大；其它 warning | chat/值班 + 工单 | 4h 内处理；未缓解升级 L3 |
 | Prometheus `tier=L3` | `critical` | 到期 `<3d`；服务宕机/readiness 失败；6h 内 ≥3 次续期失败；临期但 24h 无尝试；分发 5xx | on-call 呼叫 | 立即处理，1h 重复直到恢复 |
+
+> **同一证书可能两侧等级不同。** 例如剩余 5 天时，webhook 已按 `expiring-7d` 发 L3
+> `critical`，而 Prometheus 仍在 `3–14d` 的 L2 `warning`；单次续期失败在 webhook 是 L2
+> `error`，在 Prometheus 若 1h 内无新增则是 L1 `info`。按收到的实际 `severity`/`tier`
+> 执行对应时限，不要用一侧覆盖另一侧。
 
 **升级路径**（与 [`deploy/monitoring/alertmanager.yml`](../deploy/monitoring/alertmanager.yml) 的
 `tier` 路由和 inhibit 规则一致）：
@@ -287,7 +293,8 @@ alerts:
 {{.Title}} {{.Message}} {{.SentAt}} {{.Event}}
 ```
 
-`NotAfter` 和 `SentAt` 已格式化为 RFC3339，`DaysLeft` 是整数；`.Event` 保留原始结构体。
+`NotAfter` 和 `SentAt` 已格式化为 RFC3339，`DaysLeft` 是按剩余时长向上取整的整数（与到期
+规则同一口径）；`.Event` 保留原始结构体。
 
 运维命令（无需重启 `serve`）：
 

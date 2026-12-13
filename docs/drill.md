@@ -15,7 +15,7 @@
 # 单证书：签发 -> 3 轮续期 -> 备份 -> 恢复 -> 校验
 ./bin/warden-server drill --renewals 3 --work-dir /var/tmp/cw-drill --keep
 
-# 并行轮换演练：默认 4 worker x 3 轮，报告写入 dist/rotation-<UTC>/
+# 并行轮换演练：默认 4 worker x 3 轮，报告写入 dist/rotation-<UTC>-<pid>/
 make rotation-drill
 
 # 小规模快速验证
@@ -40,10 +40,11 @@ scripts/ops-drill-walkthrough.sh
 表示全部 worker 和断言通过。
 
 演练脚本是幂等的：`deploy/drill.sh --stage DIR` 每次写入
-`DIR/var/lib/certwarden-drill/run-<UTC>`，`rotation-drill.sh --work-dir DIR` 每次写入
-`DIR/run-<UTC>`，`recovery-drill.sh --work-dir DIR` 每次写入 `seed-<UTC>`/`restored-<UTC>`。
-用同一目录重跑不会复用上一次的 data、worker 或半成品证书状态，适合 CI/cron 重试；旧目录保留
-便于对比失败现场。
+`DIR/var/lib/certwarden-drill/run-<UTC>-<pid>`，`rotation-drill.sh --work-dir DIR` 每次写入
+`DIR/run-<UTC>-<pid>`，`recovery-drill.sh --work-dir DIR` 每次写入
+`seed-<UTC>-<pid>`/`restored-<UTC>-<pid>`。目录名带 PID，即使两次运行落在同一 UTC 秒
+（CI 重试、cron 补偿、shell 循环）也不会共享目录。用同一目录重跑不会复用上一次的 data、
+worker 或半成品证书状态，适合 CI/cron 重试；旧目录保留便于对比失败现场。
 
 ## 2. 到期模拟机制
 
@@ -103,9 +104,9 @@ deploy/rotation-drill.sh [--workers N] [--renewals N] [--ca-pool N] \
 - worker 并行运行，任一失败则整体失败；
 - 默认 `--ca-pool 2`，并默认在 `min(2, --renewals)` 轮模拟主 CA 故障，覆盖多 CA
   轮换与降级；单 CA 场景可显式传 `--ca-pool 1 --fail-ca-round 0`；
-- 默认报告目录为 `dist/rotation-<UTC>/`，包含 `rotation-report.json` 与
+- 默认报告目录为 `dist/rotation-<UTC>-<pid>/`，包含 `rotation-report.json` 与
   `rotation-report.md`；
-- `--work-dir DIR` 下每次运行新建 `run-<UTC>/`，复跑不会把上一次的 worker 数据/证书版本带进来；
+- `--work-dir DIR` 下每次运行新建 `run-<UTC>-<pid>/`，复跑不会把上一次的 worker 数据/证书版本带进来；
 - `--json` 把汇总 JSON 打到 stdout，适合 CI 或后续处理；
 - `--keep` 保留自动创建的临时工作目录，便于检查证书版本与私钥加密状态；
 - `--dry-run` 仍执行构建、全部 worker、断言和报告生成，但强制使用一次性工作/报告目录，

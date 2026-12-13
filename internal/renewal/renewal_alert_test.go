@@ -64,6 +64,48 @@ func TestFailedRenewalAlertSeverityFollowsRemainingDays(t *testing.T) {
 	}
 }
 
+// TestFailedRenewalSeverityRoundsUpPartialDays locks the documented boundary:
+// a certificate with 7d12h left is still an error (not yet "<=7d"), while one
+// with 6d23h left is critical. A floor-based calculation upgraded the former
+// too early and disagreed with the webhook ladder.
+func TestFailedRenewalSeverityRoundsUpPartialDays(t *testing.T) {
+	cases := []struct {
+		name      string
+		remaining time.Duration
+		want      string
+		wantDays  int
+	}{
+		{"just over seven days", 7*24*time.Hour + 12*time.Hour, "error", 8},
+		{"just under seven days", 7*24*time.Hour - time.Hour, "critical", 7},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			notAfter := time.Now().UTC().Truncate(time.Second).Add(tc.remaining)
+			f := newFixture(t, notAfter)
+			notifier := &fakeAlerts{}
+			s := newTestScheduler(t, f, &fakeIssuer{err: errors.New("CA unavailable")}, Options{Alerts: notifier})
+
+			if err := s.Tick(context.Background(), f.now); err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if err := s.ProcessDue(context.Background(), f.now); err == nil {
+				t.Fatal("ProcessDue expected failure")
+			}
+			events := notifier.snapshot()
+			if len(events) != 1 {
+				t.Fatalf("alerts = %d, want 1", len(events))
+			}
+			got := events[0]
+			if got.Severity != tc.want {
+				t.Fatalf("severity = %q, want %q (days_left=%v)", got.Severity, tc.want, got.DaysLeft)
+			}
+			if got.DaysLeft == nil || *got.DaysLeft != tc.wantDays {
+				t.Fatalf("days_left = %v, want %d", got.DaysLeft, tc.wantDays)
+			}
+		})
+	}
+}
+
 // TestAlertDeliveryFailureDoesNotMaskRenewalFailure ensures a broken webhook
 // cannot change renewal semantics: the renewal is still failed, metered, and
 // retried.

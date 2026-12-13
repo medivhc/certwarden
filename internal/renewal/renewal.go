@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -484,7 +485,9 @@ func (s *Scheduler) RequestFromAgent(ctx context.Context, certID, agentID, reaso
 	}
 	now := s.now().UTC()
 	if daysLeft <= 0 {
-		daysLeft = int(cert.NotAfter.Sub(now).Hours() / 24)
+		// Round up like EvaluateExpiry so "7d 12h left" is not treated as an
+		// already-critical certificate.
+		daysLeft = int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
 	}
 	active, err := s.store.GetActiveRenewal(ctx, certID)
 	if err == nil {
@@ -829,7 +832,9 @@ func (s *Scheduler) notifyFailure(ctx context.Context, r *model.Renewal, cert *m
 	if r == nil || cert == nil {
 		return
 	}
-	daysLeft := int(cert.NotAfter.Sub(now).Hours() / 24)
+	// Round up to whole days, matching alerts.EvaluateExpiry and the documented
+	// ">7d error, <=7d critical" boundary: 7d12h is still an error, not critical.
+	daysLeft := int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
 	severity := "error"
 	if daysLeft <= 7 {
 		severity = "critical"
