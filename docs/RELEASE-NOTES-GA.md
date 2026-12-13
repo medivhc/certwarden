@@ -2,14 +2,16 @@
 
 - **版本基线**：[`VERSION`](../VERSION) → `v1.0.0`（GA）；逐条用户可见变更见
   [`CHANGELOG.md`](../CHANGELOG.md)
-- **覆盖范围**：GA 基线能力 + p29–p34 收尾迭代（告警生命周期、契约门禁、审计与基准）。
-  p29–p34 的条目位于 `CHANGELOG.md` 的 `[Unreleased]`，正式 tag 时由发布负责人按
-  [`docs/RELEASE.md`](RELEASE.md) 从 CHANGELOG 提取 GitHub Release notes；本文是面向
-  升级与值班的合并说明。
+- **覆盖范围**：GA 基线能力 + p29–p37 收尾迭代（告警生命周期、契约门禁、审计、基准、
+  post-GA 加固与 GA polish）。p29–p37 的条目位于 `CHANGELOG.md` 的 `[Unreleased]`，正式 tag
+  时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 从 CHANGELOG 提取 GitHub Release notes；
+  本文是面向升级与值班的合并说明。
 - **发布定位**：服务端分发、真实 ACME 调度、三级告警、告警生命周期与发布门禁均已接通；
   dashboard 发布与真实公网 ACME/DNS staging 验收仍按第 5 节单独跟踪。
 - **验收记录**：GA 候选的自动化门禁与证据见
-  [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)；逐项签字见
+  [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固见
+  [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)，最终回归与
+  OpenAPI 契约修正见 [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；逐项签字见
   [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 
 本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
@@ -50,7 +52,9 @@
    `toolchain go1.26.12`）。发布门禁新增 `make lint` 与 `make security-scan`；
    `gosec` / `govulncheck` 必须零告警，已知依赖漏洞已随 Go 1.26 与
    `x/net`/`x/crypto`/`go-jose` 升级清除。post-GA 收尾记录见
-   [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)。
+   [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)，最终 GA
+   回归与 OpenAPI 契约修正见
+   [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。
 
 ## 3. 告警生命周期：ack / silence / recovery
 
@@ -181,7 +185,7 @@ warden-server alerts silences --json
 warden-server alerts unsilence --id sil_...
 ```
 
-## 4. 变更摘要（p29–p34）
+## 4. 变更摘要（p29–p37）
 
 | 迭代 | 用户可见变化 |
 |---|---|
@@ -189,8 +193,11 @@ warden-server alerts unsilence --id sil_...
 | p30 | 发布产物携带 `docs/openapi.yaml`，`verify-release.sh`/`pre-release-check.sh` 校验 `info.version` 与 `VERSION` 一致；恢复被覆盖的 CHANGELOG 条目 |
 | p31 | 回收 p30 合入时漏带的契约与监控改动；对齐 `MONITORING.md`/`alerting.md` 的告警场景与 `--list-scenarios` 入口 |
 | p32 | 告警生命周期 ack/silence/recovery 与 SQLite schema v2；多 Webhook 格式与按事件过滤；收敛 OpenAPI 响应码并修正告警场景文档 |
-| p33 | GA 候选门禁：告警生命周期 e2e、 `docs-consistency`、验收报告；新增告警生命周期 API 50/500 并发基准 |
+| p33 | GA 候选门禁：告警生命周期 e2e、`docs-consistency`、验收报告；新增告警生命周期 API 50/500 并发基准 |
 | p34 | 管理审计验收报告；`audit --json` 与 `GET /v1/admin/audit` 空结果返回 `[]` |
+| p35 | GA 发布说明：升级/回滚注意事项、p29–p34 变更索引、ack/silence/recovery 值班示例 |
+| p36 | post-GA 加固：`make lint`、`make security-scan` 接入 GA 门禁与 CI；Go 1.26 基线；TLS pin 会话恢复与依赖漏洞修复 |
+| p37 | GA 回归：复跑告警生命周期链路；OpenAPI 声明 `X-CW-Agent`、审计日期格式与空数组契约；补充 reload 状态枚举 |
 
 逐条变更与文档链接见 [`CHANGELOG.md`](../CHANGELOG.md) 的 `[Unreleased]` 段。
 
@@ -218,7 +225,9 @@ make ga-acceptance
 ```
 
 GA 候选的通过记录、门禁输出与已知限制见
-[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)。发布包的校验方式：
+[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固与最终回归记录见
+[`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md) 和
+[`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。发布包的校验方式：
 
 ```bash
 make release

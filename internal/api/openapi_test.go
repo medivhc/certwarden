@@ -27,7 +27,19 @@ type openAPIInfo struct {
 }
 
 type openAPIComponents struct {
-	Parameters map[string]openAPIParameter `yaml:"parameters"`
+	Parameters      map[string]openAPIParameter      `yaml:"parameters"`
+	SecuritySchemes map[string]openAPISecurityScheme `yaml:"securitySchemes"`
+}
+
+type openAPISecurityScheme struct {
+	Type string `yaml:"type"`
+	In   string `yaml:"in"`
+	Name string `yaml:"name"`
+}
+
+type openAPISchema struct {
+	Type   string `yaml:"type"`
+	Format string `yaml:"format"`
 }
 
 type openAPIOperation struct {
@@ -55,9 +67,11 @@ type openAPIMediaType struct {
 // at components.parameters. Shared path parameters are refs in the spec, so the
 // contract test has to resolve them to see name/in.
 type openAPIParameter struct {
-	Name string `yaml:"name"`
-	In   string `yaml:"in"`
-	Ref  string `yaml:"$ref"`
+	Name        string        `yaml:"name"`
+	In          string        `yaml:"in"`
+	Ref         string        `yaml:"$ref"`
+	Description string        `yaml:"description"`
+	Schema      openAPISchema `yaml:"schema"`
 }
 
 // resolve returns the inline name/in, following a components.parameters ref
@@ -101,6 +115,13 @@ func TestOpenAPIRouteContract(t *testing.T) {
 	}
 	if !strings.HasPrefix(doc.OpenAPI, "3.1") {
 		t.Fatalf("openapi version = %q, want 3.1.x", doc.OpenAPI)
+	}
+	header, ok := doc.Components.SecuritySchemes["agentHeader"]
+	if !ok {
+		t.Fatal("docs/openapi.yaml does not define the agentHeader security scheme")
+	}
+	if header.Type != "apiKey" || header.In != "header" || header.Name != "X-CW-Agent" {
+		t.Fatalf("agentHeader scheme = %+v, want apiKey in header named X-CW-Agent", header)
 	}
 
 	admin := NewAdminAPI(nil)
@@ -161,8 +182,14 @@ func TestOpenAPIRouteContract(t *testing.T) {
 		if info.auth && !hasSecurityScheme(op.Security, "agentBearer") {
 			t.Errorf("route %s requires bearer auth but OpenAPI operation does not declare agentBearer", key)
 		}
+		if info.auth && !hasSecurityScheme(op.Security, "agentHeader") {
+			t.Errorf("route %s requires X-CW-Agent but OpenAPI operation does not declare agentHeader", key)
+		}
 		if !info.auth && hasSecurityScheme(op.Security, "agentBearer") {
 			t.Errorf("route %s is public but OpenAPI operation requires agentBearer", key)
+		}
+		if !info.auth && hasSecurityScheme(op.Security, "agentHeader") {
+			t.Errorf("route %s is public but OpenAPI operation requires agentHeader", key)
 		}
 	}
 	for key := range specSet {
@@ -349,6 +376,43 @@ func TestOpenAPIResponseContract(t *testing.T) {
 	for key := range expected {
 		if !seen[key] {
 			t.Errorf("%s: response contract entry has no matching OpenAPI operation", key)
+		}
+	}
+}
+
+// TestOpenAPIAuditTimeParametersAllowDateOnly keeps the audit query contract in
+// sync with the handler, which accepts both RFC3339 timestamps and YYYY-MM-DD
+// dates. Declaring format: date-time here would reject the documented date-only
+// form in strict OpenAPI clients.
+func TestOpenAPIAuditTimeParametersAllowDateOnly(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("read docs/openapi.yaml: %v", err)
+	}
+	var doc openAPIDoc
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse docs/openapi.yaml: %v", err)
+	}
+	op, ok := doc.Paths["/v1/admin/audit"]["get"]
+	if !ok {
+		t.Fatal("docs/openapi.yaml is missing GET /v1/admin/audit")
+	}
+	found := map[string]bool{}
+	for _, param := range op.Parameters {
+		if param.Name != "since" && param.Name != "until" {
+			continue
+		}
+		found[param.Name] = true
+		if param.Schema.Format == "date-time" {
+			t.Errorf("%s declares format: date-time but the handler accepts YYYY-MM-DD", param.Name)
+		}
+		if !strings.Contains(param.Description, "YYYY-MM-DD") {
+			t.Errorf("%s description does not document the date-only form", param.Name)
+		}
+	}
+	for _, name := range []string{"since", "until"} {
+		if !found[name] {
+			t.Errorf("GET /v1/admin/audit is missing the %s parameter", name)
 		}
 	}
 }

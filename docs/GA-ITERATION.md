@@ -79,7 +79,9 @@ deploy/verify-deployment.sh --renewals 3 --keep
 
 报告默认写入 `dist/rotation-<UTC>/` 与 `dist/deploy-<UTC>/`，CI 会作为 artifact 上传；
 GA 候选的告警生命周期与文档一致性复核记录见
-[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)。
+[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固与最终 GA polish 回归见
+[`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md) 和
+[`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。
 
 ## 4. 不在本工作包内
 

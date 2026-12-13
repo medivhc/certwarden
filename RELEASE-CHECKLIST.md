@@ -144,7 +144,9 @@ make clean-install-smoke
 - [ ] `make verify-deployment` 通过：隔离安装 → `serve` → 指标 → agent → 告警 → 优雅退出。
 - [ ] `make ga-acceptance` 通过：lint、security、告警生命周期、OpenAPI/文档一致性、rotation、
       monitoring、deployment 七项 GA 门禁。post-GA 收尾记录见
-      [`docs/acceptance/p36-post-ga-hardening.md`](docs/acceptance/p36-post-ga-hardening.md)。
+      [`docs/acceptance/p36-post-ga-hardening.md`](docs/acceptance/p36-post-ga-hardening.md)，
+      最终回归与 OpenAPI 契约修正见
+      [`docs/acceptance/p37-ga-polish.md`](docs/acceptance/p37-ga-polish.md)。
 - [ ] `make p8-acceptance` 通过：版本一致性、全链路 drill、告警投递、发布包校验和、staging 安装。
 - [ ] `make e2e-acceptance` 通过：一条命令完成安装 → 签发 → 续期 → 备份 → 恢复 → 独立校验，
       并生成 `e2e-report.json` / `e2e-report.md`（`ok: true`）。
@@ -169,6 +171,7 @@ alert-selftest: ______________________________
 alert-lifecycle-e2e: ______________________________
 docs-consistency: ______________________________
 acceptance report: docs/acceptance/p33-ga-rc.md
+final GA regression report: docs/acceptance/p37-ga-polish.md
 install-test: ______________________________
 product-drill: ______________________________
 recovery-drill: ______________________________
@@ -269,6 +272,8 @@ restore: ______________________________
 - [ ] `docs/E2E-ACCEPTANCE.md`：一键验收用法、报告字段与通过标准已更新。
 - [ ] `docs/acceptance/p33-ga-rc.md`：GA 候选告警生命周期 e2e、OpenAPI/文档一致性复核与
       门禁证据已记录，并与本清单、CHANGELOG 的版本/变更一致。
+- [ ] `docs/acceptance/p37-ga-polish.md`：p32–p36 告警生命周期回归、`X-CW-Agent` /
+      审计日期 / 空数组 OpenAPI 契约修正已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

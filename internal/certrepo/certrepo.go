@@ -357,7 +357,7 @@ func (s *Service) BuildBundle(ctx context.Context, certID string, recipient [32]
 		CertificateID:     cert.ID,
 		Version:           version.Version,
 		PrimaryDomain:     cert.PrimaryDomain,
-		Names:             names,
+		Names:             append([]string{}, names...),
 		Issuer:            cert.Issuer,
 		Serial:            version.Serial,
 		NotBefore:         version.NotBefore.UTC(),

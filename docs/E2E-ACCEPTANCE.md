@@ -140,4 +140,5 @@ JSON 结构：
 发布前建议全部执行，并按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 记录证据。
 GA 候选（p33-ga-rc）的告警生命周期与 OpenAPI/文档一致性复核结果见
 [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)；post-GA 的 lint/安全扫描收尾见
-[`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)。
+[`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)，最终 GA
+回归与 OpenAPI 契约修正见 [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。

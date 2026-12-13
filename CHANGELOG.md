@@ -10,6 +10,13 @@
 
 ### Added
 
+- GA 候选回归与契约收尾（p37）：复跑 p32–p36 告警生命周期门禁
+  （`go build`/`go vet`/`go test` 与 `make alert-lifecycle-e2e`）；修正 OpenAPI 与实现偏差：
+  agent 受保护端点显式声明 `X-CW-Agent`（`agentHeader`）安全方案，
+  `GET /v1/admin/audit` 的 `since`/`until` 不再错误声明 `format: date-time`，
+  agent `grants`、order `names`、certificate/bundle `names` 空结果统一返回 `[]` 而非 `null`，
+  并补充 `AgentReport.reload_status` 枚举；新增契约测试与
+  [`docs/acceptance/p37-ga-polish.md`](docs/acceptance/p37-ga-polish.md) 验收记录。
 - post-GA 安全与 lint 收尾（p36）：新增 `make lint`（staticcheck v0.8.2）与
   `make security-scan`（gosec v2.30.0 + govulncheck v1.11.0），两者与告警生命周期、
   文档一致性一起并入 `make ga-acceptance` 和 CI。修复 staticcheck 发现的未使用包装函数、
