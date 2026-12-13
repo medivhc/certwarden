@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/net/idna"
 )
@@ -29,6 +30,13 @@ const (
 	// maxChainCertificates bounds the number of certificates accepted in one
 	// PEM chain. Real-world chains rarely exceed four certificates.
 	maxChainCertificates = 10
+	// maxPEMInputSize bounds any single PEM input before parsing. Leaf, chain,
+	// and key files are a few KiB; anything near this is abusive.
+	maxPEMInputSize = 4 << 20
+	// maxCertificateLifetime bounds the validity window accepted for a leaf.
+	// Public TLS certificates are far shorter; the cap only rejects wildly
+	// out-of-range material from a broken or hostile CA.
+	maxCertificateLifetime = 825 * 24 * time.Hour
 )
 
 // ErrInvalid marks malformed DNS names or certificate material. Callers can
@@ -196,6 +204,9 @@ func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
 // block must be whitespace, every block must be a CERTIFICATE, and the block
 // count is bounded.
 func decodeCertificatesPEM(data []byte) ([]*x509.Certificate, error) {
+	if len(data) > maxPEMInputSize {
+		return nil, fmt.Errorf("PEM input larger than %d bytes", maxPEMInputSize)
+	}
 	var certs []*x509.Certificate
 	rest := data
 	for {
@@ -228,6 +239,9 @@ func decodeCertificatesPEM(data []byte) ([]*x509.Certificate, error) {
 // ParsePrivateKey decodes a PEM-encoded PKCS#8, SEC1 EC, or PKCS#1 RSA private
 // key. Only a single recognised private-key block is accepted.
 func ParsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
+	if len(privateKeyPEM) > maxPEMInputSize {
+		return nil, invalidf("private key PEM larger than %d bytes", maxPEMInputSize)
+	}
 	trimmed := bytes.TrimLeft(privateKeyPEM, " \t\r\n")
 	if len(trimmed) == 0 || !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
 		return nil, invalidf("private key is not PEM")
@@ -290,6 +304,31 @@ func ValidateLeafProfile(leaf *x509.Certificate) error {
 	}
 	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 {
 		return invalidf("leaf certificate contains SANs other than DNS names")
+	}
+	return nil
+}
+
+// ValidateValidity checks that a leaf has a sane validity window and is usable
+// at now. A small positive skew tolerates clock drift for NotBefore, but
+// expired certificates are rejected immediately. Inverted windows
+// (NotBefore >= NotAfter) and lifetimes beyond maxCertificateLifetime are
+// rejected even though crypto/x509 parses them without complaint.
+func ValidateValidity(leaf *x509.Certificate, now time.Time, skew time.Duration) error {
+	if leaf == nil {
+		return invalidf("certificate is nil")
+	}
+	if !leaf.NotBefore.Before(leaf.NotAfter) {
+		return invalidf("certificate validity window is inverted: not before %s, not after %s",
+			leaf.NotBefore.UTC().Format(time.RFC3339), leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+	if lifetime := leaf.NotAfter.Sub(leaf.NotBefore); lifetime > maxCertificateLifetime {
+		return invalidf("certificate lifetime %s exceeds maximum %s", lifetime, maxCertificateLifetime)
+	}
+	if !leaf.NotAfter.After(now) {
+		return invalidf("certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+	if leaf.NotBefore.After(now.Add(skew)) {
+		return invalidf("certificate not valid before %s", leaf.NotBefore.UTC().Format(time.RFC3339))
 	}
 	return nil
 }

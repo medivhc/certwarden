@@ -604,11 +604,8 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
-	if !leaf.NotAfter.After(now) {
-		return nil, nil, fmt.Errorf("certrepo: certificate expired at %s", leaf.NotAfter.UTC())
-	}
-	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
-		return nil, nil, fmt.Errorf("certrepo: certificate not valid before %s", leaf.NotBefore.UTC())
+	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	var chainCerts []*x509.Certificate
 	if len(result.ChainPEM) > 0 {
