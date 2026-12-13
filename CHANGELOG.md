@@ -10,6 +10,12 @@
 
 ### Added
 
+- 备份损坏演练闭环与 OpenAPI 抽查（p44）：备份损坏演练的完好基线/覆盖恢复场景现在
+  捕获退出码、写 `*.exit`/`*.err` 和 `report.json`，并强制校验 `ok: true`；拒绝归档
+  只接受退出码 1，避免把用法错误或崩溃当成安全拒绝。`make backup-corruption-drill`
+  纳入 `RELEASE-CHECKLIST.md` 与 `docs/RELEASE.md` 发布前门禁。新增
+  `TestOpenAPISpotCheckP44` 对 5 个端点做运行时契约抽查。验收记录见
+  [`docs/acceptance/p44-ops-iteration.md`](docs/acceptance/p44-ops-iteration.md)。
 - 发布审计与备份损坏演练（p43）：复核 p40–p42 合入的 CHANGELOG、验收记录与文档入口，
   补齐 p41/p42 的验收报告链接；新增 `scripts/drill-backup-corruption.sh`
   （`make backup-corruption-drill`）与
