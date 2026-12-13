@@ -202,8 +202,8 @@ journalctl -u certwarden -g 'alerts: webhook delivery failed|alert notification 
 
 `--scenario` 只改变合成 payload 的标题/消息/错误/剩余天数；除 `expiry` 使用
 `certificate.expiring`（`warning`、14 天、规则 `expiring-14d`）外，其余 preset 的 `type`
-仍是当前生产唯一会发的 `renewal.failed`。它用于验证 receiver 模板与 on-call 阅读体验，
-不代表生产会发新的告警类型。
+都是 `renewal.failed`。生产环境会同时发送到期告警（`certificate.expiring`）和续期失败告警
+（`renewal.failed`），preset 不会引入新的告警类型；它用于验证 receiver 模板与 on-call 阅读体验。
 
 | 场景 | severity | days_left | error 关键字 | 对应演练 |
 |---|---|---|---|---|

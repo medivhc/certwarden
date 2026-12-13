@@ -168,6 +168,15 @@
 
 ### Fixed
 
+- P32 发布迭代收敛 OpenAPI 响应契约：`POST /v1/admin/orders`、`/orders/{id}/continue` 和
+  `/certificates/{id}/renew` 的 handler 把所有服务错误映射为 `400`/`409`，不会经过
+  `writeServiceError`，因此删除文档和 `TestOpenAPIResponseContract` 中不可达的 `500`，
+  让发布契约与真实状态码集合一致。
+- P32 交叉核对告警场景文档：`MONITORING.md` 不再声称 `renewal.failed` 是“当前生产唯一会发”
+  的事件类型（到期调度同样会发 `certificate.expiring`）；`TestAlertScenarioTablesStayInSync`
+  新增 `alerting.md` 的事件类型与 `--list-scenarios` 自检入口校验，并对换行后的旧措辞做
+  空白归一化检查，避免负向断言漏检。`deploy/README.md` 同步把 `--list-scenarios` 描述为
+  全部 preset（含 RUNBOOK §6 的四类故障场景）。
 - 修复 `p30-release-prep` 合入 `main` 时漏带的契约与监控改动：恢复
   `internal/api/openapi_test.go` 的 `openAPIResponse` 类型、`docs/openapi.yaml` 的
   `401/404/410/429/500` 响应声明，以及 `AgentAPI.Routes` 让中间件与 `/metrics`

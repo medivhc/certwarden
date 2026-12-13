@@ -257,7 +257,7 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 # 只打印 payload，不发请求
 warden-server alert-test --dry-run
 
-# 查看与 RUNBOOK §6 对应的四类故障场景
+# 查看全部 preset（含 RUNBOOK §6 的四类故障场景）
 warden-server alert-test --list-scenarios
 warden-server alert-test --dry-run --scenario disk-full --domain drill.example
 
