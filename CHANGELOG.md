@@ -10,12 +10,6 @@
 
 ### Added
 
-- post-GA 安全与 lint 收尾（p36）：新增 `make lint`（staticcheck v0.8.2）与
-  `make security-scan`（gosec v2.30.0 + govulncheck v1.11.0），两者与告警生命周期、
-  文档一致性一起并入 `make ga-acceptance` 和 CI。修复 staticcheck 发现的未使用包装函数、
-  nil context、弃用 API 与可简化分支；修复 gosec 的 TLS 会话恢复校验绕过风险和整数转换，
-  其余经复核的文件/命令/随机数调用均加上带规则 ID 与理由的 `#nosec` 抑制。验收记录见
-  [`docs/acceptance/p36-post-ga-hardening.md`](docs/acceptance/p36-post-ga-hardening.md)。
 - GA 发布说明（p35）：新增 [`docs/RELEASE-NOTES-GA.md`](docs/RELEASE-NOTES-GA.md)，
   汇总 GA 亮点、升级/回滚注意事项、p29–p34 变更索引、已知限制与验收命令，
   并为告警生命周期 ack / silence / recovery 提供可复制的值班用法示例；README、
