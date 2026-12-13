@@ -240,16 +240,6 @@
 
 ### Fixed
 
-- P40 告警升级文档桌面走查拆分 webhook 与 Prometheus 阈值：不再用一张合并表把
-  “单次续期失败”固定为 L2，也不再把 webhook 的 ≤7d L3 边界套到 Prometheus 的 <3d 规则上。
-  `RUNBOOK.md` §5.1、`runbook-alert-escalation.md`、`alerting.md` §2.5 和 `MONITORING.md`
-  §1.1 现在明确同一证书在 3–7d 区间可能 webhook 已 L3、Prometheus 仍 L2；新增文档契约测试。
-- P40 修复续期失败告警的 7 天边界：`days_left` 改为与到期规则一致的向上取整，7d12h 仍为
-  `error`（>7d），6d23h 才是 `critical`（≤7d）；新增边界回归测试，避免提前升级。
-- P40 补齐演练脚本的幂等性：`drill.sh`/`rotation-drill.sh`/`recovery-drill.sh`/`ops-drill.sh`
-  的 `run-<UTC>`/`seed-<UTC>` 目录名加入 PID，同一 UTC 秒内的并发或重试不再共享目录；
-  `docs/drill.md`、`RUNBOOK.md`、`deploy/README.md` 与 `--help` 同步，新增契约测试锁定
-  防碰撞规则。验收记录见 [`docs/acceptance/p40-ops-iter.md`](docs/acceptance/p40-ops-iter.md)。
 - W43 验收走查修复 agent 注册的一次性 token 被提前消耗：`agent_name` 与 token 绑定的名称
   不一致时，服务端现在在消费 token 的同一事务内校验并返回 `ErrEnrollNameMismatch`，token
   保持可用；改对名称后可用同一 token 重新注册。新增 store 与 HTTP 集成回归测试，验收记录见
