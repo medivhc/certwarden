@@ -64,6 +64,10 @@
   `make bench-multica`。单 CA 与 8-CA 在无停顿轮次都约 176–238 rotations/s，说明
   CA 池大小不提升吞吐，SQLite 与共享盘 fsync 才是瓶颈；2000 张批次会放大秒级尾延迟，
   建议单批控制在 1000 张以内。数据见 [`docs/benchmarks.md`](docs/benchmarks.md)。
+- p29 多证书并发轮换三档：新增 `BenchmarkMultiCertRotationTiers`（3 个 CA、32 worker、
+  100/500/1000 张证书）并纳入 `make bench-multica`；实测三档稳态吞吐约 196–210/s，
+  聚合单张成本约 5.0–5.1 ms，说明批次大小不改变单实例吞吐上限，只放大整批耗时和
+  fsync 停顿的尾部影响。数据与复现命令见 [`docs/benchmarks.md`](docs/benchmarks.md)。
 - 演练常态化：新增 `deploy/ops-drill.sh` 与 `make ops-drill`，一条命令串起告警/轮换链路
   证据（`drill.result` 失败/成功、`alert-test` 全 preset 与 12 条并发风暴）、并行轮换风暴
   和 `BenchmarkRotationStorm` smoke，默认产出 `dist/ops-drill-<UTC>/` JSON/Markdown 报告；

@@ -38,3 +38,20 @@ func BenchmarkMultiCertRotationScale(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkMultiCertRotationTiers covers the production-representative
+// 100/500/1000 certificate tiers at a fixed 3-CA pool and 32 workers. It
+// complements BenchmarkMultiCertRotationScale (250/1000/2000) so the common
+// small and medium batches can be compared without rerunning the 2000-cert
+// tier, which amplifies fsync tail latency on a shared disk.
+func BenchmarkMultiCertRotationTiers(b *testing.B) {
+	const (
+		numCAs  = 3
+		workers = 32
+	)
+	for _, certs := range []int{100, 500, 1000} {
+		b.Run(fmt.Sprintf("certs=%d/cas=%d/workers=%d", certs, numCAs, workers), func(b *testing.B) {
+			benchmarkConcurrentRotation(b, certs, workers, numCAs)
+		})
+	}
+}

@@ -18,8 +18,9 @@
 - `internal/drill/storm_benchmark_test.go`：200/500/1000 张证书、16/32/64 worker 的
   3-CA 轮换风暴（`BenchmarkRotationStorm`）
 - `internal/drill/iter_benchmark_test.go`：1/3/5/8 个 CA 的并发轮换对比
-  （`BenchmarkMultiCARotationConcurrent`）与 250/1000/2000 张证书的并发轮换规模
-  （`BenchmarkMultiCertRotationScale`）
+  （`BenchmarkMultiCARotationConcurrent`）、250/1000/2000 张证书的并发轮换规模
+  （`BenchmarkMultiCertRotationScale`），以及 100/500/1000 张常备三档
+  （`BenchmarkMultiCertRotationTiers`）
 
 > 适用版本：`v1.0.0`（以仓库根目录 [`VERSION`](../VERSION) 为准）。
 > 最近复测：2026-12-13（UTC 2026-12-12 16:28 起）。多 CA 轮换/校验规模基准基于
@@ -39,6 +40,10 @@
 > p26 多 CA/多证书并发轮换扩展：2026-12-13（UTC 2026-12-12 22:29 起），基于
 > `origin/main` @ `9feaf62`（p25/p26 已合入）；共享盘多次出现约 2 s 的 fsync 停顿，
 > 结论以 p50 和无停顿轮次为准，结果见《p26 多 CA / 多证书并发轮换规模迭代》。
+> p29 多证书并发轮换三档：2026-12-13（UTC 2026-12-13 01:21 起），基于
+> `origin/main` @ `57c48bc`（p28/p29 已合入）；共享盘 4 KiB fsync 中位 **10.09 ms**、
+> P95 **474.17 ms**，load average 1.9–3.4；结果见
+> 《p29 多证书并发轮换三档（100/500/1000）》。
 > 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
 
@@ -117,11 +122,12 @@ go test ./internal/renewal -run '^$' -bench 'BenchmarkBatchRenewalHighConcurrenc
 go test ./internal/renewal -run '^$' -bench 'BenchmarkRenewalStorm'                -benchtime=1x -count=3
 go test ./internal/drill   -run '^$' -bench 'BenchmarkRotationStorm'               -benchtime=1x -count=3
 
-# p26 多 CA/多证书并发轮换：1/3/5/8 CA 与 250/1000/2000 张，一批算一次迭代
+# p26/p29 多 CA/多证书并发轮换：1/3/5/8 CA、250/1000/2000 张与 100/500/1000 三档
 make bench-multica
 # 等价
 go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCARotationConcurrent' -benchtime=1x -count=5
 go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCertRotationScale'    -benchtime=1x -count=5
+go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCertRotationTiers'    -benchtime=1x -count=5
 ```
 
 > `make bench` 的 certrepo 部分会同时运行 `BenchmarkValidateIssuedScale`
@@ -718,6 +724,43 @@ go test ./internal/drill -run '^$' -bench 'BenchmarkMultiCertRotationScale'    -
   退化，而是 32 路 worker 在更长批次里持续撞上磁盘队列。
 - **大规模补签/演练应分批。** 单批控制在 1000 张以内（约 4.5 s），或在低峰期执行；
   同时监控磁盘 fsync p99 与续期失败率，不要只按单张 p50 估算整批时间。
+
+## p29 多证书并发轮换三档（100/500/1000）
+
+p26 的证书规模扫描是 250/1000/2000，覆盖了大批次和超大批次，但日常容量评估更常
+关心 100/500/1000 三档。本轮新增 `BenchmarkMultiCertRotationTiers`：固定 3 个本地 CA、
+32 worker，复用 `benchmarkConcurrentRotation` 的完整 `Schedule` → `Execute` → 版本递增
+路径，分别轮换 100、500、1000 张证书。它与 `BenchmarkMultiCertRotationScale` 并存，
+后者继续保留 250/1000/2000 的历史对照。
+
+复测于 2026-12-13（UTC 2026-12-13 01:21–01:23）在 `origin/main` @ `57c48bc`
+上进行，`-count=5`、`-benchtime=1x`，取中位数。同期 load average 为 1.9–3.4，
+磁盘使用率 95%、可用约 14 GiB，4 KiB `fsync` 中位 **10.09 ms**、P95 **474.17 ms**。
+
+```bash
+make bench-multica BENCH_MULTICA_COUNT=5
+# 只跑三档
+go test ./internal/drill -run '^$' \
+  -bench 'BenchmarkMultiCertRotationTiers' -benchtime=1x -count=5 -benchmem
+```
+
+| 证书数 | 整批耗时中位 | p50 中位 | p95 中位 | p95 最大 | 吞吐中位 | 无停顿轮次吞吐 | 吞吐区间 | 停顿轮次 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 0.50 s | 160.1 ms | 195.0 ms | 239.9 ms | 200.5/s | 177.7–206.0/s | 177.7–206.0/s | 0/5 |
+| 500 | 2.53 s | 156.2 ms | 213.1 ms | 2.50 s | 197.3/s | 197.3–214.1/s | 57.2–214.1/s | 2/5 |
+| 1,000 | 5.10 s | 137.3 ms | 204.8 ms | 1.92 s | 196.0/s | 196.0–238.4/s | 75.5–238.4/s | 2/5 |
+
+- **三档的稳态吞吐都在 196–210/s。** 100 张的无停顿轮次为 178–206/s，500 张为
+  197–214/s，1000 张为 196–238/s；批次变大没有提升单实例吞吐，仍然受 SQLite 单写
+  连接与共享盘 fsync 限制。
+- **单张成本基本恒定。** 聚合 `ns/rotation` 中位约 5.0–5.1 ms，单张分配约 84 KB
+  （约 1.46 k allocs），与 p26 的 500/1000 张结果一致。p50 端到端时延为
+  137–160 ms，主要是 32 个 worker 排队重叠 fsync 的等待。
+- **整批耗时近似线性，但尾部会被 fsync 停顿放大。** 100/500/1000 张的中位批次耗时
+  为 0.50/2.53/5.10 s；500 和 1000 张各出现 2/5 轮约 1.9–2.5 s 的 p95 尖峰，
+  使吞吐区间下探到 57–76/s。100 张批次较短，本轮没有撞上秒级停顿。
+- **容量建议不变。** 100–500 张适合对尾延迟敏感的补签/演练；1000 张整批约 5 s，
+  仍在 p26 给出的单批上限内；超过 1000 张应分批，并结合磁盘 fsync p99 评估。
 
 ## 容量建议
 

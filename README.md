@@ -51,6 +51,7 @@ make ga-acceptance        # GA 门禁：rotation + monitoring + deployment
 make bench             # 控制面：Store 扫描/落盘/并发续期/调度 Tick
 make bench-issue       # 100 并发签发 + 100 张批量续期
 make bench-rotation    # 多 CA 轮换规模
+make bench-multica     # 1/3/5/8 CA、250/1000/2000 张 + 100/500/1000 张并发轮换
 make bench-storm       # 8–64 并发续期 + 500/1000 张风暴 + 3-CA 轮换
 
 # 版本化发布包（版本取自仓库根目录 VERSION；linux/amd64 + linux/arm64 + SHA256SUMS）

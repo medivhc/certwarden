@@ -57,6 +57,15 @@ func TestBenchmarkDocIsLinkedAndComplete(t *testing.T) {
 	if !strings.Contains(makefile, "\nbench-multica:\n") {
 		t.Error("Makefile has no bench-multica target")
 	}
+	if !strings.Contains(makefile, "BenchmarkMultiCertRotationTiers") {
+		t.Error("Makefile bench-multica does not run BenchmarkMultiCertRotationTiers")
+	}
+	if !strings.Contains(doc, "BenchmarkMultiCertRotationTiers") {
+		t.Error("docs/benchmarks.md does not document BenchmarkMultiCertRotationTiers")
+	}
+	if !strings.Contains(doc, "100/500/1000") {
+		t.Error("docs/benchmarks.md does not document the 100/500/1000 rotation tiers")
+	}
 	for _, pkg := range []string{"./internal/store", "./internal/certrepo", "./internal/renewal"} {
 		if !strings.Contains(doc, pkg) {
 			t.Errorf("docs/benchmarks.md does not document benchmark package %s", pkg)

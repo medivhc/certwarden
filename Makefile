@@ -114,11 +114,12 @@ bench-storm:
 	$(GO) test ./internal/renewal -run '^$$' -bench 'BenchmarkRenewalStorm'                -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
 	$(GO) test ./internal/drill   -run '^$$' -bench 'BenchmarkRotationStorm'               -benchtime=$(BENCH_STORM_TIME) -count=$(BENCH_STORM_COUNT)
 
-# Multi-CA / multi-cert concurrent rotation: 1/3/5/8 CA pools at 500 certs and
-# 250/1000/2000 certs at a 3-CA pool. Deliberately I/O heavy; run on an idle
-# machine and compare medians, not best runs.
+# Multi-CA / multi-cert concurrent rotation: 1/3/5/8 CA pools at 500 certs,
+# 250/1000/2000 certs at a 3-CA pool, and the 100/500/1000 production tiers.
+# Deliberately I/O heavy; run on an idle machine and compare medians, not best
+# runs.
 bench-multica:
-	$(GO) test ./internal/drill -run '^$$' -bench 'BenchmarkMultiCARotationConcurrent|BenchmarkMultiCertRotationScale' -benchtime=$(BENCH_MULTICA_TIME) -count=$(BENCH_MULTICA_COUNT)
+	$(GO) test ./internal/drill -run '^$$' -bench 'BenchmarkMultiCARotationConcurrent|BenchmarkMultiCertRotationScale|BenchmarkMultiCertRotationTiers' -benchtime=$(BENCH_MULTICA_TIME) -count=$(BENCH_MULTICA_COUNT)
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.
