@@ -17,28 +17,16 @@ import (
 )
 
 // metricLabelSchema is the monitoring contract between internal/telemetry and
-// the alert rules. Adding a metric or label requires updating this table and
-// the operator documentation.
-var metricLabelSchema = map[string][]string{
-	"certwarden_certificate_expiry_seconds":    {"domain"},
-	"certwarden_renewals_total":                {"result"},
-	"certwarden_scheduler_tick_seconds":        nil,
-	"certwarden_orders_total":                  {"challenge", "status"},
-	"certwarden_acme_attempts_total":           {"ca", "result"},
-	"certwarden_acme_fallbacks_total":          {"from", "to"},
-	"certwarden_distribution_requests_total":   {"code"},
-	"certwarden_dns_present_total":             {"provider", "result"},
-	"certwarden_dns_present_seconds":           {"provider", "result"},
-	"certwarden_dashboard_publish_total":       {"result"},
-	"certwarden_dashboard_certificates_total":  {"state"},
-	"certwarden_dashboard_drift_total":         nil,
-	"certwarden_certificates_total":            {"status"},
-	"certwarden_agents_total":                  {"status"},
-	"certwarden_agent_last_seen_seconds":       {"agent"},
-	"certwarden_health_checks_total":           {"status"},
-	"certwarden_http_requests_total":           {"code", "method"},
-	"certwarden_http_request_duration_seconds": {"code", "method"},
-}
+// the alert rules. It is derived from the production metric catalog so a new
+// family cannot be documented in one place and forgotten in the other.
+var metricLabelSchema = func() map[string][]string {
+	catalog := telemetry.Catalog()
+	schema := make(map[string][]string, len(catalog))
+	for _, doc := range catalog {
+		schema[doc.Name] = doc.Labels
+	}
+	return schema
+}()
 
 // TestTelemetryMatchesRuleSchema renders every metric family and compares the
 // exposed names and label sets with the schema used by the rules.
@@ -63,7 +51,8 @@ func TestTelemetryMatchesRuleSchema(t *testing.T) {
 	m.ObserveHealth("not_ready")
 	m.ObserveHTTP("GET", 503, 10*time.Millisecond)
 
-	exposed := parseExposition(t, m.Render())
+	rendered := m.Render()
+	exposed := parseExposition(t, rendered)
 	if len(exposed) != len(metricLabelSchema) {
 		t.Fatalf("telemetry exposes %d families, schema has %d: %v", len(exposed), len(metricLabelSchema), sortedKeys(exposed))
 	}
@@ -80,6 +69,18 @@ func TestTelemetryMatchesRuleSchema(t *testing.T) {
 	for name := range metricLabelSchema {
 		if _, ok := exposed[name]; !ok {
 			t.Errorf("schema documents %s but telemetry does not expose it", name)
+		}
+	}
+	catalog := telemetry.Catalog()
+	if len(catalog) != len(metricLabelSchema) {
+		t.Fatalf("catalog has %d families, schema has %d", len(catalog), len(metricLabelSchema))
+	}
+	for _, doc := range catalog {
+		if want := "# HELP " + doc.Name + " " + doc.Help; !strings.Contains(rendered, want) {
+			t.Errorf("catalog HELP mismatch for %s: missing %q", doc.Name, want)
+		}
+		if want := "# TYPE " + doc.Name + " " + doc.Type; !strings.Contains(rendered, want) {
+			t.Errorf("catalog TYPE mismatch for %s: missing %q", doc.Name, want)
 		}
 	}
 }

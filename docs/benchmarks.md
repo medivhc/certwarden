@@ -1045,6 +1045,54 @@ tmpfs 控制组（同代码，`TMPDIR` 指向内存盘，`-count=5`）：
 - **不改变生产代码。** 本轮只新增基准、Makefile 入口和文档；`ReconcileExpiry`
   的实现与 P38 一致。
 
+## agent 生命周期遥测基准（p49）
+
+本节测量 p48 接线的 agent 生命周期投影与 `/metrics` 暴露成本：`serve` 每个
+`dashboard.refresh_interval`（默认 60s）从 SQLite 读取 agent 与安装报告，重建
+`certwarden_agents_total{status}` 与整族替换的
+`certwarden_agent_last_seen_seconds{agent}`；Prometheus 每次抓取再渲染文本 exposition。
+
+基准代码：
+
+- `internal/inventory/benchmark_test.go`：`BenchmarkAgentLifecycleProjection` 覆盖
+  100/1,000/10,000 个 active agent 的 `Refresh`，证书数据为空，仅衡量 agent 投影
+  （状态计数、last-seen 计算、标签构造与整族替换）。
+- `internal/telemetry/benchmark_test.go`：`BenchmarkAgentLifecycleExposition` 覆盖同规模
+  的 `SetAgentLastSeenSeries` + `Render`，即一次 scrape 的成本。
+
+复现：
+
+```bash
+make bench-agent-lifecycle
+# 等价
+go test ./internal/inventory -run '^$' -bench 'BenchmarkAgentLifecycleProjection' \
+  -benchtime=50x -count=3 -benchmem
+go test ./internal/telemetry -run '^$' -bench 'BenchmarkAgentLifecycleExposition' \
+  -benchtime=50x -count=3 -benchmem
+```
+
+测试环境：12th Gen Intel Core i7-12700、共 20 个逻辑线程、Linux、共享主机，
+Go 1.26.12；磁盘使用率约 98%，但本节为纯内存 CPU 工作，受磁盘影响很小。
+取 `-count=3` 的中位数：
+
+| agent 数 | `Refresh` 中位 | 分配 | 一次 scrape 中位 | 分配 |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 35.9 µs | 25.9 KB / 344 allocs | 82.8 µs | 50.4 KB / 729 allocs |
+| 1,000 | 324.5 µs | 401 KB / 3,060 allocs | 542 µs | 476 KB / 7,038 allocs |
+| 10,000 | 3.76 ms | 3.35 MB / 30.2k allocs | 7.03 ms | 5.93 MB / 70.1k allocs |
+
+判读：
+
+- 投影近似线性，约 0.38 µs/agent；10k agent 每 60s 刷新一次，平均 CPU 占用远低于
+  0.01%，不是调度或 API 的瓶颈。
+- scrape 约 0.70 µs/序列；10k agent 约 7 ms，远低于默认 10s scrape timeout。
+- 主要成本是 `map[string]time.Time` 与标签字符串的分配；若 fleet 继续增长到数十万，
+  应先降低基数（按域名/租户分片）或延长刷新周期，而不是缩短 scrape timeout。
+- 与 p48 的 `TestAgentTelemetryFollowsRevocation` 配合：吊销后的 agent 不进入
+  last-seen 序列，所以稳态序列数等于 active agent 数，不会因历史吊销持续增长。
+
+指标含义、告警映射与新增指标检查单见 [`TELEMETRY.md`](TELEMETRY.md) §6。
+
 ## 容量建议
 
 以 90 天证书、30 天续期窗口估算：稳态每日续期量 ≈ `证书数 / 90`。

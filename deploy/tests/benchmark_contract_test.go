@@ -118,6 +118,8 @@ func TestBenchmarkDocNamesExistInSource(t *testing.T) {
 		"internal/drill/benchmark_test.go",
 		"internal/drill/storm_benchmark_test.go",
 		"internal/drill/iter_benchmark_test.go",
+		"internal/inventory/benchmark_test.go",
+		"internal/telemetry/benchmark_test.go",
 	} {
 		source.WriteString(readFile(t, name))
 		source.WriteByte('\n')
