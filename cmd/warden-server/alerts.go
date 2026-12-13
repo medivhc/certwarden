@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -99,13 +100,32 @@ func bindAlertFilters(fs *flag.FlagSet, filter *alertFilterFlags) {
 
 func (f alertFilterFlags) match() alerts.Match {
 	return alerts.Match{
-		Key:           strings.TrimSpace(*f.key),
+		Key:           decodeAlertKey(*f.key),
 		Type:          strings.TrimSpace(*f.typ),
 		CertificateID: strings.TrimSpace(*f.cert),
 		Rule:          strings.TrimSpace(*f.rule),
 		PrimaryDomain: strings.TrimSpace(*f.domain),
 		Severity:      strings.TrimSpace(*f.severity),
 	}
+}
+
+// decodeAlertKey accepts the escaped form printed by `alerts list`
+// (`certificate.expiring\x00cert_...\x0030d`). Alert keys use NUL separators,
+// and argv strings cannot carry a raw NUL byte, so a copy-pasted key must be
+// unescaped here before it can match a stored record. Both `\x00` and the JSON
+// spelling `\u0000` are accepted; a key without separators is left untouched.
+func decodeAlertKey(raw string) string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.ReplaceAll(raw, `\x00`, "\x00")
+	raw = strings.ReplaceAll(raw, `\u0000`, "\x00")
+	return raw
+}
+
+// encodeAlertKey renders an alert key for terminal output. Raw NUL bytes are
+// invisible in a terminal and get stripped by shell command substitution, so
+// print the escaped form instead and let decodeAlertKey reverse it.
+func encodeAlertKey(key string) string {
+	return strings.ReplaceAll(key, "\x00", `\x00`)
 }
 
 func runAlertsList(ui *cliui.UI, args []string) error {
@@ -170,7 +190,7 @@ func runAlertsList(ui *cliui.UI, args []string) error {
 		if record.PrimaryDomain != "" {
 			ui.Printf("    domain: %s\n", record.PrimaryDomain)
 		}
-		ui.Printf("    key: %s\n", record.Key)
+		ui.Printf("    key: %s\n", encodeAlertKey(record.Key))
 		ui.Printf("    seen: first=%s last=%s notified=%d\n",
 			record.FirstSeenAt.UTC().Format(time.RFC3339),
 			record.LastSeenAt.UTC().Format(time.RFC3339),
@@ -355,6 +375,9 @@ func runAlertsUnsilence(ui *cliui.UI, args []string) error {
 		return err
 	}
 	if err := lifecycle.Unsilence(context.Background(), *id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("alerts: silence %q not found", *id)
+		}
 		return err
 	}
 	if storeFlags.json() {

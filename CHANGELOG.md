@@ -10,6 +10,13 @@
 
 ### Added
 
+- 值班告警处置走查（p37）：`docs/RUNBOOK.md` 新增 §5.1“告警处置与升级决策树”，把
+  ack → silence → 处置 → 恢复验证 → 升级的判定顺序、L1/L2/L3 时限和“不要用 resolve
+  代替恢复验证”等约束放到 on-call 第一屏；`docs/alerting.md` §2.5 与 `docs/CLI.md` §10.1
+  同步链接并修正示例。
+- `warden-server alerts --key` 现在接受 `alerts list` 打印的转义 key（`\x00`/`\u0000`）：
+  argv 不能携带 NUL，旧示例的 `$'...\x00...'` 会被 shell 截断。文本 `alerts list` 也改为
+  打印转义 key，便于复制；`unsilence` 未知 id 返回 `alerts: silence "..." not found`。
 - post-GA 安全与 lint 收尾（p36）：新增 `make lint`（staticcheck v0.8.2）与
   `make security-scan`（gosec v2.30.0 + govulncheck v1.11.0），两者与告警生命周期、
   文档一致性一起并入 `make ga-acceptance` 和 CI。修复 staticcheck 发现的未使用包装函数、

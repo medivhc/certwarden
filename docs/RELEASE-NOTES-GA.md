@@ -148,8 +148,9 @@ warden-server alerts unsilence --id sil_...
 warden-server alerts resolve --certificate cert_... --reason renewed
 
 # 按完整告警 key 关闭（type \x00 certificate \x00 rule）
+# 用文本 `alerts list` 打印的转义 key 加单引号；不要用 $'...'，shell 会在 NUL 处截断
 warden-server alerts resolve \
-  --key $'certificate.expiring\x00cert_...\x00expiring-30d' --reason renewed
+  --key 'certificate.expiring\x00cert_...\x00expiring-30d' --reason renewed
 
 # 机器可读的 firing 队列，供看板/工单同步
 warden-server alerts list --status firing --json
@@ -180,6 +181,9 @@ warden-server alerts list --status resolved --limit 20
 warden-server alerts silences --json
 warden-server alerts unsilence --id sil_...
 ```
+
+完整的 ack/silence/恢复验证顺序与 L1–L3 升级时限见
+[`docs/RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
 
 ## 4. 变更摘要（p29–p34）
 

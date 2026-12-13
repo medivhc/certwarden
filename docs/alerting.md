@@ -144,6 +144,9 @@ severity/tier 和下方阈值**为准，不要把“已收到通知”当成“�
 5. 升级时附证据：最近一条 `drill.result`、`warden-server check --json`、`/metrics` 关键序列
    和 webhook/trace 片段；不要只贴退出码。
 
+收到告警后的 ack/silence/recovery 操作顺序、恢复验证和常见误操作见
+[`RUNBOOK.md` §5.1 告警处置与升级决策树](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)；本节只定义等级和时限。
+
 Prometheus 的完整阈值、`scenario`/`tier` 矩阵和 Alertmanager 路由示例见
 [`MONITORING.md` §1.1](MONITORING.md#11-三级告警升级)、
 [`deploy/prometheus/README.md` §3](../deploy/prometheus/README.md#3-告警规则说明) 和规则文件本身。
@@ -287,24 +290,47 @@ alerts:
 运维命令（无需重启 `serve`）：
 
 ```bash
-# 当前 firing / acknowledged / resolved
+# 当前 firing / acknowledged / resolved；--json 给脚本或工单系统
 warden-server alerts list --status firing
+warden-server alerts list --certificate cert_... --json
 
-# 确认并写入备注
+# 确认并写入备注（只影响未 resolved 的记录）
 warden-server alerts ack --certificate cert_... --by oncall --note 'OPS-42'
 
 # 静默 2 小时，或到指定时间
-warden-server alerts silence --domain example.com --for 2h --note 'DNS maintenance'
+warden-server alerts silence --domain example.com --for 2h --by oncall --note 'DNS maintenance'
 warden-server alerts silences
 warden-server alerts unsilence --id sil_...
 
 # 人工关闭一条已知已恢复的告警（不发恢复通知）
-warden-server alerts resolve --key $'certificate.expiring\x00cert_...\x0030d' --reason renewed
+# 文本 list 输出的 key 已经是可复制的转义形式，用单引号传入；
+# 不要用 $'...\x00...'，shell 会在第一个 NUL 处截断 argv。
+warden-server alerts resolve --key 'certificate.expiring\x00cert_...\x0030d' --reason renewed
 ```
 
-确认只抑制同级重复；静默到期后自动恢复通知。恢复事件始终投递（便于确认修复），随后记录
-状态变为 `resolved`。`alerts` 命令直接读写数据库，不需要 master key，也不要求 `serve` 在运行；
-但恢复/重复/节流逻辑由 `serve` 的调度 tick 驱动。
+确认只抑制同级重复；severity 升级会清除确认并重新通知。静默到期后自动失效，恢复事件仍会投递
+（便于确认修复），随后记录状态变为 `resolved`。`alerts` 命令直接读写数据库，不需要 master key，
+也不要求 `serve` 在运行；但恢复/重复/节流逻辑由 `serve` 的调度 tick 驱动。
+
+值班走查补充：
+
+- **`--key` 的分隔符。** 告警 key 由 `type \x00 certificate_id \x00 rule` 组成，而进程参数不能
+  携带原始 NUL。CLI 在读取 `--key` 时会把字面量 `\x00` / `\u0000` 还原为 NUL，文本
+  `alerts list` 也以同样的转义形式打印 key，便于复制。不要用 `$(... | jq -r .key)`：shell
+  命令替换会丢弃 NUL，最终只得到截断的 key。能用 `--type/--certificate/--rule/--domain/--severity`
+  精确定位时优先用过滤器。
+- **已 resolved 的记录。** `ack`/`resolve` 只处理 firing/acknowledged 记录；对已 resolved 的
+  记录再执行会以 `alerts: alert not found` 退出 1，这不是数据库损坏。`ack` 会确认所有命中且
+  未 resolved 的记录。
+- **不要用 resolve 代替恢复验证。** CLI `resolve` 只改状态、不发通知；恢复通知必须由 `serve`
+  的调度 tick 观察到证书离开到期窗口或续期成功后发出。若条件再次出现，`Notify` 会把 resolved
+  记录重新打开为 firing 并重新通知。
+- **静默是匹配器，不要求当前有命中。** 为未来的续期窗口预建静默是合法的；删除不存在的
+  silence id 会以 `alerts: silence "..." not found` 退出 1。
+- **JSON 输出与日志分流。** `alerts ... --json` 的 JSON 只写 stdout；`alerts silence` 仍会在
+  stderr 打一行 `INFO alerts: silenced ...`，脚本应只解析 stdout（或重定向 stderr）。
+
+完整值班决策树和升级时限见 [`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
 
 生命周期端到端回归由 `make alert-lifecycle-e2e` 覆盖：真实 SQLite、模板渲染、HTTP webhook，
 依次验证 firing → 去重 → ack → 升级 → silence → recovery → renewal recovery → repeat/prune，
