@@ -656,7 +656,7 @@ jq -c 'select(.event == "alert.renewal.failed") | {ts, level, kv}' \
 - `drill` 成功路径 `exit 0`、`ok=true`、版本从 1 递增到 3、`ca_fallbacks=1`，
   且 trace 最近一条 `drill.result` 为 `info`；
 - webhook 恢复后 `alert-test` 回到 `exit 0` / `webhook delivered`，
-  `make alert-scenarios` 最后一行 PASS；
+  `make alert-scenarios` 最后一行含 `all alert-test scenarios passed`；
 - 生产 trace 仍有到期/续期失败事件，接收端无重复告警；`check` 无新增 FAIL。
 
 **升级**
@@ -694,7 +694,8 @@ jq -c 'select(.event == "alert.renewal.failed") | {ts, level, kv}' \
 复制 §6.5 的命令：
 
 ```bash
-# quick：16 worker x 2 轮轮换风暴 + 200 张 / 16 worker 基准 smoke，约 10–20 秒
+# quick：16 worker x 2 轮轮换风暴 + 200 张 / 16 worker 基准 smoke；
+#        热构建约 10–30 秒，冷构建或共享盘可能 30–60 秒以上
 make ops-drill
 
 # full：32 worker x 3 轮 + 500 张 / 32 worker 基准 smoke
@@ -721,25 +722,54 @@ ACME 或网络访问；不会读写生产数据目录。默认三个步骤：
    `BenchmarkRotationStorm/certs=200/workers=16`（full 为 500/32），确保 p26 风暴基准
    仍可运行；小规模 smoke 不用于容量结论。
 
+> `--workers`/`--renewals`/`--ca-pool`/`--fail-ca-round` 只作用于 rotation-storm；
+> `--bench-certs`/`--bench-workers` 只作用于 bench-smoke。alert-chain 固定使用 3 CA、
+> 2 轮、第 2 轮主 CA 故障，便于跨环境对比失败/成功证据。
+
 产物默认写入 `dist/ops-drill-<UTC>/`：
 
 ```text
 ops-drill.json / ops-drill.md        # 汇总、逐步状态、配置与耗时
-alert/                               # drill 失败/成功 JSON、err、trace、alert 矩阵日志
-rotation/rotation-report.json/.md    # 轮换风暴逐 worker 报告
+alert/                               # drill 失败/成功 JSON、err、trace、work dir、alert 矩阵日志
+rotation/rotation-report.json/.md    # 轮换风暴逐 worker 报告及 stdout/日志
 bench-storm.log                      # BenchmarkRotationStorm smoke 输出
 ```
 
 判据与处置：
 
-- 命令退出码 `0`，`ops-drill.json` 的 `ok=true`，三个步骤均为 `ok`；
-- 任一步失败时报告仍会落盘并保留现场，先看 `ops-drill.md` 的失败步骤和对应日志，
-  不要在未清理的目录上反复重跑；失败路径可加 `--keep` 或显式 `--work-dir` 保留；
+- 命令退出码 `0`，`ops-drill.json` 的 `ok=true`；未跳过的步骤均为 `ok`，显式
+  `--skip-alert`/`--skip-rotation`/`--skip-bench` 的步骤为 `skipped`（不计为失败）；
+- 任一步失败时报告仍会落盘并自动保留 work dir，先看 `ops-drill.md` 的失败步骤和对应
+  日志，不要在未清理的目录上反复重跑；成功时如仍需保留现场，加 `--keep` 或用
+  `--work-dir` 指定固定目录；
 - `alert-chain` 失败优先按 §6.5 的“升级”段处理；`rotation-storm` 失败按
   [`drill.md` §8](drill.md#8-排障) 的 worker 明细定位；`bench-smoke` 失败通常说明
   基准代码/编译回归，不是容量问题；
 - 建议在发布前、告警规则或续期/落盘路径变更后、以及每季度各跑一次 quick；
   需要容量对比时再单独跑 `make bench-storm` 并记录磁盘 fsync p99。
+
+**告警阈值与升级路径（演练后对照）**
+
+`ops-drill` 只产生隔离证据，不会触发生产告警；但值班应熟悉真实阈值，演练失败或演练期间
+观察到真实告警越线时按同一升级路径处理：
+
+| 主线 | L1 / 早期 | L2 / 降级 | L3 / 立即处置 |
+|---|---|---|---|
+| 证书到期（webhook） | 剩余 15–30 天，`info`，chat，24h | 剩余 8–14 天，`warning`，值班 4h | 剩余 ≤7 天，`critical`，on-call 立即 |
+| 证书到期（Prometheus） | 剩余 14–30 天 | 剩余 3–14 天 | 剩余 <3 天/已过期 |
+| 续期失败 | 6h 内有失败但 1h 无新增 | 1h 内单次失败/10m 尝试量异常放大 | 6h 内 ≥3 次/临期但 24h 无尝试 |
+| 服务不可用 | 5xx 1%–5% 持续 15m | 5xx >5% 持续 10m/抓取目标消失 | 服务宕机/readiness 失败 5m |
+
+- L1 → 值班 chat，不呼叫，24h 内确认，12h 重复；
+- L2 → 值班 chat + 工单，4h 内处理，未缓解升级 L3，4h 重复；
+- L3 → on-call 呼叫，立即响应；1h 未恢复升级事故指挥官/发布负责人并冻结发布，1h 重复；
+- 同一 `scenario` 的 L3 抑制 L1/L2；webhook 通道没有自动抑制，按
+  `type + certificate_id` 和 `min_interval` 去重，不要手工重复告警；
+- 升级时附：`ops-drill.json`/最近一条 `drill.result`、`warden-server check --json`、
+  `/metrics` 关键序列和 webhook/trace 片段，不要只贴退出码。
+
+完整阈值、告警名和 Alertmanager 路由见 [`alerting.md` §2.5](alerting.md#25-阈值与升级路径)
+与 [`MONITORING.md` §1.1](MONITORING.md#11-三级告警升级)。
 
 > benchmark smoke 只验证“能跑”，数字仍受共享盘抖动影响；容量结论以
 > [`benchmarks.md`](benchmarks.md) 的中位数和区间为准。

@@ -102,10 +102,10 @@
 
 ### Changed
 
-- 修复 `deploy/release.sh` 在 linked worktree 中把 `.git` 当作目录判断的问题：worktree 的
-  `.git` 是文件，旧逻辑会漏检脏工作树并可能从脏树生成源码归档；现在统一用
-  `git rev-parse --git-dir` 判断，`deploy/verify-release.sh` 也会拒绝 `dirty=true` 的发布目录
-  （本地验证需显式 `--allow-dirty`）。
+- 运维演练文档复审：`RUNBOOK.md` §6.7 修正 `--skip-*` 的 `skipped` 判据、失败/成功
+  work dir 保留语义和 quick 耗时说明，补充告警阈值与 L1/L2/L3 升级路径；
+  `alerting.md`、`MONITORING.md`、`deploy/README.md`、`drill.md` 同步阈值、路由与升级
+  入口，并由 `TestOpsDrillDocsCoverThresholdsAndEscalation` 锁定。
 - 发布审计迭代：README 补齐 p25/p26 的基准与告警/轮换/部署门禁，`docs/RELEASE.md` 增加
   升级前检查、server → canary agent → 全量 agent 的升级顺序、agent 回滚与二进制/数据恢复
   回滚决策；`RELEASE-CHECKLIST.md`、`docs/RUNBOOK.md`、`deploy/README.md` 同步新门禁和
@@ -144,14 +144,9 @@
 
 ### Fixed
 
-- OpenAPI 契约与 handler 实际行为对齐：`enroll` 改为声明真实会返回的 `401`（不再声明
-  未实现的 `409`）；证书 bundle/report/renew-request 补齐 `410`（证书已吊销/过期），
-  `renew-request` 补齐 `404` 与实际的 `429`（续期冷却/限流），并为可能返回的
-  `500` 统一增加 `InternalError` 响应；`EnrollRequest` 只把 token 与两把公钥标为必填。
-  新增 `TestOpenAPIResponseContract` 为每个端点锁定精确状态码集合。
-- 修复 `AgentAPI.Routes` 在 `Metrics == nil` 时重复创建 registry 的问题：中间件与
-  `/metrics` handler 现在共享同一个默认 registry，请求计数不会再写入无人读取的实例；
-  新增 `TestDefaultMetricsRegistryIsShared` 回归覆盖。
+- 修正 `RUNBOOK.md` §6.5 对 `make alert-scenarios` 成功输出的描述：脚本最后一行是
+  `all alert-test scenarios passed`，不是 `PASS`；同时对齐 §6.7 的 quick 耗时和
+  `--skip-*` 步骤状态。
 - 到期告警投递失败时仍写入 `alert.certificate.expiring` trace 事件，仅跳过
   `expirySent` 标记以便下轮重试，与其他告警先写 trace、后投递的语义一致。
 - `alert.renewal.failed` trace 事件复用 `alerts.min_interval` 的

@@ -81,6 +81,42 @@ func TestRunbookUsesRealCLIErrorPrefix(t *testing.T) {
 	}
 }
 
+// TestOpsDrillDocsCoverThresholdsAndEscalation locks the one-command drill SOP
+// to the script's actual skip semantics and to the alert threshold/escalation
+// ladder. A desktop review found the docs claimed all three steps were `ok`
+// even when `--skip-*` produced `skipped`, and the SOP had no quick reference
+// for when to escalate a real alert observed during the drill.
+func TestOpsDrillDocsCoverThresholdsAndEscalation(t *testing.T) {
+	script := readFile(t, "deploy/ops-drill.sh")
+	runbook := readFile(t, "docs/RUNBOOK.md")
+	alerting := readFile(t, "docs/alerting.md")
+	monitoring := readFile(t, "docs/MONITORING.md")
+
+	for _, flag := range []string{"--skip-alert", "--skip-rotation", "--skip-bench"} {
+		if !strings.Contains(script, flag) {
+			t.Errorf("deploy/ops-drill.sh no longer supports %s", flag)
+		}
+	}
+	for _, want := range []string{"skipped", "告警阈值", "升级路径", "on-call", "L1", "L2", "L3"} {
+		if !strings.Contains(runbook, want) {
+			t.Errorf("docs/RUNBOOK.md §6.7 is missing %q", want)
+		}
+	}
+	if strings.Contains(runbook, "三个步骤均为 `ok`") {
+		t.Error("docs/RUNBOOK.md still claims all three steps are ok when --skip-* yields skipped")
+	}
+	for _, want := range []string{"阈值与升级路径", "on-call", "L3"} {
+		if !strings.Contains(alerting, want) {
+			t.Errorf("docs/alerting.md is missing %q", want)
+		}
+	}
+	for _, want := range []string{"14–30", "3–14", "升级路径"} {
+		if !strings.Contains(monitoring, want) {
+			t.Errorf("docs/MONITORING.md is missing %q", want)
+		}
+	}
+}
+
 // TestDrillScriptsUsePerRunDirectories guards the idempotency contract: each
 // invocation must create a new timestamped run directory instead of replaying
 // a previous worker/seed state from the same --stage/--work-dir.

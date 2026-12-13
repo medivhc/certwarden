@@ -104,6 +104,40 @@ Prometheus 规则是独立通道，阈值直接写在
 [`deploy/prometheus/certwarden.rules.yaml`](../deploy/prometheus/certwarden.rules.yaml)；修改
 规则文件时同步检查 `check` 的默认值与文档，避免两条通道的到期窗口漂移。
 
+### 2.5 阈值与升级路径
+
+服务端 webhook/SMTP 与 Prometheus 是独立通道，阈值和升级语义不同；值班时应以**事件的实际
+severity/tier 和下方阈值**为准，不要把“已收到通知”当成“已处置”。服务端 payload 本身没有
+`tier` 标签，续期失败按剩余天数映射到 L2/L3：
+
+| 通道/事件 | 级别 | 触发阈值 | 建议通知 | 首响与升级 |
+|---|---|---|---|---|
+| Webhook `certificate.expiring` | L1 `info` | 剩余 `≤30d` 且 `>14d`（`expiring-30d`） | chat/邮件 | 当班确认续期计划；24h 内无需呼叫 |
+| Webhook `certificate.expiring` | L2 `warning` | 剩余 `≤14d` 且 `>7d`（`expiring-14d`） | chat/值班 | 4h 内确认续期任务、ACME/DNS 凭据；未缓解升级 L3 |
+| Webhook `certificate.expiring` | L3 `critical` | 剩余 `≤7d`（`expiring-7d`/`expiring-1d`） | on-call | 立即处置并准备手工重签；1h 未恢复升级事故 |
+| Webhook `renewal.failed` | L2 `error` | 续期失败且剩余 `>7d` | chat/值班 | 4h 内定位 `renewal_id`、CA/DNS/网络 |
+| Webhook `renewal.failed` | L3 `critical` | 续期失败且剩余 `≤7d` | on-call | 立即按 [`RUNBOOK.md` §6.1](RUNBOOK.md#61-ca-断连) / [§6.4](RUNBOOK.md#64-并发续期风暴) 处置 |
+| Prometheus `tier=L1` | `info` | 到期 `14–30d`；5xx `1%–5%`；6h 内有失败但 1h 无新增；容量 ≥50k | chat | 记录并观察，12h 重复 |
+| Prometheus `tier=L2` | `warning` | 到期 `3–14d`；5xx `>5%`；1h 内单次续期失败；10m 续期尝试异常放大；其它 warning | chat/值班 + 工单 | 4h 内处理；未缓解升级 L3 |
+| Prometheus `tier=L3` | `critical` | 到期 `<3d`；服务宕机/readiness 失败；6h 内 ≥3 次续期失败；临期但 24h 无尝试；分发 5xx | on-call 呼叫 | 立即处理，1h 重复直到恢复 |
+
+**升级路径**（与 [`deploy/monitoring/alertmanager.yml`](../deploy/monitoring/alertmanager.yml) 的
+`tier` 路由和 inhibit 规则一致）：
+
+1. **L1 → 值班 chat**：不呼叫，当班在 24h 内确认并记录；重复间隔 12h。
+2. **L2 → 值班 chat + 工单**：4h 内给出处置或缓解结论；未缓解升级 L3，重复间隔 4h。
+3. **L3 → on-call 呼叫**：立即响应；1h 内未恢复升级到事故指挥官/发布负责人，并冻结相关发布，
+   重复间隔 1h。
+4. 同一 `scenario` 的 L3 抑制 L1/L2（Alertmanager inhibit），避免一次事故多次呼叫；
+   webhook/SMTP 没有自动抑制，按 `type + certificate_id` 和 `min_interval` 去重。
+5. 升级时附证据：最近一条 `drill.result`、`warden-server check --json`、`/metrics` 关键序列
+   和 webhook/trace 片段；不要只贴退出码。
+
+Prometheus 的完整阈值、`scenario`/`tier` 矩阵和 Alertmanager 路由示例见
+[`MONITORING.md` §1.1](MONITORING.md#11-三级告警升级)、
+[`deploy/prometheus/README.md` §3](../deploy/prometheus/README.md#3-告警规则说明) 和规则文件本身。
+修改任一侧阈值时，必须同步另一侧文档和 `check` 的默认/`--rules-file` 推导值。
+
 ## 3. 配置参考
 
 ```yaml

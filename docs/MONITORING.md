@@ -26,9 +26,9 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 | `/readyz` 失败 | `probe_success{job="certwarden-readyz"}`、`certwarden_health_checks_total{status="not_ready"}` | `CertwardenReadinessFailing` | SQLite、master key、上游依赖（`DEPLOY.md` §6.1） |
 | API 轻微 5xx | `certwarden_http_requests_total{code=~"5.."}` | `CertwardenServiceDegraded` | API 日志、依赖延迟 |
 | API 大量 5xx | `certwarden_http_requests_total{code=~"5.."}` | `CertwardenHTTP5xxRatio` | API 日志、数据库、磁盘 |
-| 证书 30 天内到期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiringInfo` | 续期计划、下个窗口 |
-| 证书 14 天内到期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiringSoon` | 续期队列、ACME/DNS 凭据 |
-| 证书 3 天内到期/已过期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiryCritical` | 立即排障，准备手工重签（`DEPLOY.md` §6.2） |
+| 证书 14–30 天内到期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiringInfo` | 续期计划、下个窗口 |
+| 证书 3–14 天内到期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiringSoon` | 续期队列、ACME/DNS 凭据 |
+| 证书 <3 天内到期/已过期 | `certwarden_certificate_expiry_seconds` | `CertwardenCertificateExpiryCritical` | 立即排障，准备手工重签（`DEPLOY.md` §6.2） |
 | 近期失败但当前无新增 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailureRecent` | 确认恢复状态、观察下个窗口 |
 | 单次续期失败 | `certwarden_renewals_total{result="failed"}` | `CertwardenRenewalFailure` | 服务日志 `renewal_id`、webhook payload |
 | 6 小时内多次失败 | 同上 | `CertwardenRenewalFailureRepeated` | ACME 账户、DNS provider、出站网络、rate limit |
@@ -56,6 +56,14 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 | `certificate-expiry` | `CertwardenCertificateExpiringInfo`（14–30 天） | `CertwardenCertificateExpiringSoon`（3–14 天） | `CertwardenCertificateExpiryCritical`（< 3 天/已过期） |
 | `renewal-failure` | `CertwardenRenewalFailureRecent`（6h 内失败、1h 内无新增） | `CertwardenRenewalFailure`（1h 内失败且 6h 内 < 3 次）/`CertwardenRenewalStorm`（10m 内尝试量异常放大） | `CertwardenRenewalFailureRepeated`（6h 内 ≥ 3 次）/`CertwardenRenewalStalled`（临期证书但 24h 无尝试） |
 | `service-unavailable` | `CertwardenServiceDegraded`（5xx 1%–5%） | `CertwardenHTTP5xxRatio`（5xx > 5%）/`CertwardenMetricsAbsent` | `CertwardenServerDown`/`CertwardenReadinessFailing` |
+
+**升级路径**：L1 → 值班 chat（不呼叫，24h 内确认，12h 重复）；L2 → 值班 chat + 工单
+（4h 内处理，未缓解升级 L3，4h 重复）；L3 → on-call 呼叫（立即响应，1h 未恢复升级事故
+指挥官/发布负责人并冻结发布，1h 重复）。同一 `scenario` 的 L3 会抑制 L1/L2；路由与抑制
+规则见 [`deploy/monitoring/alertmanager.yml`](../deploy/monitoring/alertmanager.yml) 和
+[`deploy/prometheus/README.md` §4](../deploy/prometheus/README.md#4-alertmanager-路由示例)。
+服务端 webhook 没有 `tier` 标签，按 [`alerting.md` §2.5](alerting.md#25-阈值与升级路径)
+的剩余天数映射到 L2/L3，并按 `type + certificate_id` 去重。
 
 `warden-server check` 默认沿用上表的 14 天/3 天到期窗口；如果服务端用 `alerts.rules_file`
 自定义了 webhook 到期分级，可用 `check --rules-file` 复用同一份规则（默认阶梯推导为

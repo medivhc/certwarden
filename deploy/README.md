@@ -231,8 +231,10 @@ deploy/ops-drill.sh --skip-bench --json     # 机器可读，跳过基准 smoke
 ```
 
 报告默认写入 `dist/ops-drill-<UTC>/`（`ops-drill.json`/`.md`、告警证据、轮换报告和
-基准日志）；SOP 见 [`docs/RUNBOOK.md`](../docs/RUNBOOK.md) §6.7。脚本不需要 root、
-systemd、DNS 或公网 ACME。
+基准日志）；SOP、告警阈值与升级路径见 [`docs/RUNBOOK.md`](../docs/RUNBOOK.md) §6.7。
+`--skip-alert`/`--skip-rotation`/`--skip-bench` 跳过的步骤在报告中记为 `skipped`，不算失败；
+任一步失败时 work dir 自动保留，成功时用 `--keep` 保留现场。脚本不需要 root、systemd、
+DNS 或公网 ACME。
 
 恢复演练可以单独重演：
 

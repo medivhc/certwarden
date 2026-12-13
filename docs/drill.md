@@ -28,6 +28,9 @@ deploy/rotation-drill.sh --dry-run
 make ops-drill
 ```
 
+`make ops-drill` 的退出码/报告判据、`--skip-*` 语义、告警阈值与升级路径见
+[`RUNBOOK.md` §6.7](RUNBOOK.md#67-演练-sop一键)。
+
 首次运行会按 `VERSION` 构建 `warden-server`，之后复用同一构建方式。脚本退出码为 `0`
 表示全部 worker 和断言通过。
 
