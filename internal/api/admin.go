@@ -438,6 +438,21 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	if len(names) == 0 {
 		names = req.Domains
 	}
+	accountID := strings.TrimSpace(req.AccountID)
+	if len(accountID) > 128 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "account_id is too long")
+		return
+	}
+	provider := strings.TrimSpace(req.DNSProvider)
+	if len(provider) > 128 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "dns_provider is too long")
+		return
+	}
+	idempotencyKey := strings.TrimSpace(req.IdempotencyKey)
+	if len(idempotencyKey) > 200 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "idempotency_key is too long")
+		return
+	}
 	var challenge protocol.ChallengeType
 	switch strings.ToLower(strings.TrimSpace(req.Challenge)) {
 	case "", "dns-01":
@@ -463,19 +478,25 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	order, err := a.Orders.Create(r.Context(), orders.CreateRequest{
-		AccountID:      strings.TrimSpace(req.AccountID),
+		AccountID:      accountID,
 		Names:          names,
 		ChallengeType:  challenge,
-		DNSProvider:    strings.TrimSpace(req.DNSProvider),
+		DNSProvider:    provider,
 		Trigger:        trigger,
-		IdempotencyKey: strings.TrimSpace(req.IdempotencyKey),
+		IdempotencyKey: idempotencyKey,
 	})
 	if err != nil {
-		if errors.Is(err, store.ErrConflict) {
+		switch {
+		case errors.Is(err, store.ErrConflict):
 			writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
-			return
+		case errors.Is(err, orders.ErrInvalidOrder):
+			// Validation failures are operator-facing; anything else could
+			// carry SQL or filesystem details, so it stays in the server log
+			// and the client only sees a generic error.
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		default:
+			writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "order creation failed")
 		}
-		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
 		return
 	}
 	a.audit(r, "order.create", order.ID, map[string]any{
@@ -517,7 +538,14 @@ func (a *AdminAPI) ContinueOrder(w http.ResponseWriter, r *http.Request) {
 		err = a.Orders.ContinueManual(r.Context(), id)
 	}
 	if err != nil {
-		writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, r, http.StatusConflict, protocol.CodeConflict, "order not found")
+		case errors.Is(err, orders.ErrInvalidOrder):
+			writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
+		default:
+			writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "order update failed")
+		}
 		return
 	}
 	action := "order.continue"

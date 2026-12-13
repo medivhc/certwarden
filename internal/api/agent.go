@@ -342,12 +342,30 @@ func agentFromContext(ctx context.Context) (*model.Agent, bool) {
 	return agent, ok && agent != nil
 }
 
+// maxJSONBody bounds request bodies decoded by the HTTP API. The exact byte
+// limit is also enforced before decoding so oversized payloads fail closed
+// instead of being silently truncated.
+const maxJSONBody = 1 << 20
+
 func decodeJSON(r *http.Request, out any) error {
+	if r == nil || r.Body == nil {
+		return errors.New("request body is required")
+	}
 	defer r.Body.Close()
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxJSONBody+1))
+	if err != nil {
+		return errors.New("read request body")
+	}
+	if len(body) > maxJSONBody {
+		return errors.New("request body is too large")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("request body must contain a single JSON object")
 	}
 	return nil
 }

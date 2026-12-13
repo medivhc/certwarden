@@ -57,8 +57,8 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err := matchNames(leaf, requested); err != nil {
 		return nil, err
 	}
-	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
-		return nil, invalidCert(err)
+	if err := invalidCert(certutil.ValidateLeaf(leaf, now, nameValidationSkew)); err != nil {
+		return nil, err
 	}
 	if len(chainPEM) > 0 {
 		if err := verifyChain(leaf, chainPEM, roots, now); err != nil {

@@ -604,12 +604,12 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
-	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
+	if err := certutil.ValidateLeaf(leaf, now, nameValidationSkew); err != nil {
 		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
-	var chainCerts []*x509.Certificate
-	if len(result.ChainPEM) > 0 {
-		chainCerts, err = parseChain(result.ChainPEM)
+	chainPEM := result.ChainPEM
+	if len(chainPEM) > 0 {
+		chainCerts, err := parseChain(chainPEM)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -619,22 +619,18 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	}
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
-		fullchain = append(append([]byte(nil), result.CertPEM...), result.ChainPEM...)
+		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
 	} else {
-		fcCerts, err := parseChain(fullchain)
+		// A caller-supplied fullchain is written verbatim and later served to
+		// agents. It must start with the validated leaf, otherwise a truncated
+		// or mixed-up bundle would distribute a certificate that does not match
+		// the stored private key.
+		fullchainCerts, err := certutil.ParseChain(fullchain)
 		if err != nil {
 			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
 		}
-		if !bytes.Equal(fcCerts[0].Raw, leaf.Raw) {
-			return nil, nil, errors.New("certrepo: fullchain does not start with the issued leaf")
-		}
-		if len(fcCerts) != len(chainCerts)+1 {
-			return nil, nil, fmt.Errorf("certrepo: fullchain has %d certificates, want %d", len(fcCerts), len(chainCerts)+1)
-		}
-		for i, cert := range chainCerts {
-			if !bytes.Equal(fcCerts[i+1].Raw, cert.Raw) {
-				return nil, nil, fmt.Errorf("certrepo: fullchain certificate %d does not match chain", i+1)
-			}
+		if !bytes.Equal(fullchainCerts[0].Raw, leaf.Raw) {
+			return nil, nil, fmt.Errorf("certrepo: %w: fullchain leaf does not match certified leaf", certutil.ErrInvalid)
 		}
 	}
 	return leaf, fullchain, nil

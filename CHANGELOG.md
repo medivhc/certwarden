@@ -8,6 +8,20 @@
 
 ## [Unreleased]
 
+### Security
+
+- 证书签发/校验边界输入审计（p51-security-audit）：`certutil.NormalizeNames` 现在拒绝
+  NUL/控制字符、空白、路径分隔符、下划线、非法连字符、超长 label/name（63/253 字节）、
+  超过 100 个 SAN、通配符误用与 IP 字面量；订单创建复用同一套规则，避免非法 SAN 进入
+  ACME 客户端。`ParseLeaf`/`ParseChain` 拒绝尾部非 PEM 数据与超长链（>16 张），PEM 输入
+  上限 4 MiB。新增 `certutil.ValidateLeaf`，在 ACME 签发、证书落库与 agent 安装三处统一
+  校验：禁止 CA 证书/非 DNS SAN、重复 SAN、零或超 20 字节序列号、倒置或超过 825 天的
+  有效期、弱于 RSA-2048/ECDSA P-256 的公钥。`certrepo` 额外校验调用方提供的 fullchain
+  首证书与已验签 leaf 一致。订单创建增加并发去重（同一账号/挑战/SAN 集合在途时返回
+  409），HTTP JSON 解码拒绝超过 1 MiB 的请求体与多文档尾随数据；admin 订单接口不再把
+  SQL/文件系统等内部错误文本返回给调用方，并限制 account_id/dns_provider/idempotency_key
+  长度。agent 安装器收紧 certificate id 字符集与长度，防止输出路径穿越。
+
 ### Added
 
 - 告警生命周期 API 基准复跑（p50-bench-iter）：在 `origin/main` @ `a405527` 上按
