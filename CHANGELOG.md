@@ -10,12 +10,12 @@
 
 ### Added
 
-- 告警生命周期场景矩阵与 on-call 决策树（p38）：`make alert-lifecycle-e2e` 在原有基线链路外新增
-  4 个独立场景（ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），每个场景都使用
-  真实 SQLite、模板渲染与 HTTP webhook；on-call 升级决策树落地为
-  [`docs/runbook-alert-escalation.md`](docs/runbook-alert-escalation.md)，并从 RUNBOOK、alerting、
-  CLI 与 README 建立入口；验收记录见
-  [`docs/acceptance/p38-ga-ops-e2e.md`](docs/acceptance/p38-ga-ops-e2e.md)。
+- GA 门禁复检与 `v1.0.0` tag 清单收尾（p36 复检）：在 p37 合入后的 `origin/main` 上复跑
+  `go build`/`go vet`/`go test`、`make lint`、`make security-scan`、`make alert-lifecycle-e2e`
+  与 `make docs-consistency`；修复 p37-ops-iter 合并时被覆盖的 p37 CHANGELOG 条目，并在
+  `RELEASE-CHECKLIST.md`/`docs/RELEASE.md` 增加“打 tag 前确认远端无同名 tag、已发布 tag
+  不得强制覆盖”的检查项。验收记录见
+  [`docs/acceptance/p36-post-ga-hardening.md`](docs/acceptance/p36-post-ga-hardening.md)。
 - 值班告警处置走查（p37）：`docs/RUNBOOK.md` 新增 §5.1“告警处置与升级决策树”，把
   ack → silence → 处置 → 恢复验证 → 升级的判定顺序、L1/L2/L3 时限和“不要用 resolve
   代替恢复验证”等约束放到 on-call 第一屏；`docs/alerting.md` §2.5 与 `docs/CLI.md` §10.1
