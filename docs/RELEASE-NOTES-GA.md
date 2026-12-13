@@ -186,10 +186,7 @@ warden-server alerts silences --json
 warden-server alerts unsilence --id sil_...
 ```
 
-完整的 ack/silence/恢复验证顺序与 L1–L3 升级时限见
-[`docs/RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
-
-## 4. 变更摘要（p29–p34）
+## 4. 变更摘要（p29–p37）
 
 | 迭代 | 用户可见变化 |
 |---|---|
