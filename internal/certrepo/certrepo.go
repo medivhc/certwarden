@@ -597,6 +597,9 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
+	}
 	if !leaf.NotAfter.After(now) {
 		return nil, nil, fmt.Errorf("certrepo: certificate expired at %s", leaf.NotAfter.UTC())
 	}
@@ -616,6 +619,8 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
 		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
+	} else if err := certutil.CheckFullchainLeaf(fullchain, leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	return leaf, fullchain, nil
 }
