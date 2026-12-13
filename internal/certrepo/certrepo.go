@@ -650,22 +650,11 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
 		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
-	} else {
+	} else if err := validateFullchain(leaf, chainCerts, fullchain); err != nil {
 		// The fullchain is stored and served to agents verbatim. It must carry
 		// exactly the leaf and chain validated above; otherwise an issuer
 		// result could smuggle a different certificate into deployment.
-		fullchainCerts, err := parseChain(fullchain)
-		if err != nil {
-			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
-		}
-		if len(fullchainCerts) != 1+len(chainCerts) || !bytes.Equal(fullchainCerts[0].Raw, leaf.Raw) {
-			return nil, nil, fmt.Errorf("certrepo: fullchain leaf mismatch: does not match the validated leaf and chain: %w", certutil.ErrInvalid)
-		}
-		for i, cert := range chainCerts {
-			if !bytes.Equal(fullchainCerts[i+1].Raw, cert.Raw) {
-				return nil, nil, fmt.Errorf("certrepo: fullchain entry %d does not match chain.pem: %w", i+1, certutil.ErrInvalid)
-			}
-		}
+		return nil, nil, err
 	}
 	return leaf, fullchain, nil
 }
@@ -688,15 +677,12 @@ func validateFullchain(leaf *x509.Certificate, chainCerts []*x509.Certificate, f
 	if err != nil {
 		return fmt.Errorf("certrepo: fullchain: %w", err)
 	}
-	if !bytes.Equal(certs[0].Raw, leaf.Raw) {
-		return fmt.Errorf("certrepo: fullchain does not start with the leaf certificate: %w", certutil.ErrInvalid)
-	}
-	if len(certs) < len(chainCerts)+1 {
-		return fmt.Errorf("certrepo: fullchain is missing certificates from chain.pem: %w", certutil.ErrInvalid)
+	if len(certs) != len(chainCerts)+1 || !bytes.Equal(certs[0].Raw, leaf.Raw) {
+		return fmt.Errorf("certrepo: fullchain leaf mismatch: does not match the validated leaf and chain: %w", certutil.ErrInvalid)
 	}
 	for i, chainCert := range chainCerts {
 		if !bytes.Equal(certs[i+1].Raw, chainCert.Raw) {
-			return fmt.Errorf("certrepo: fullchain does not match chain.pem: %w", certutil.ErrInvalid)
+			return fmt.Errorf("certrepo: fullchain entry %d does not match chain.pem: %w", i+1, certutil.ErrInvalid)
 		}
 	}
 	return nil

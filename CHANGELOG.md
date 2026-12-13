@@ -10,6 +10,17 @@
 
 ### Security
 
+- 安全审计结论复核与边界测试补漏（cw-next-sec）：按 `docs/security-audit.md` 的 11 项
+  边界逐条核对实现与测试，补齐此前未触达的分支——`ValidateLeaf` 的未知 EKU 与畸形
+  Ed25519 公钥、`ValidateLeafProfile(nil)`、非 `crypto.Signer` 私钥、零值有效期窗口、
+  `ParsePrivateKey` 的 PKCS#1/SEC1/损坏 PEM 分支、`acme.verifyChain` 的不可信链拒绝，
+  以及 `hasServerAuth` 的否定分支。`certrepo.validateFullchain` 从 0% 覆盖的死代码收敛
+  为 `validateIssued` 的唯一 fullchain 校验实现（张数、首证书与逐张一致性）。同时修正
+  审计文档中三个从未落地的测试引用，并新增契约测试确保文档中的 `Test...` 名称都能在
+  `internal/**/*_test.go` 中解析到。复核还恢复了 `internal/api/admin.go` 在合并中丢失的
+  订单字段 trim 与长度上限（`account_id`/`dns_provider`/`idempotency_key`），使
+  `go build ./...` 与既有 `TestAdminCreateOrderRejectsOverlongFields` 恢复通过。验收记录见
+  [`docs/acceptance/cw-next-sec.md`](docs/acceptance/cw-next-sec.md)。
 - 证书签发/校验边界输入审计（p51-security-audit）：`certutil.NormalizeNames` 现在拒绝
   NUL/控制字符、空白、路径分隔符、下划线、非法连字符、超长 label/name（63/253 字节）、
   超过 100 个 SAN、通配符误用与 IP 字面量；订单创建复用同一套规则，避免非法 SAN 进入
