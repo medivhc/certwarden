@@ -253,6 +253,45 @@ journalctl -u certwarden-drill.service -n 100 --no-pager
 `ok` 字段。定时 drill 只证明本机代码路径可用；真实 staging ACME/DNS 验收仍需按
 [`DEPLOY.md`](DEPLOY.md) §7 单独执行。
 
+### 10.1 备份损坏演练常态化（cron）
+
+`deploy/scripts/certwarden-backup-corruption-drill.sh` 把发布前的
+[`drill-backup-corruption.sh`](../scripts/drill-backup-corruption.sh) 包装成可长期由
+cron 驱动的任务。安装器会把底层脚本装到
+`/usr/local/sbin/certwarden-backup-corruption.sh`，包装脚本装到
+`/usr/local/sbin/certwarden-backup-corruption-drill.sh`，并生成
+`/etc/certwarden/backup-corruption.env`。
+
+cron 示例（也可直接使用 [`examples/cron.d/certwarden-backup-corruption`](../deploy/examples/cron.d/certwarden-backup-corruption)）：
+
+```cron
+# /etc/cron.d/certwarden-backup-corruption
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=root
+
+17 4 1 * * root . /etc/certwarden/backup-corruption.env; \
+  /usr/local/sbin/certwarden-backup-corruption-drill.sh \
+  >>/var/log/certwarden-backup-corruption.log 2>&1 || \
+  echo "certwarden-backup-corruption-drill failed; see /var/log/certwarden-backup-corruption.log" >&2
+```
+
+包装脚本提供：
+
+- `flock` 防重入，避免 cron 与手工演练重叠；
+- `DRILL_TIMEOUT`（默认 1800 秒）硬超时，超时按失败处理；
+- 报告原子写入 `REPORT_DIR/backup-corruption-<UTC>-<pid>.json`，stdout 只输出一行
+  成功/失败摘要，stderr 保留失败原因与 drill 日志末尾；
+- 只有报告含 `"ok": true` 且退出码为 0 才成功；失败保留 `DRILL_ROOT/run-*` 现场并
+  以非零退出，便于 cron 的 `MAILTO` 或监控告警接住；
+- 成功运行后按 `RETENTION_RUNS`（默认 8）清理旧报告与运行目录。
+
+环境变量模板见
+[`../deploy/examples/backup-corruption.env.example`](../deploy/examples/backup-corruption.env.example)。
+与生命周期 drill 一样，它只使用本地 CA、隔离目录和一次性归档，不读取生产数据目录，
+也不访问公网 ACME。`make backup-corruption-drill-cron` 会在仓库内用临时目录跑一次包装
+脚本，验证锁、超时、报告判据与清理逻辑。
+
 ---
 
 相关文档：

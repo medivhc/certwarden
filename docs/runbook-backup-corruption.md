@@ -115,6 +115,44 @@ ls "$WORK"/live/certwarden.db.pre-restore-* 2>/dev/null && echo "unexpected pres
 ls "$WORK"/live/certwarden.db.pre-restore-*
 ```
 
+## 3.3 定时/cron 运行
+
+发布前的一次性演练可以手工执行；生产环境还需要**定期**证明坏备份仍会被拒绝。安装器会
+安装包装脚本 `/usr/local/sbin/certwarden-backup-corruption-drill.sh`、底层演练脚本
+`/usr/local/sbin/certwarden-backup-corruption.sh` 和
+`/etc/certwarden/backup-corruption.env`。包装脚本适合直接交给 cron：
+
+```cron
+# /etc/cron.d/certwarden-backup-corruption
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=root
+
+17 4 1 * * root . /etc/certwarden/backup-corruption.env; \
+  /usr/local/sbin/certwarden-backup-corruption-drill.sh \
+  >>/var/log/certwarden-backup-corruption.log 2>&1 || \
+  echo "certwarden-backup-corruption-drill failed; see /var/log/certwarden-backup-corruption.log" >&2
+```
+
+完整模板见
+[`../deploy/examples/cron.d/certwarden-backup-corruption`](../deploy/examples/cron.d/certwarden-backup-corruption)
+与 [`../deploy/examples/backup-corruption.env.example`](../deploy/examples/backup-corruption.env.example)。
+
+判读规则与手工演练一致，但增加了 cron 需要的边界：
+
+- `flock` 防重入；同一时刻只允许一个演练。
+- `DRILL_TIMEOUT`（默认 1800 秒）超时即失败；不要用 `timeout` 之外的包装再套一层，
+  以免丢失退出码。
+- 报告写入 `REPORT_DIR/backup-corruption-<UTC>-<pid>.json`；只有退出码 0 且报告含
+  `"ok": true` 才算成功。
+- 失败时保留 `DRILL_ROOT/run-*`、`drill.err` 和报告，cron 的非零退出应由 `MAILTO`
+  或监控接住；成功后才按 `RETENTION_RUNS` 清理旧证据。
+- 该任务只证明**坏归档不会破坏现有库**，不替代 `certwarden-restore-drill.timer`
+  对“最新真实备份可恢复”的验证；两者应同时保留。
+
+仓库内可用 `make backup-corruption-drill-cron` 在临时目录复跑包装脚本，确认锁、
+超时、报告判据与清理逻辑未回归。
+
 ## 4. 预期输出与判读
 
 成功时脚本最后打印：

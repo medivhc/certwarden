@@ -125,6 +125,7 @@ make product-drill
 make recovery-drill
 make rotation-drill
 make backup-corruption-drill
+make backup-corruption-drill-cron
 make monitoring-integration
 make verify-deployment
 make ga-acceptance
@@ -148,6 +149,9 @@ make clean-install-smoke
 - [ ] `make backup-corruption-drill` 通过：截断/位翻转/解压超限归档被拒绝，坏归档不破坏现有库，
       完好备份仍可 `restore --force` 并保留 `.pre-restore-*`；见
       [`docs/runbook-backup-corruption.md`](docs/runbook-backup-corruption.md)。
+- [ ] `make backup-corruption-drill-cron` 通过：cron 包装脚本的锁、超时、`"ok": true`
+      判据、报告保留与失败留证未回归；生产 cron 配置见
+      [`docs/drill.md` §10.1](docs/drill.md#101-备份损坏演练常态化cron)。
 - [ ] `make monitoring-integration` 通过：Prometheus/Alertmanager 配置契约与三档真实投递。
 - [ ] `make verify-deployment` 通过：隔离安装 → `serve` → 指标 → agent → 告警 → 优雅退出。
 - [ ] `make ga-acceptance` 通过：lint、security、告警生命周期、OpenAPI/文档一致性、rotation、
@@ -186,6 +190,7 @@ product-drill: ______________________________
 recovery-drill: ______________________________
 rotation-drill report: ______________________________
 backup-corruption-drill report: ______________________________
+backup-corruption-drill-cron: ______________________________
 monitoring-integration: ______________________________
 verify-deployment report: ______________________________
 ga-acceptance: ______________________________
@@ -289,6 +294,9 @@ restore: ______________________________
 - [ ] `docs/acceptance/p46-post-merge-regression.md`：p42–p45 合并后的看板/telemetry、
       轮换冷却与失败告警整合回归 ≥3 场景通过，GA 发布说明已刷新到 p46，并与本清单、
       CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p47-contract-snapshot.md`：OpenAPI 全量快照测试、快照指纹、
+      备份损坏演练 cron 包装与安装器接线已记录，`make backup-corruption-drill-cron`
+      通过，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
@@ -347,7 +355,7 @@ restore: ______________________________
 make fmt-check vet test lint security-scan cli-ux-smoke
 
 # 功能与发布验收
-make install-test product-drill recovery-drill rotation-drill backup-corruption-drill
+make install-test product-drill recovery-drill rotation-drill backup-corruption-drill backup-corruption-drill-cron
 make p8-acceptance e2e-acceptance post-install-acceptance prometheus-verify clean-install-smoke
 
 # 构建并校验发布包
