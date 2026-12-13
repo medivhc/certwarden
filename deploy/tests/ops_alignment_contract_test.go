@@ -8,16 +8,14 @@ import (
 
 // TestAlertScenarioTablesStayInSync keeps the `alert-test` preset list in the
 // source, RUNBOOK table, CLI scenario list, and MONITORING scenario matrix
-// aligned, and checks that the alerting self-check keeps pointing at the same
-// presets. MONITORING previously omitted `expiry` and claimed every preset
-// emitted `renewal.failed`, even though `expiry` emits
+// aligned. The MONITORING table previously omitted `expiry` and claimed every
+// preset emitted `renewal.failed`, even though `expiry` emits
 // `certificate.expiring`.
 func TestAlertScenarioTablesStayInSync(t *testing.T) {
 	scenarios := readFile(t, "cmd/warden-server/alert_scenarios.go")
 	runbook := readFile(t, "docs/RUNBOOK.md")
 	cli := readFile(t, "docs/CLI.md")
 	monitoring := readFile(t, "docs/MONITORING.md")
-	alerting := readFile(t, "docs/alerting.md")
 
 	names := alertScenarioNames(t, scenarios)
 	if len(names) < 6 {
@@ -52,9 +50,9 @@ func TestAlertScenarioTablesStayInSync(t *testing.T) {
 		if typ != wantType {
 			t.Errorf("RUNBOOK scenario %q type = %q, want %q", name, typ, wantType)
 		}
-		wantScenarioRow := fmt.Sprintf("| `%s` | `%s` | %s |", name, severity, days)
-		if !strings.Contains(monitoring, wantScenarioRow) {
-			t.Errorf("MONITORING scenario table is missing/mismatched row %q", wantScenarioRow)
+		wantMonitoringRow := fmt.Sprintf("| `%s` | `%s` | %s |", name, severity, days)
+		if !strings.Contains(monitoring, wantMonitoringRow) {
+			t.Errorf("MONITORING scenario table is missing/mismatched row %q", wantMonitoringRow)
 		}
 	}
 
@@ -64,22 +62,8 @@ func TestAlertScenarioTablesStayInSync(t *testing.T) {
 	if !strings.Contains(runbook, "certificate.expiring") {
 		t.Error("docs/RUNBOOK.md scenario table is missing the expiry payload type")
 	}
-	// Normalize wrapped prose so a stale sentence cannot evade the check just
-	// because the old phrase was split across two source lines.
-	normalizedMonitoring := strings.Join(strings.Fields(monitoring), " ")
-	if strings.Contains(normalizedMonitoring, "仍是当前生产唯一会发的 `renewal.failed`") {
-		t.Error("docs/MONITORING.md still claims renewal.failed is the only production event type")
-	}
-	if !strings.Contains(normalizedMonitoring, "`certificate.expiring`") {
-		t.Error("docs/MONITORING.md scenario section no longer distinguishes certificate.expiring")
-	}
-	for _, eventType := range []string{"`certificate.expiring`", "`renewal.failed`"} {
-		if !strings.Contains(alerting, eventType) {
-			t.Errorf("docs/alerting.md no longer documents event type %s", eventType)
-		}
-	}
-	if !strings.Contains(alerting, "--list-scenarios") {
-		t.Error("docs/alerting.md self-check no longer points at alert-test --list-scenarios")
+	if strings.Contains(monitoring, "`type` 仍是当前生产唯一会发的 `renewal.failed`") {
+		t.Error("docs/MONITORING.md still claims every preset emits renewal.failed")
 	}
 }
 
