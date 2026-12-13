@@ -54,16 +54,20 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err := matchNames(leaf, requested); err != nil {
 		return nil, err
 	}
-	if !leaf.NotAfter.After(now) {
-		return nil, fmt.Errorf("%w: certificate already expired at %s", ErrCertificateInvalid, leaf.NotAfter.UTC())
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, invalidCert(err)
 	}
-	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
-		return nil, fmt.Errorf("%w: certificate not valid before %s", ErrCertificateInvalid, leaf.NotBefore.UTC())
+	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
+		return nil, invalidCert(err)
 	}
-	if len(chainPEM) > 0 {
-		if err := verifyChain(leaf, chainPEM, roots, now); err != nil {
-			return nil, err
-		}
+	// An ACME server is required to return the issuer chain. Refusing an empty
+	// chain prevents a CA-signed leaf from being accepted without any
+	// signature or trust-anchor verification.
+	if len(chainPEM) == 0 {
+		return nil, fmt.Errorf("%w: issuer chain is missing", ErrCertificateInvalid)
+	}
+	if err := verifyChain(leaf, chainPEM, roots, now); err != nil {
+		return nil, err
 	}
 	fullchain := append(append([]byte(nil), certPEM...), chainPEM...)
 	return &issuedValidation{leaf: leaf, chainPEM: chainPEM, fullchain: fullchain}, nil
@@ -96,6 +100,9 @@ func matchNames(leaf *x509.Certificate, requested []string) error {
 func verifyChain(leaf *x509.Certificate, chainPEM []byte, roots *x509.CertPool, now time.Time) error {
 	certs, err := certutil.ParseChain(chainPEM)
 	if err != nil {
+		return invalidCert(err)
+	}
+	if err := certutil.ValidateChain(leaf, certs); err != nil {
 		return invalidCert(err)
 	}
 	intermediates := x509.NewCertPool()

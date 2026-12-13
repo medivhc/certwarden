@@ -3,6 +3,7 @@
 package certrepo
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -597,25 +598,47 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
 	}
-	if !leaf.NotAfter.After(now) {
-		return nil, nil, fmt.Errorf("certrepo: certificate expired at %s", leaf.NotAfter.UTC())
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
-	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
-		return nil, nil, fmt.Errorf("certrepo: certificate not valid before %s", leaf.NotBefore.UTC())
+	if err := certutil.ValidateValidity(leaf, now, nameValidationSkew); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
+
 	chainPEM := result.ChainPEM
+	var chainCerts []*x509.Certificate
 	if len(chainPEM) > 0 {
-		chainCerts, err := parseChain(chainPEM)
+		chainCerts, err = parseChain(chainPEM)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := leaf.CheckSignatureFrom(chainCerts[0]); err != nil {
-			return nil, nil, fmt.Errorf("certrepo: leaf is not signed by chain issuer: %w", err)
-		}
 	}
 	fullchain := result.FullchainPEM
-	if len(fullchain) == 0 {
+	if len(fullchain) > 0 {
+		fc, err := parseChain(fullchain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
+		}
+		if !bytes.Equal(fc[0].Raw, leaf.Raw) {
+			return nil, nil, errors.New("certrepo: fullchain does not start with the issued leaf")
+		}
+		if len(chainCerts) > 0 {
+			if len(fc) != len(chainCerts)+1 {
+				return nil, nil, errors.New("certrepo: fullchain length does not match chain")
+			}
+			for i, cert := range chainCerts {
+				if !bytes.Equal(fc[i+1].Raw, cert.Raw) {
+					return nil, nil, errors.New("certrepo: fullchain does not match chain")
+				}
+			}
+		} else {
+			chainCerts = fc[1:]
+		}
+	} else {
 		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
+	}
+	if err := certutil.ValidateChain(leaf, chainCerts); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	return leaf, fullchain, nil
 }

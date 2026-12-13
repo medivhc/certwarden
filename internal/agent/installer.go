@@ -81,18 +81,18 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 	if got := certutil.Fingerprint(leaf); got != b.FingerprintSHA256 {
 		return nil, fmt.Errorf("agent: bundle fingerprint mismatch")
 	}
-	if err := checkChain(leaf, chain); err != nil {
-		return nil, err
+	if err := certutil.ValidateChain(leaf, chain); err != nil {
+		return nil, fmt.Errorf("agent: certificate chain: %w", err)
 	}
 	if err := certutil.MatchNames(leaf, b.Names, certutil.MatchOptions{NormalizeLeafNames: true}); err != nil {
 		return nil, fmt.Errorf("agent: bundle names: %w", err)
 	}
-	now := i.now().UTC()
-	if !leaf.NotAfter.After(now) {
-		return nil, fmt.Errorf("agent: certificate already expired")
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, fmt.Errorf("agent: bundle profile: %w", err)
 	}
-	if leaf.NotBefore.After(now.Add(5 * time.Minute)) {
-		return nil, fmt.Errorf("agent: certificate is not valid yet")
+	now := i.now().UTC()
+	if err := certutil.ValidateValidity(leaf, now, 5*time.Minute); err != nil {
+		return nil, fmt.Errorf("agent: %w", err)
 	}
 	if _, err := certutil.ParseLeaf([]byte(b.FullchainPEM)); err != nil {
 		return nil, fmt.Errorf("agent: fullchain: %w", err)
@@ -319,17 +319,6 @@ func parseFullchain(data []byte) (*x509.Certificate, []*x509.Certificate, error)
 		return nil, nil, fmt.Errorf("agent: parse chain: %w", err)
 	}
 	return leaf, chain, nil
-}
-
-func checkChain(leaf *x509.Certificate, chain []*x509.Certificate) error {
-	parent := leaf
-	for _, next := range chain {
-		if err := parent.CheckSignatureFrom(next); err != nil {
-			return fmt.Errorf("agent: certificate chain signature: %w", err)
-		}
-		parent = next
-	}
-	return nil
 }
 
 func writeSynced(path string, data []byte, mode os.FileMode) error {
