@@ -171,6 +171,8 @@ func runUI(ui *cliui.UI, args []string) error {
 		return runDrillUI(ui, args[1:])
 	case "audit":
 		return runAuditUI(ui, args[1:])
+	case "alerts":
+		return runAlertsUI(ui, args[1:])
 	case "keys", "dns", "domain", "agent", "issue", "order", "cert", "dashboard":
 		return errs.ErrNotImplemented
 	default:

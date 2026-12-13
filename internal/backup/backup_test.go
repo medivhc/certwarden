@@ -123,8 +123,8 @@ func TestCreateBackupIncludesEncryptedStateButNotMasterKey(t *testing.T) {
 	if err := db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatalf("query snapshot schema: %v", err)
 	}
-	if version != 1 {
-		t.Fatalf("snapshot schema version = %d, want 1", version)
+	if version != 2 {
+		t.Fatalf("snapshot schema version = %d, want 2", version)
 	}
 }
 

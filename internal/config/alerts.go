@@ -17,8 +17,9 @@ func (c AlertsConfig) MinIntervalDuration() (time.Duration, error) {
 	return parseOptionalDuration("alerts.min_interval", c.MinInterval, time.Hour)
 }
 
-// Webhook builds the configured webhook notifier. It returns (nil, nil) when no
-// webhook URL is set, which leaves the webhook channel disabled.
+// Webhook builds the legacy single webhook configured by webhook_url. It
+// returns (nil, nil) when no webhook URL is set. New configurations should use
+// webhooks[] instead, which supports formats and event filters.
 //
 // The returned notifier owns a background worker and must be closed on
 // shutdown.
@@ -26,6 +27,34 @@ func (c AlertsConfig) Webhook() (*alerts.Webhook, error) {
 	if strings.TrimSpace(c.WebhookURL) == "" {
 		return nil, nil
 	}
+	return c.newWebhook(WebhookConfig{Name: "default", URL: c.WebhookURL, Headers: c.Headers})
+}
+
+// webhookConfigs normalises the legacy webhook_url and the webhooks[] list into
+// one representation. Mixing both is rejected so operators do not wonder which
+// endpoint receives which event.
+func (c AlertsConfig) webhookConfigs() ([]WebhookConfig, error) {
+	if len(c.Webhooks) > 0 {
+		if strings.TrimSpace(c.WebhookURL) != "" {
+			return nil, fmt.Errorf("config: alerts.webhook_url and alerts.webhooks are mutually exclusive")
+		}
+		configs := make([]WebhookConfig, 0, len(c.Webhooks))
+		for i, webhook := range c.Webhooks {
+			webhook.Name = strings.TrimSpace(webhook.Name)
+			if webhook.Name == "" {
+				webhook.Name = fmt.Sprintf("webhook-%d", i+1)
+			}
+			configs = append(configs, webhook)
+		}
+		return configs, nil
+	}
+	if strings.TrimSpace(c.WebhookURL) == "" {
+		return nil, nil
+	}
+	return []WebhookConfig{{Name: "default", URL: c.WebhookURL, Headers: c.Headers, Format: alerts.FormatJSON}}, nil
+}
+
+func (c AlertsConfig) newWebhook(webhook WebhookConfig) (*alerts.Webhook, error) {
 	minInterval, err := c.MinIntervalDuration()
 	if err != nil {
 		return nil, err
@@ -43,13 +72,34 @@ func (c AlertsConfig) Webhook() (*alerts.Webhook, error) {
 		queueSize = 128
 	}
 	return alerts.NewWebhook(alerts.Config{
-		URL:         c.WebhookURL,
+		URL:         webhook.URL,
 		MinInterval: minInterval,
 		Timeout:     timeout,
 		MaxRetries:  maxRetries,
 		QueueSize:   queueSize,
-		Headers:     c.Headers,
+		Headers:     webhook.Headers,
+		Format:      webhook.Format,
+		Events:      webhook.Events,
 	})
+}
+
+func (c AlertsConfig) webhookChannels() ([]alerts.Channel, error) {
+	configs, err := c.webhookConfigs()
+	if err != nil {
+		return nil, err
+	}
+	channels := make([]alerts.Channel, 0, len(configs))
+	for _, webhook := range configs {
+		channel, err := c.newWebhook(webhook)
+		if err != nil {
+			for _, opened := range channels {
+				_ = opened.Close(nil)
+			}
+			return nil, fmt.Errorf("config: alerts webhook %s: %w", webhook.Name, err)
+		}
+		channels = append(channels, channel)
+	}
+	return channels, nil
 }
 
 // AlertRules returns the effective expiry rule ladder. A rules_file takes
@@ -77,29 +127,97 @@ func (c AlertsConfig) AlertRules() ([]alerts.Rule, error) {
 	return alerts.DefaultRules(), nil
 }
 
+// RepeatIntervalDuration returns how often unacknowledged firing alerts are
+// re-notified. Zero disables periodic repeats.
+func (c AlertsConfig) RepeatIntervalDuration() (time.Duration, error) {
+	return parseOptionalDuration("alerts.repeat_interval", c.RepeatInterval, 0)
+}
+
+// ThrottleIntervalDuration returns the notification budget window.
+func (c AlertsConfig) ThrottleIntervalDuration() (time.Duration, error) {
+	return parseOptionalDuration("alerts.throttle_interval", c.ThrottleInterval, time.Minute)
+}
+
+// RetentionDuration returns how long resolved alerts are kept.
+func (c AlertsConfig) RetentionDuration() (time.Duration, error) {
+	value, err := parseOptionalDuration("alerts.retention", c.Retention, 7*24*time.Hour)
+	if err != nil {
+		return 0, err
+	}
+	if value == 0 {
+		return 7 * 24 * time.Hour, nil
+	}
+	return value, nil
+}
+
+// Templates compiles the optional title/message templates.
+func (c AlertsConfig) Templates() (*alerts.Templates, error) {
+	templates, err := alerts.ParseTemplates(c.TitleTemplate, c.MessageTemplate)
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	return templates, nil
+}
+
+// LifecycleConfig builds the acknowledgement/silence/dedup/repeat settings
+// consumed by alerts.NewLifecycle.
+func (c AlertsConfig) LifecycleConfig() (alerts.LifecycleConfig, error) {
+	dedup, err := c.MinIntervalDuration()
+	if err != nil {
+		return alerts.LifecycleConfig{}, err
+	}
+	repeat, err := c.RepeatIntervalDuration()
+	if err != nil {
+		return alerts.LifecycleConfig{}, err
+	}
+	throttle, err := c.ThrottleIntervalDuration()
+	if err != nil {
+		return alerts.LifecycleConfig{}, err
+	}
+	retention, err := c.RetentionDuration()
+	if err != nil {
+		return alerts.LifecycleConfig{}, err
+	}
+	templates, err := c.Templates()
+	if err != nil {
+		return alerts.LifecycleConfig{}, err
+	}
+	return alerts.LifecycleConfig{
+		DedupInterval:    dedup,
+		RepeatInterval:   repeat,
+		ThrottleInterval: throttle,
+		MaxPerInterval:   c.MaxPerInterval,
+		Retention:        retention,
+		Templates:        templates,
+	}, nil
+}
+
 // Notifier builds every configured channel and returns a single fan-out
 // notifier. It returns (nil, nil) when no channel is configured.
 func (c AlertsConfig) Notifier() (alerts.Channel, error) {
-	webhook, err := c.Webhook()
+	webhooks, err := c.webhookChannels()
 	if err != nil {
 		return nil, err
 	}
 	smtp, err := c.SMTP.Channel()
 	if err != nil {
-		if webhook != nil {
+		for _, webhook := range webhooks {
 			_ = webhook.Close(nil)
 		}
 		return nil, err
 	}
-	switch {
-	case webhook == nil && smtp == nil:
+	channels := make([]alerts.Channel, 0, len(webhooks)+1)
+	channels = append(channels, webhooks...)
+	if smtp != nil {
+		channels = append(channels, smtp)
+	}
+	switch len(channels) {
+	case 0:
 		return nil, nil
-	case webhook != nil && smtp == nil:
-		return webhook, nil
-	case webhook == nil && smtp != nil:
-		return smtp, nil
+	case 1:
+		return channels[0], nil
 	default:
-		return alerts.NewFanout(webhook, smtp), nil
+		return alerts.NewFanout(channels...), nil
 	}
 }
 
@@ -166,13 +284,33 @@ func (s SMTPConfig) password() (string, error) {
 
 // Validate checks alert configuration without starting background workers.
 func (c AlertsConfig) Validate() error {
-	if raw := strings.TrimSpace(c.WebhookURL); raw != "" {
-		parsed, err := url.Parse(raw)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return fmt.Errorf("config: alerts.webhook_url %q is not an absolute http(s) URL", raw)
+	webhooks, err := c.webhookConfigs()
+	if err != nil {
+		return err
+	}
+	names := make(map[string]struct{}, len(webhooks))
+	for _, webhook := range webhooks {
+		if _, ok := names[webhook.Name]; ok {
+			return fmt.Errorf("config: alerts webhook name %q is duplicated", webhook.Name)
+		}
+		names[webhook.Name] = struct{}{}
+		if err := validateWebhookURL(webhook.URL); err != nil {
+			return fmt.Errorf("config: alerts webhook %s: %w", webhook.Name, err)
+		}
+		if _, err := alerts.NormalizeFormat(webhook.Format); err != nil {
+			return fmt.Errorf("config: alerts webhook %s: %w", webhook.Name, err)
 		}
 	}
 	if _, err := c.MinIntervalDuration(); err != nil {
+		return err
+	}
+	if _, err := c.RepeatIntervalDuration(); err != nil {
+		return err
+	}
+	if _, err := c.ThrottleIntervalDuration(); err != nil {
+		return err
+	}
+	if _, err := c.RetentionDuration(); err != nil {
 		return err
 	}
 	if _, err := parseOptionalDuration("alerts.timeout", c.Timeout, 10*time.Second); err != nil {
@@ -184,10 +322,28 @@ func (c AlertsConfig) Validate() error {
 	if c.QueueSize < 0 {
 		return fmt.Errorf("config: alerts.queue_size must not be negative")
 	}
+	if c.MaxPerInterval < 0 {
+		return fmt.Errorf("config: alerts.max_per_interval must not be negative")
+	}
 	if _, err := c.AlertRules(); err != nil {
 		return err
 	}
+	if _, err := c.Templates(); err != nil {
+		return err
+	}
 	return c.SMTP.validate()
+}
+
+func validateWebhookURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fmt.Errorf("url is required")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("url %q is not an absolute http(s) URL", raw)
+	}
+	return nil
 }
 
 func (s SMTPConfig) validate() error {

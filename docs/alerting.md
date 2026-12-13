@@ -9,14 +9,22 @@ Prometheus/Alertmanager 侧的指标告警见 [`MONITORING.md`](MONITORING.md)�
 server.yaml
   └─ alerts
        ├─ rules_file / rules   → 到期前 N 天分级规则（落盘 YAML）
-       ├─ webhook_url          → Webhook 渠道（JSON POST）
-       └─ smtp                 → SMTP 渠道（纯文本邮件）
+       ├─ webhooks[] / webhook_url → Webhook 渠道（json/slack/discord/teams/ntfy/pagerduty）
+       ├─ smtp                 → SMTP 渠道（纯文本邮件）
+       ├─ title_template / message_template → 通知模板
+       └─ repeat_interval / throttle_interval / max_per_interval → 重复与节流
+
+SQLite alert_state / alert_silences
+  → 告警生命周期（firing / acknowledged / resolved、静默、恢复记录）
 
 rules / renewal / drill
-  └─ tracekit NDJSON          → 结构化事件（alert.certificate.expiring / alert.renewal.failed / drill.result）
+  └─ tracekit NDJSON          → 结构化事件（alert.certificate.expiring / alert.certificate.recovered /
+                                alert.renewal.failed / alert.renewal.recovered / drill.result）
 ```
 
 一次事件会扇出到所有已启用渠道。任一渠道失败只记录日志并继续投递其他渠道，不会阻塞续期、ACME 或 HTTP 请求。tracekit 事件与通知渠道相互独立，见 §5。
+通知渠道外层由生命周期管理器（§4.4）统一做确认、静默、去重、重复与恢复通知；状态持久化在
+SQLite 的 `alert_state` / `alert_silences` 表，`serve` 与 `warden-server alerts` CLI 共享同一份状态。
 
 ## 2. 到期分级规则
 
@@ -79,11 +87,14 @@ alerts:
 | `<= 7d` 且 `> 1d` | `expiring-7d` | `critical` |
 | `<= 1d` | `expiring-1d` | `critical` |
 
-同一证书只在**首次命中某条规则**时发送一次；跨到更紧急的规则会再次发送，实现升级提醒。状态保存在进程内存中：
+同一证书只在**首次命中某条规则**时发送一次；跨到更紧急的规则会再次发送，实现升级提醒。
+调度器内的 `expirySent` 仍记录本轮已投递的档位，避免每轮扫描重复触发；真正的去重、重复
+和恢复语义由 SQLite 中的告警生命周期记录承担：
 
-- 服务重启后每个证书可能重新发送一次当前规则告警，这是有意的兜底；
-- 证书续期成功或移出最宽窗口后，状态自动清理；
-- 已发送记录不会写入数据库，避免把告警状态和证书生命周期耦合。
+- 服务重启后调度器会重新触发一次当前档位，生命周期按 `min_interval` 去重，不会重复轰炸；
+- 跨档位时旧档位的记录静默标记 `resolved`（原因 `superseded by rule <name>`），新档位单独建记录；
+- 证书续期成功或移出最宽窗口后，生命周期发送 `certificate.recovered` 并把记录标记 `resolved`；
+- 确认（ack）和静默（silence）写入数据库，重启后仍然有效，`warden-server alerts` 可以在线修改。
 
 事件类型固定为 `certificate.expiring`，payload 中的 `rule` 字段给出命中的规则名。
 
@@ -142,20 +153,44 @@ Prometheus 的完整阈值、`scenario`/`tier` 矩阵和 Alertmanager 路由示�
 
 ```yaml
 alerts:
-  # Webhook 渠道；留空关闭。
-  webhook_url: "https://ntfy.example.com/certwarden"
-  headers:
-    Authorization: "Bearer <topic-token>"
+  # Webhook 渠道。推荐用 webhooks[] 配多个接收端；webhook_url 保留兼容。
+  # webhook_url 与 webhooks 互斥，不要同时配置。
+  webhooks:
+    - name: slack-oncall
+      url: "https://hooks.slack.com/services/T000/B000/XXXX"
+      format: slack
+      events: ["certificate.expiring", "renewal.failed", "certificate.recovered", "renewal.recovered"]
+    - name: ntfy-chat
+      url: "https://ntfy.example.com/certwarden"
+      format: ntfy
+      headers:
+        Authorization: "Bearer <topic-token>"
+    - name: generic-json
+      url: "https://events.example.com/certwarden"
+      format: json
+
+  # 兼容旧配置：单 webhook，JSON payload。
+  # webhook_url: "https://ntfy.example.com/certwarden"
+  # headers:
+  #   Authorization: "Bearer <topic-token>"
 
   # 规则来源：二选一。都留空则使用内置默认阶梯。
   rules_file: /etc/certwarden/alert-rules.yaml
   rules: []
 
-  # Webhook 去重与投递参数。
-  min_interval: "1h"
+  # 去重、重复、节流、保留与投递参数。
+  min_interval: "1h"          # 同一告警记录的最小通知间隔；0s 关闭
+  repeat_interval: "0s"       # 未确认的 firing 告警重复提醒；0s 关闭
+  throttle_interval: "1m"     # 通知预算窗口
+  max_per_interval: 30        # 每个窗口最多通知数；0 关闭预算
+  retention: "168h"           # resolved 记录保留时长；0 永久保留
   timeout: "10s"
   max_retries: 3
   queue_size: 128
+
+  # 可选通知模板。数据源见 §4.4；模板在配置加载时编译，语法错误会阻止启动。
+  title_template: "[{{.Severity}}] {{.Title}}"
+  message_template: "{{.Message}}\nrule={{.Rule}} domain={{.PrimaryDomain}} days_left={{.DaysLeft}}"
 
   # SMTP 渠道；enabled 为 true 时必须提供 host/from/to。
   smtp:
@@ -176,14 +211,22 @@ alerts:
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `webhook_url` | 空 | 留空关闭 Webhook；必须是 `http(s)://` |
+| `webhook_url` | 空 | 兼容旧配置的单 Webhook；与 `webhooks` 互斥 |
+| `webhooks[]` | 空 | 多 Webhook 列表：`name`、`url`、`format`、`headers`、`events` |
+| `webhooks[].format` | `json` | `json`、`slack`、`discord`、`teams`、`ntfy`、`pagerduty` |
+| `webhooks[].events` | 空 | 只投递列出的事件类型；空表示全部 |
 | `rules_file` | 空 | 规则 YAML 路径；与 `rules` 互斥 |
 | `rules` | 空 | 内联规则，适合测试；生产建议用文件 |
-| `min_interval` | `1h` | Webhook 同一 `type + certificate_id` 的去重窗口；`0` 关闭 |
+| `min_interval` | `1h` | 生命周期去重与 trace 冷却窗口（`type + certificate_id`）；`0s` 关闭 |
+| `repeat_interval` | `0s` | 未确认、未静默的 firing 告警重复提醒间隔；`0s` 关闭 |
+| `throttle_interval` | `1m` | 通知预算窗口；`max_per_interval > 0` 时生效 |
+| `max_per_interval` | `0` | 每个窗口的最大通知数；`0` 关闭预算 |
+| `retention` | `168h` | resolved 告警记录保留时长；`0s` 永久保留 |
+| `title_template` / `message_template` | 空 | 通知标题/正文模板，见 §4.4 |
 | `timeout` | `10s` | Webhook 单次 HTTP 或 SMTP 单次投递超时 |
 | `max_retries` | `3` | Webhook 首次失败后的额外重试次数，指数退避，单次上限 30s |
 | `queue_size` | `128` | Webhook 内存队列上限 |
-| `headers` | 空 | Webhook 静态请求头 |
+| `headers` | 空 | 兼容旧配置的 Webhook 静态请求头 |
 | `smtp.enabled` | `false` | 必须显式为 `true` 才启用 SMTP |
 | `smtp.port` | 按 TLS 推导 | `starttls`→587，`implicit`→465，`none`→25 |
 | `smtp.password_file` / `smtp.password_env` | 空 | 密码来源，二者互斥；禁止在 YAML 内写明文密码 |
@@ -199,8 +242,11 @@ alerts:
 - 异步、非阻塞：续期路径只入队；
 - 队列满返回 `ErrQueueFull`，记录 warning，不阻塞调用方；
 - 2xx 视为成功，其他状态码触发重试；
-- 同一 `type + certificate_id` 在 `min_interval` 内去重；
-- 请求体是单个 JSON 对象，`Content-Type: application/json`。
+- 渠道内仍按 `type + certificate_id` 在 `min_interval` 内去重，生命周期层再按告警记录去重；
+- `format: json` 请求体是单个 JSON 对象，`Content-Type: application/json`；
+- `slack`/`discord` 使用 `{"text": ...}` / `{"content": ...}`；`teams` 使用 MessageCard；
+- `ntfy` 以纯文本正文发送，并把标题和优先级放入 `Title`/`Priority` 头；
+- `pagerduty` 使用 Events API：firing 为 `trigger`，恢复事件为 `resolve`，`dedup_key` 按证书聚合。
 
 ### 4.2 SMTP
 
@@ -212,7 +258,53 @@ alerts:
 
 ### 4.3 Fan-out
 
-同时配置 Webhook 和 SMTP 时，两个渠道各自拥有独立队列。某个渠道失败不会影响另一个；`Fanout.Notify` 会聚合错误供日志记录，但不会把错误传播回续期主流程。
+同时配置多个 Webhook 和 SMTP 时，每个渠道各自拥有独立队列。某个渠道失败不会影响其他渠道；`Fanout.Notify` 会聚合错误供日志记录，但不会把错误传播回续期主流程。
+
+### 4.4 告警生命周期（ack / silence / recovery）
+
+`serve` 在真实渠道外包装 `alerts.Lifecycle`；所有状态写入 SQLite，CLI 与运行中的服务共享：
+
+| 能力 | 行为 |
+|---|---|
+| 去重 | 同一告警记录在 `min_interval` 内只通知一次；严重度升级立即放行 |
+| 重复 | `repeat_interval > 0` 时，`firing` 且未确认/未静默的告警按间隔重发 |
+| 节流 | `max_per_interval` 限制 `throttle_interval` 窗口内的通知总数，超限返回 `ErrThrottled` 并在下轮重试 |
+| 确认 | `ack` 后同级别事件不再通知；升级到更高 severity 会清除确认并重新通知 |
+| 静默 | 按 `type`/`certificate_id`/`rule`/`primary_domain`/`severity` 任意组合匹配，到期自动失效 |
+| 恢复 | 证书离开到期窗口、跨档位或续期成功时发送 `certificate.recovered` / `renewal.recovered`；恢复通知不受确认/静默影响 |
+| 保留 | resolved 记录超过 `retention` 后由调度 tick 清理 |
+
+模板数据（`text/template`，缺失字段按零值）：
+
+```text
+{{.Type}} {{.Severity}} {{.CertificateID}} {{.PrimaryDomain}} {{.Rule}}
+{{.DaysLeft}} {{.NotAfter}} {{.RenewalID}} {{.Trigger}} {{.Error}}
+{{.Title}} {{.Message}} {{.SentAt}} {{.Event}}
+```
+
+`NotAfter` 和 `SentAt` 已格式化为 RFC3339，`DaysLeft` 是整数；`.Event` 保留原始结构体。
+
+运维命令（无需重启 `serve`）：
+
+```bash
+# 当前 firing / acknowledged / resolved
+warden-server alerts list --status firing
+
+# 确认并写入备注
+warden-server alerts ack --certificate cert_... --by oncall --note 'OPS-42'
+
+# 静默 2 小时，或到指定时间
+warden-server alerts silence --domain example.com --for 2h --note 'DNS maintenance'
+warden-server alerts silences
+warden-server alerts unsilence --id sil_...
+
+# 人工关闭一条已知已恢复的告警（不发恢复通知）
+warden-server alerts resolve --key $'certificate.expiring\x00cert_...\x0030d' --reason renewed
+```
+
+确认只抑制同级重复；静默到期后自动恢复通知。恢复事件始终投递（便于确认修复），随后记录
+状态变为 `resolved`。`alerts` 命令直接读写数据库，不需要 master key，也不要求 `serve` 在运行；
+但恢复/重复/节流逻辑由 `serve` 的调度 tick 驱动。
 
 ## 5. tracekit 事件（结构化证据）
 
@@ -238,6 +330,8 @@ alerts:
   `expirySent`，避免把未送达的档位误记为已处理；
 - `alert.renewal.failed` 的 trace 与 webhook 共用 `alerts.min_interval` 的
   `type + certificate_id` 冷却窗口，续期重试风暴不会按重试次数放大 trace 流量；
+- 生命周期在发送恢复事件时额外写入 `alert.certificate.recovered` / `alert.renewal.recovered`，
+  字段与对应的 firing 事件一致（`certificate_id`、`primary_domain`、`rule`、`renewal_id`）；
   `min_interval: 0s` 同时关闭两边的去重；
 - `drill.result` 由 drill 的 `defer` 终态写入，`master-key` 等早期步骤失败也会留下事件；域名、
   步骤和错误详情仍以 drill 的 JSON/Markdown 报告为准；
@@ -306,7 +400,8 @@ warden-server alert-test --url https://ntfy.example.com/certwarden \
   --scenario ca-disconnect --days-left 5
 ```
 
-`alert-test` 同步投递，失败会返回非零，适合上线前和修改接收端后验证。规则解析、匹配和渠道扇出由单元测试覆盖：
+`alert-test` 同步投递，失败会返回非零，适合上线前和修改接收端后验证。它只验证接收端，
+不写入生命周期状态；确认/静默/恢复请用 `warden-server alerts`。规则解析、匹配、模板、格式和渠道扇出由单元测试覆盖：
 
 ```bash
 go test ./internal/alerts ./internal/config ./internal/renewal
@@ -341,9 +436,11 @@ JSON 字段和阈值见 [`CLI.md`](CLI.md) §11。它不替代 Prometheus：`che
 
 | 现象 | 检查 |
 |---|---|
-| 完全收不到 | 是否配置了任一渠道；`rules_file` 是否可读；启动日志是否报配置错误 |
-| 只收到一次到期告警 | 这是预期行为；同一规则只发一次，跨到更紧急规则才会再发 |
-| 服务重启后重复收到 | 进程内状态丢失，属于兜底设计；如需严格一次投递请用外部告警系统 |
+| 完全收不到 | 是否配置了任一渠道；`rules_file` 是否可读；启动日志是否报配置错误；`warden-server alerts list` 是否已有记录 |
+| 只收到一次到期告警 | 这是预期行为；同一规则只发一次，跨到更紧急规则才会再发；需要重复提醒时设置 `repeat_interval` |
+| 服务重启后重复收到 | 生命周期按 `min_interval` 去重；若仍重复，检查 `min_interval: 0s` 或数据库是否可写 |
+| 确认后仍收到通知 | 只有 severity 升级会绕过确认；检查 payload 的 `severity` 是否变化 |
+| 恢复通知未发出 | `serve` 是否在运行并执行续期 tick；检查 `warden-server alerts list --status resolved` 与日志 |
 | Webhook 401/403 | `headers` 中的 token 和接收端权限 |
 | Webhook 429/5xx | 接收端限流；检查 `max_retries`、`timeout` 和队列日志 |
 | SMTP 认证失败 | `username`、密码文件/环境变量、TLS 模式与服务端端口是否匹配 |

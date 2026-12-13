@@ -10,7 +10,6 @@ package alerts
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +30,12 @@ const (
 	// EventExpiryWarning is emitted when a certificate crosses an expiry rule
 	// threshold configured in the alert rule ladder.
 	EventExpiryWarning = "certificate.expiring"
+	// EventExpiryRecovered is emitted when a certificate leaves the expiry
+	// ladder, typically because it was renewed or replaced.
+	EventExpiryRecovered = "certificate.recovered"
+	// EventRenewalRecovered is emitted when a certificate renews successfully
+	// after one or more failed attempts.
+	EventRenewalRecovered = "renewal.recovered"
 )
 
 // Errors returned by the webhook notifier.
@@ -66,6 +71,16 @@ type Notifier interface {
 	Notify(ctx context.Context, event Event) error
 }
 
+// RecoveryNotifier is implemented by Lifecycle. Schedulers use it to close
+// alerts when a certificate or renewal recovers, and to drive repeat/prune
+// work from their existing tick.
+type RecoveryNotifier interface {
+	Notifier
+	ReconcileExpiry(ctx context.Context, active map[string]string) error
+	ResolveRenewal(ctx context.Context, certificateID, reason string) error
+	Tick(ctx context.Context) error
+}
+
 // Config controls webhook delivery.
 type Config struct {
 	// URL is the HTTP(S) endpoint that receives a JSON Event document.
@@ -86,6 +101,12 @@ type Config struct {
 	// Headers adds static request headers (for example an ntfy topic token or
 	// a Discord gateway API key).
 	Headers map[string]string
+	// Format selects the payload encoding: json (default), slack, discord,
+	// teams, ntfy, or pagerduty.
+	Format string
+	// Events restricts this webhook to the listed event types. Empty delivers
+	// every event.
+	Events []string
 	// UserAgent identifies certwarden to the receiver.
 	UserAgent string
 	// Client optionally replaces the default HTTP client.
@@ -103,8 +124,9 @@ type Webhook struct {
 	logger *slog.Logger
 	now    func() time.Time
 
-	queue chan Event
-	wg    sync.WaitGroup
+	queue  chan Event
+	events map[string]struct{}
+	wg     sync.WaitGroup
 
 	mu     sync.Mutex
 	closed bool
@@ -161,12 +183,26 @@ func NewWebhook(cfg Config) (*Webhook, error) {
 	}
 	cfg.Headers = headers
 
+	format, err := NormalizeFormat(cfg.Format)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Format = format
+	events := make(map[string]struct{}, len(cfg.Events))
+	for _, eventType := range cfg.Events {
+		eventType = strings.TrimSpace(eventType)
+		if eventType != "" {
+			events[eventType] = struct{}{}
+		}
+	}
+
 	w := &Webhook{
 		cfg:    cfg,
 		client: client,
 		logger: logger,
 		now:    now,
 		queue:  make(chan Event, cfg.QueueSize),
+		events: events,
 		last:   make(map[string]time.Time),
 	}
 	w.wg.Add(1)
@@ -187,6 +223,11 @@ func (w *Webhook) Notify(ctx context.Context, event Event) error {
 	event, err := prepareEvent(event, now)
 	if err != nil {
 		return err
+	}
+	if len(w.events) > 0 {
+		if _, ok := w.events[event.Type]; !ok {
+			return nil
+		}
 	}
 	key := event.Type + "\x00" + event.CertificateID
 
@@ -302,9 +343,9 @@ func (w *Webhook) deliver(ctx context.Context, event Event) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	body, err := json.Marshal(event)
+	payload, err := FormatEvent(w.cfg.Format, event)
 	if err != nil {
-		return fmt.Errorf("alerts: marshal event: %w", err)
+		return err
 	}
 	var lastErr error
 	for attempt := 0; attempt <= w.cfg.MaxRetries; attempt++ {
@@ -313,7 +354,7 @@ func (w *Webhook) deliver(ctx context.Context, event Event) error {
 				return err
 			}
 		}
-		if err := w.post(ctx, body); err != nil {
+		if err := w.post(ctx, payload); err != nil {
 			lastErr = err
 			continue
 		}
@@ -352,15 +393,22 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func (w *Webhook) post(parent context.Context, body []byte) error {
+func (w *Webhook) post(parent context.Context, payload Payload) error {
 	ctx, cancel := context.WithTimeout(parent, w.cfg.Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.cfg.URL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.cfg.URL, bytes.NewReader(payload.Body))
 	if err != nil {
 		return fmt.Errorf("alerts: build webhook request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	contentType := payload.ContentType
+	if contentType == "" {
+		contentType = "application/json"
+	}
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", w.cfg.UserAgent)
+	for key, value := range payload.Headers {
+		req.Header.Set(key, value)
+	}
 	for key, value := range w.cfg.Headers {
 		req.Header.Set(key, value)
 	}

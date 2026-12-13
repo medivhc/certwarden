@@ -10,6 +10,18 @@
 
 ### Added
 
+- 告警恢复闭环：新增 `alerts.Lifecycle` 与 SQLite `alert_state`/`alert_silences`（schema v2），
+  实现告警确认（ack）、静默（silence）、跨档位/续期成功后的恢复通知
+  （`certificate.recovered`/`renewal.recovered`）、去重、重复提醒、通知预算节流与 resolved 记录保留；
+  状态持久化后重启仍有效。新增 `warden-server alerts list|ack|silence|silences|unsilence|resolve`，
+  可直接操作运行中 `serve` 的告警队列。配置新增 `repeat_interval`、`throttle_interval`、
+  `max_per_interval`、`retention`、`title_template`、`message_template`。
+- Webhook 渠道扩展：`alerts.webhooks[]` 支持多个接收端、按事件过滤，以及 `json`/`slack`/
+  `discord`/`teams`/`ntfy`/`pagerduty` payload 格式；保留 `webhook_url`/`headers` 单渠道兼容配置
+  （二者互斥）。多 Webhook 与 SMTP 统一经 `Fanout` 扇出，单渠道失败不影响其他渠道。
+- 配置加载阶段编译通知模板并校验 webhook 名称/URL/格式；`serve` 在续期 tick 中调用
+  `ReconcileExpiry`/`ResolveRenewal`/`Tick` 完成恢复、重复与清理，`docs/alerting.md`、
+  `docs/CLI.md` 与 `deploy/examples/server.yaml` 同步更新。
 - 新增 [`docs/openapi.yaml`](docs/openapi.yaml)（OpenAPI 3.1）记录 agent API 与本地 admin
   Unix socket 的全部路由、鉴权要求、请求/响应 schema 和错误码；`internal/api` 的路由改为
   显式注册表，`TestOpenAPIRouteContract` 会校验路由与契约双向一致（新增/删除 handler 必须
