@@ -44,8 +44,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdminStatus"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/agents:
     get:
       operationId: adminListAgents
@@ -58,8 +58,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentList"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
     post:
       operationId: adminCreateAgent
       tags: [admin]
@@ -81,8 +81,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "409":
           $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/audit:
@@ -128,8 +126,6 @@ paths:
                 $ref: "#/components/schemas/AuditList"
         "400":
           $ref: "#/components/responses/BadRequest"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/providers:
@@ -172,8 +168,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/agents/{id}/revoke:
     post:
       operationId: adminRevokeAgent
@@ -186,8 +182,8 @@ paths:
           description: Agent revoked.
         "404":
           $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/orders:
     post:
       operationId: adminCreateOrder
@@ -210,8 +206,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "409":
           $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/orders/{id}/continue:
@@ -234,8 +228,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "409":
           $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/certificates/{id}/renew:
@@ -256,8 +248,6 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/certificates/{id}/revoke:
@@ -286,8 +276,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/dashboard/publish:
@@ -335,10 +323,8 @@ paths:
                 $ref: "#/components/schemas/EnrollResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/agent/token/refresh:
@@ -364,8 +350,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/agent/certificates:
@@ -391,8 +375,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/agent/certificates/{certID}:
@@ -417,8 +399,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/agent/certificates/{certID}/bundle:
@@ -454,10 +434,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-        "410":
-          $ref: "#/components/responses/Gone"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/agent/reports:
@@ -482,12 +458,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "410":
-          $ref: "#/components/responses/Gone"
-        "500":
-          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/agent/certificates/{certID}/renew-request:
@@ -518,14 +488,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "410":
-          $ref: "#/components/responses/Gone"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/InternalError"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /healthz:
@@ -618,24 +582,6 @@ components:
             $ref: "#/components/schemas/ErrorEnvelope"
     Conflict:
       description: The requested operation conflicts with current state.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
-    Gone:
-      description: The certificate is revoked or expired.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
-    TooManyRequests:
-      description: The renewal is already scheduled or rate limited.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
-    InternalError:
-      description: Unexpected server-side failure.
       content:
         application/json:
           schema:
@@ -823,12 +769,10 @@ components:
           description: ACME revocation reason code.
     EnrollRequest:
       type: object
-      required: [enroll_token, signing_public_key, encryption_public_key]
+      required: [enroll_token, name, agent_version, signing_public_key, encryption_public_key]
       properties:
         enroll_token: { type: string }
-        name:
-          type: string
-          description: Optional; when set it must match the name bound to the enrollment token.
+        name: { type: string }
         agent_version: { type: string }
         signing_public_key: { type: string }
         encryption_public_key: { type: string }
