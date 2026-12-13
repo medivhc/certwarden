@@ -14,6 +14,7 @@ import (
 
 	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/certrepo"
+	"github.com/medivhc/certwarden/internal/certutil"
 	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
@@ -463,21 +464,24 @@ func newOrderID() string {
 }
 
 func normalizeNames(names []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(names))
-	out := make([]string, 0, len(names))
+	// Drop blank entries first: a request that is only whitespace is reported as
+	// "at least one domain is required" rather than as an empty name.
+	filtered := make([]string, 0, len(names))
 	for _, name := range names {
-		name = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(name, ".")))
-		if name == "" {
+		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
+		filtered = append(filtered, name)
 	}
-	if len(out) == 0 {
+	if len(filtered) == 0 {
 		return nil, fmt.Errorf("%w: at least one domain is required", ErrInvalidOrder)
+	}
+	// Reuse the shared certificate-name validation. Orders are the entry point
+	// for operator-supplied names, so they must be rejected here rather than
+	// failing later at the ACME server or, worse, being stored as-is.
+	out, err := certutil.NormalizeNames(filtered)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidOrder, err)
 	}
 	return out, nil
 }
