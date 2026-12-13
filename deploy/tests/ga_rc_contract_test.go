@@ -13,7 +13,7 @@ func TestGARCGateWiring(t *testing.T) {
 	makefile := readFile(t, "Makefile")
 	for _, want := range []string{
 		"alert-lifecycle-e2e:",
-		"-run TestLifecycleEndToEnd -v ./internal/alerts",
+		"-run 'TestLifecycle' -v ./internal/alerts",
 		"docs-consistency:",
 		"$(GO) test -count=1 ./internal/api ./deploy/tests",
 		"ga-acceptance: lint security-scan alert-lifecycle-e2e docs-consistency",

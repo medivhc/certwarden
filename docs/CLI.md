@@ -509,6 +509,7 @@ warden-server alerts resolve \
 `alerts ack`/`resolve` 和 `silences` 的写操作只改告警状态，不会触发新的通知；恢复通知由
 `serve` 的续期 tick 在检测到证书恢复/续期成功时发出。完整语义和配置见
 [`alerting.md` §4.4](alerting.md#44-告警生命周期ack--silence--recovery)，值班决策树见
+[`runbook-alert-escalation.md`](runbook-alert-escalation.md) 与
 [`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
 
 ## 11. 巡检健康报告（check）

@@ -70,7 +70,8 @@ deploy/verify-deployment.sh --renewals 3 --keep
 
 1. `make lint`：staticcheck 零告警（固定版本，安装到 `bin/tools`）；
 2. `make security-scan`：gosec 零告警（抑制项必须带规则 ID 与理由）+ govulncheck 零可达漏洞；
-3. `make alert-lifecycle-e2e`：真实 SQLite + HTTP webhook 的 ack/静默/升级/恢复/重复/清理；
+3. `make alert-lifecycle-e2e`：真实 SQLite + HTTP webhook 的基线链路与 4 个独立场景
+   （ack+重启、silence+recovery、renewal recovery、跨档位静默关闭）；
 4. `make docs-consistency`：OpenAPI 路由/响应契约与 CLI、发布清单、告警文档一致；
 5. `make rotation-drill`：所有 worker `ok=true`，版本增量为 `renewals`，无明文私钥；
 6. `make monitoring-integration`：配置契约、三种严重度投递、Alertmanager v4 payload 均通过；
@@ -81,7 +82,8 @@ deploy/verify-deployment.sh --renewals 3 --keep
 GA 候选的告警生命周期与文档一致性复核记录见
 [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固与最终 GA polish 回归见
 [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md) 和
-[`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。
+[`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)，告警场景矩阵与 on-call 决策树见
+[`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)。
 
 ## 4. 不在本工作包内
 

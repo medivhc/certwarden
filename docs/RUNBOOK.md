@@ -168,6 +168,9 @@ make alert-selftest
 
 ### 5.1 告警处置与升级决策树（ack / silence / recovery）
 
+> 可打印的独立版本见 [`runbook-alert-escalation.md`](runbook-alert-escalation.md)；本节是速查版，
+> 两者必须同步修改。
+
 本节是值班第一屏：收到 `certificate.expiring`、`renewal.failed`、Prometheus/Alertmanager
 告警或 `on-call` 呼叫后，按下面的顺序判断。阈值矩阵见
 [`alerting.md` §2.5](alerting.md#25-阈值与升级路径)，具体故障步骤见 §6；这里只回答

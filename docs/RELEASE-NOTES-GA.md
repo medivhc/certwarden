@@ -2,16 +2,17 @@
 
 - **版本基线**：[`VERSION`](../VERSION) → `v1.0.0`（GA）；逐条用户可见变更见
   [`CHANGELOG.md`](../CHANGELOG.md)
-- **覆盖范围**：GA 基线能力 + p29–p37 收尾迭代（告警生命周期、契约门禁、审计、基准、
-  post-GA 加固与 GA polish）。p29–p37 的条目位于 `CHANGELOG.md` 的 `[Unreleased]`，正式 tag
-  时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 从 CHANGELOG 提取 GitHub Release notes；
-  本文是面向升级与值班的合并说明。
+- **覆盖范围**：GA 基线能力 + p29–p38 收尾迭代（p29–p37 的告警生命周期、契约门禁、审计、
+  基准、post-GA 加固与 GA polish，以及 p38 的 ops e2e）。p29–p38 的条目位于 `CHANGELOG.md`
+  的 `[Unreleased]`，正式 tag 时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 从 CHANGELOG
+  提取 GitHub Release notes；本文是面向升级与值班的合并说明。
 - **发布定位**：服务端分发、真实 ACME 调度、三级告警、告警生命周期与发布门禁均已接通；
   dashboard 发布与真实公网 ACME/DNS staging 验收仍按第 5 节单独跟踪。
 - **验收记录**：GA 候选的自动化门禁与证据见
   [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固见
   [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md)，最终回归与
-  OpenAPI 契约修正见 [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；逐项签字见
+  OpenAPI 契约修正见 [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)，告警场景矩阵与
+  on-call 决策树见 [`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)；逐项签字见
   [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 
 本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
@@ -161,8 +162,10 @@ warden-server alerts list --status firing --json
 ```
 
 完整语义、模板字段和端到端回归范围见 [`docs/alerting.md`](alerting.md) §4.4；
-`make alert-lifecycle-e2e` 会用真实 SQLite、模板与 HTTP webhook 依次验证
-firing → 去重 → ack → 升级 → silence → recovery → renewal recovery → repeat/prune。
+`make alert-lifecycle-e2e` 会用真实 SQLite、模板与 HTTP webhook 验证基线链路和 4 个独立场景
+（ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），并断言恢复事件不受
+ack/silence 影响。值班处置与升级步骤见
+[`docs/runbook-alert-escalation.md`](runbook-alert-escalation.md)。
 
 ### 3.6 一次完整的值班流程
 
@@ -199,6 +202,7 @@ warden-server alerts unsilence --id sil_...
 | p35 | GA 发布说明：升级/回滚注意事项、p29–p34 变更索引、ack/silence/recovery 值班示例 |
 | p36 | post-GA 加固：`make lint`、`make security-scan` 接入 GA 门禁与 CI；Go 1.26 基线；TLS pin 会话恢复与依赖漏洞修复 |
 | p37 | GA 回归：复跑告警生命周期链路；OpenAPI 声明 `X-CW-Agent`、审计日期格式与空数组契约；补充 reload 状态枚举 |
+| p38 | 告警生命周期场景矩阵：`make alert-lifecycle-e2e` 增加 ack+重启、silence+recovery、renewal recovery、跨档位静默关闭 4 个独立场景；on-call 升级决策树落地为 `docs/runbook-alert-escalation.md` |
 
 逐条变更与文档链接见 [`CHANGELOG.md`](../CHANGELOG.md) 的 `[Unreleased]` 段。
 
@@ -228,7 +232,8 @@ make ga-acceptance
 GA 候选的通过记录、门禁输出与已知限制见
 [`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，post-GA 加固与最终回归记录见
 [`acceptance/p36-post-ga-hardening.md`](acceptance/p36-post-ga-hardening.md) 和
-[`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。发布包的校验方式：
+[`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)，告警场景矩阵与 on-call 决策树见
+[`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)。发布包的校验方式：
 
 ```bash
 make release

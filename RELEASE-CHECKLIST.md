@@ -136,8 +136,9 @@ make clean-install-smoke
 
 - [ ] `make alert-scenarios` 通过：全部 `alert-test` 场景、并发风暴和不可达 webhook 失败路径。
 - [ ] `make alert-selftest` 通过：三级告警矩阵、`tier`/`severity` 映射与真实投递 payload。
-- [ ] `make alert-lifecycle-e2e` 通过：真实 SQLite 与 HTTP 接收端覆盖 firing → 去重 → ack →
-      升级 → 静默 → 恢复 → 续期恢复 → 重复/清理，并断言恢复通知不受 ack/silence 影响。
+- [ ] `make alert-lifecycle-e2e` 通过：真实 SQLite 与 HTTP 接收端覆盖基线链路和 4 个独立场景
+      （ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），并断言恢复通知不受 ack/silence 影响；
+      记录见 [`docs/acceptance/p38-ga-ops-e2e.md`](docs/acceptance/p38-ga-ops-e2e.md)。
 - [ ] `make docs-consistency` 通过：OpenAPI 路由/响应契约与 CLI、告警、发布清单文档一致。
 - [ ] `make install-test` 通过：安装器在 staging 目录完成安装、自检与清理。
 - [ ] `make product-drill` 通过：安装 → 本地 CA 签发 → 续期 → 备份 → 恢复 → 校验全链路。
@@ -175,6 +176,7 @@ alert-lifecycle-e2e: ______________________________
 docs-consistency: ______________________________
 acceptance report: docs/acceptance/p33-ga-rc.md
 final GA regression report: docs/acceptance/p37-ga-polish.md
+ops e2e report: docs/acceptance/p38-ga-ops-e2e.md
 install-test: ______________________________
 product-drill: ______________________________
 recovery-drill: ______________________________
@@ -277,6 +279,8 @@ restore: ______________________________
       门禁证据已记录，并与本清单、CHANGELOG 的版本/变更一致。
 - [ ] `docs/acceptance/p37-ga-polish.md`：p32–p36 告警生命周期回归、`X-CW-Agent` /
       审计日期 / 空数组 OpenAPI 契约修正已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p38-ga-ops-e2e.md`：告警生命周期 ≥3 场景 e2e、on-call 升级决策树
+      落地与门禁证据已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

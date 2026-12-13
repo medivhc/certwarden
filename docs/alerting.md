@@ -145,7 +145,9 @@ severity/tier 和下方阈值**为准，不要把“已收到通知”当成“�
    和 webhook/trace 片段；不要只贴退出码。
 
 收到告警后的 ack/silence/recovery 操作顺序、恢复验证和常见误操作见
-[`RUNBOOK.md` §5.1 告警处置与升级决策树](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)；本节只定义等级和时限。
+[`runbook-alert-escalation.md`](runbook-alert-escalation.md)（
+[`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery) 的独立可打印版）；
+本节只定义等级和时限。
 
 Prometheus 的完整阈值、`scenario`/`tier` 矩阵和 Alertmanager 路由示例见
 [`MONITORING.md` §1.1](MONITORING.md#11-三级告警升级)、
@@ -330,12 +332,15 @@ warden-server alerts resolve --key 'certificate.expiring\x00cert_...\x0030d' --r
 - **JSON 输出与日志分流。** `alerts ... --json` 的 JSON 只写 stdout；`alerts silence` 仍会在
   stderr 打一行 `INFO alerts: silenced ...`，脚本应只解析 stdout（或重定向 stderr）。
 
-完整值班决策树和升级时限见 [`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
+完整值班决策树和升级时限见
+[`runbook-alert-escalation.md`](runbook-alert-escalation.md) 与
+[`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
 
 生命周期端到端回归由 `make alert-lifecycle-e2e` 覆盖：真实 SQLite、模板渲染、HTTP webhook，
-依次验证 firing → 去重 → ack → 升级 → silence → recovery → renewal recovery → repeat/prune，
+包含基线链路与 ≥3 个独立场景（ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），
 并断言恢复事件不受确认/静默影响。GA 候选的完整门禁与证据记录见
-[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)。
+[`acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)，p38 场景矩阵见
+[`acceptance/p38-ga-ops-e2e.md`](acceptance/p38-ga-ops-e2e.md)。
 
 ## 5. tracekit 事件（结构化证据）
 

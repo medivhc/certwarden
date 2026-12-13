@@ -12,7 +12,7 @@ func TestGAPolishGates(t *testing.T) {
 	makefile := readFile(t, "Makefile")
 	for _, want := range []string{
 		"alert-lifecycle-e2e:",
-		"-run TestLifecycleEndToEnd -v ./internal/alerts",
+		"-run 'TestLifecycle' -v ./internal/alerts",
 		"docs-consistency:",
 		"ga-acceptance: lint security-scan alert-lifecycle-e2e docs-consistency",
 	} {

@@ -106,7 +106,8 @@ deploy/recovery-drill.sh --json        # 一条命令重演恢复演练
 
 - 版本化产物、升级顺序、agent 分批升级/回滚决策与发布检查清单见 [`docs/RELEASE.md`](docs/RELEASE.md)。
 - 发布前逐项门禁、证据记录与签字表见 [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md)。
-- 一页式 on-call 速查见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+- 一页式 on-call 速查见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)；告警处置与升级决策树见
+  [`docs/runbook-alert-escalation.md`](docs/runbook-alert-escalation.md)。
 - 裸机 systemd、Docker Compose、备份/演练脚本与示例配置见 [`deploy/README.md`](deploy/README.md)。
 - 完整部署、备份、恢复演练、续期失败告警与故障排查见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 - CLI 完整命令、flag、退出码与 JSON 输出见 [`docs/CLI.md`](docs/CLI.md)。
@@ -288,6 +289,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | [`docs/RELEASE-NOTES-GA.md`](docs/RELEASE-NOTES-GA.md) | GA 发布说明：亮点、升级/回滚、ack/silence/recovery 用法与已知限制 |
 | [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) | 发布前逐项门禁、证据、安全/回滚准备与签字 |
 | [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | on-call 速查、巡检、容量与规模、故障处置、危险操作 |
+| [`docs/runbook-alert-escalation.md`](docs/runbook-alert-escalation.md) | on-call 告警处置与升级决策树（ack/silence/recovery，可打印） |
 | [`docs/CLI.md`](docs/CLI.md) | 命令、flag、退出码、JSON 输出、环境变量 |
 | [`docs/openapi.yaml`](docs/openapi.yaml) | Agent/admin HTTP API 契约（OpenAPI 3.1），与路由表由测试强制同步 |
 | [`deploy/README.md`](deploy/README.md) | 安装器、容器、systemd、备份/演练脚本 |

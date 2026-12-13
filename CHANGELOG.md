@@ -10,6 +10,19 @@
 
 ### Added
 
+- 告警生命周期场景矩阵与 on-call 决策树（p38）：`make alert-lifecycle-e2e` 在原有基线链路外新增
+  4 个独立场景（ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），每个场景都使用
+  真实 SQLite、模板渲染与 HTTP webhook；on-call 升级决策树落地为
+  [`docs/runbook-alert-escalation.md`](docs/runbook-alert-escalation.md)，并从 RUNBOOK、alerting、
+  CLI 与 README 建立入口；验收记录见
+  [`docs/acceptance/p38-ga-ops-e2e.md`](docs/acceptance/p38-ga-ops-e2e.md)。
+- 值班告警处置走查（p37）：`docs/RUNBOOK.md` 新增 §5.1“告警处置与升级决策树”，把
+  ack → silence → 处置 → 恢复验证 → 升级的判定顺序、L1/L2/L3 时限和“不要用 resolve
+  代替恢复验证”等约束放到 on-call 第一屏；`docs/alerting.md` §2.5 与 `docs/CLI.md` §10.1
+  同步链接并修正示例。
+- `warden-server alerts --key` 现在接受 `alerts list` 打印的转义 key（`\x00`/`\u0000`）：
+  argv 不能携带 NUL，旧示例的 `$'...\x00...'` 会被 shell 截断。文本 `alerts list` 也改为
+  打印转义 key，便于复制；`unsilence` 未知 id 返回 `alerts: silence "..." not found`。
 - GA 候选回归与契约收尾（p37）：复跑 p32–p36 告警生命周期门禁
   （`go build`/`go vet`/`go test` 与 `make alert-lifecycle-e2e`）；修正 OpenAPI 与实现偏差：
   agent 受保护端点显式声明 `X-CW-Agent`（`agentHeader`）安全方案，

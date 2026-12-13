@@ -178,9 +178,11 @@ alert-scenarios:
 
 # Alert lifecycle end-to-end: real SQLite state, config templates, HTTP
 # webhook delivery, acknowledgement, silence, escalation, recovery, repeat and
-# prune. The test builds the same lifecycle stack serve uses.
+# prune. Runs the baseline chain plus the p38 scenario matrix (ack/restart,
+# silence/recovery, renewal recovery, cross-tier supersede). The tests build
+# the same lifecycle stack serve uses.
 alert-lifecycle-e2e:
-	$(GO) test -count=1 -run TestLifecycleEndToEnd -v ./internal/alerts
+	$(GO) test -count=1 -run 'TestLifecycle' -v ./internal/alerts
 
 # OpenAPI route/response contract plus operator docs and release checklist
 # consistency (the deploy/tests package owns the documentation gates).
