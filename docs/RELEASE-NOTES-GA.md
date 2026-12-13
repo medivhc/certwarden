@@ -10,7 +10,8 @@
   快照与备份损坏演练 cron 包装；p48-next 的 agent 生命周期遥测接线：
   `certwarden_agents_total` 与生产 `certwarden_agent_last_seen_seconds`；p49 的指标
   catalog、[`TELEMETRY.md`](TELEMETRY.md) / [`DASHBOARD.md`](DASHBOARD.md) 运维文档与
-  agent 生命周期基准；p50 的可执行接线契约与看板发布结果值域修正。
+  agent 生命周期基准；p50 的可执行接线契约与看板发布结果值域修正；p51 的发布回归与
+  最近迭代 CHANGELOG 核对。
   `CHANGELOG.md` 的 `[Unreleased]` 是逐条事实来源，正式
   tag 时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 提取 GitHub Release notes；
   本文是面向升级与值班的合并说明。
@@ -33,7 +34,8 @@
   [`acceptance/p47-contract-snapshot.md`](acceptance/p47-contract-snapshot.md)、
   [`acceptance/p48-next-agent-telemetry.md`](acceptance/p48-next-agent-telemetry.md)、
   [`acceptance/p49-telemetry-docs.md`](acceptance/p49-telemetry-docs.md)、
-  [`acceptance/p50-telemetry-wiring.md`](acceptance/p50-telemetry-wiring.md)；
+  [`acceptance/p50-telemetry-wiring.md`](acceptance/p50-telemetry-wiring.md)、
+  [`acceptance/p51-release-iter.md`](acceptance/p51-release-iter.md)；
   逐项签字见 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 
 本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
