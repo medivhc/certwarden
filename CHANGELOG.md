@@ -10,6 +10,13 @@
 
 ### Added
 
+- post-merge 整合回归与 GA 发布说明刷新（p46）：新增 `internal/integration/post_merge_regression_test.go`
+  三条真实 SQLite + HTTP webhook 场景——看板/telemetry 与告警生命周期在证书吊销后对账、
+  伪造 `days_left` 仍按服务端剩余时间展示且限流、真实续期失败告警贯通 scheduler →
+  lifecycle → 看板；新增 `make post-merge-regression`。`docs/RELEASE-NOTES-GA.md` 覆盖范围
+  从 p29–p38 刷新到 p29–p46，补齐 p40–p45 的看板接线、telemetry 对账、备份损坏演练与
+  安全加固，并移除“dashboard 发布待接线”的过期限制。验收记录见
+  [`docs/acceptance/p46-post-merge-regression.md`](docs/acceptance/p46-post-merge-regression.md)。
 - 证书轮换与失败告警安全加固（p45）：agent `renew-request` 的 `days_left` 改为纯提示，
   服务端按证书行计算剩余时间；健康证书继续 24h 限一次，只有服务端确认剩余 ≤7d 才绕过
   冷却，杜绝伪造 `days_left=1` 触发续期风暴。`renewal.failed` 告警不再依赖证书行或
