@@ -331,7 +331,8 @@ Prometheus 与 webhook 是独立通道，同一事故可能两边都响，不要
 
 ## 6. 故障演练手册（可复现）
 
-本节覆盖四类真实故障（**CA 断连、磁盘满、时钟偏移、并发续期风暴**）和告警/轮换链路失效。
+本节覆盖四类真实故障（**CA 断连、磁盘满、时钟偏移、并发续期风暴**）、告警/轮换链路
+失效，以及备份归档损坏（§6.8）。
 每个演练都给出：
 
 1. **触发/信号**：生产上如何识别；
@@ -844,7 +845,7 @@ jq -c 'select(.event == "alert.renewal.failed") | {ts, level, kv}' \
 ```text
 日期/UTC：
 环境（隔离 VM / staging / 生产只读观察）：
-演练项：CA 断连 | 磁盘满 | 时钟偏移 | 续期/轮换风暴 | 告警/轮换链路
+演练项：CA 断连 | 磁盘满 | 时钟偏移 | 续期/轮换风暴 | 告警/轮换链路 | 备份归档损坏
 触发命令与退出码：
 关键日志（renewal_id / cert_id / error）：
 告警通道与 payload（scenario / severity / days_left）：
@@ -950,6 +951,47 @@ bench-storm.log                      # BenchmarkRotationStorm smoke 输出
 
 > benchmark smoke 只验证“能跑”，数字仍受共享盘抖动影响；容量结论以
 > [`benchmarks.md`](benchmarks.md) 的中位数和区间为准。
+
+### 6.8 备份归档损坏
+
+**目标**：证明截断、位翻转或解压超限的备份会被拒绝，且坏归档不能覆盖现有数据库；
+随后用完好备份恢复并验证。完整步骤、场景矩阵与证据模板见
+[`runbook-backup-corruption.md`](runbook-backup-corruption.md)。
+
+**触发/信号**
+
+- `restore`/`restore-drill` 非零退出，错误含 `recovery: read gzip`、
+  `manifest checksum`、`unexpected manifest format`、`archive expands beyond`；
+- 定时恢复演练 `ok: false`、备份文件大小异常或 `gzip -t` 失败；
+- `restore --force` 后旧库没有 `.pre-restore-*`，或恢复目标出现半成品文件但没有
+  可用 `certwarden.db`。
+
+**一键离线演练**
+
+```bash
+# 本地 CA 种子 + 6 个场景：完好/截断/位翻转/超限/坏归档覆盖/完好归档覆盖
+make backup-corruption-drill
+
+# 保留现场与机器可读报告
+scripts/drill-backup-corruption.sh --work-dir /var/tmp/cw-backup-corruption --keep --json
+```
+
+**判据**
+
+- 退出码 `0`，`report.json` 的 `ok=true`、`scenarios[]` 全部 `pass`；
+- 截断/位翻转/超限场景均为非零退出，失败目标目录无 `certwarden.db`；
+- 坏归档 `restore --force` 前后现有 `certwarden.db` 的 sha256 不变，且没有
+  `.pre-restore-*`；
+- 完好归档 `restore --force` 成功，旧库保留为 `certwarden.db.pre-restore-<UTC>`。
+
+**恢复与验证**
+
+1. 先修原因（磁盘满、传输截断、备份任务被 kill、存储损坏），再重新生成备份；
+2. 用最近一份通过恢复演练的备份恢复，跑 `warden-server verify` 与 `check --json`；
+3. 重跑本演练和定时恢复演练，确认新备份可恢复、坏副本仍被拒绝。
+
+本演练只使用隔离目录与一次性归档，不读写生产数据目录，不需要 root、systemd、
+DNS 或公网 ACME。
 
 ## 7. 容量与规模
 

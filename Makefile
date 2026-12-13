@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration ops-drill ops-drill-walkthrough p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration ops-drill ops-drill-walkthrough p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -306,6 +306,12 @@ WALKTHROUGH_FLAGS ?=
 ops-drill-walkthrough:
 	@GO="$(GO)" WALKTHROUGH_OUT="$(WALKTHROUGH_OUT)" \
 		bash scripts/ops-drill-walkthrough.sh $(WALKTHROUGH_FLAGS)
+
+# Failure drill for damaged backups (RUNBOOK §6.8): truncation, bit flips and
+# over-limit archives must be rejected before the live database is replaced.
+BACKUP_CORRUPTION_FLAGS ?=
+backup-corruption-drill:
+	@GO="$(GO)" bash scripts/drill-backup-corruption.sh $(BACKUP_CORRUPTION_FLAGS)
 
 verify-deployment:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/verify-deployment.sh $(VERIFY_DEPLOYMENT_FLAGS)
