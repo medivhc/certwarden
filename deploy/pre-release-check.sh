@@ -183,9 +183,9 @@ fi
 missing_exec=()
 while IFS= read -r -d '' script; do
 	[ -x "$script" ] || missing_exec+=("${script#"$repo"/}")
-done < <(find "$repo/deploy" -type f -name '*.sh' -print0)
+done < <(find "$repo/deploy" "$repo/scripts" -type f -name '*.sh' -print0)
 if [ ${#missing_exec[@]} -eq 0 ]; then
-	pass "scripts-executable" "all deploy/*.sh files are executable"
+	pass "scripts-executable" "all deploy/*.sh and scripts/*.sh files are executable"
 else
 	fail "scripts-executable" "not executable: ${missing_exec[*]}"
 fi
@@ -197,7 +197,7 @@ check_shell_syntax() {
 			printf 'syntax error: %s\n' "${script#"$repo"/}"
 			failed=1
 		fi
-	done < <(find "$repo/deploy" -type f -name '*.sh' -print0)
+	done < <(find "$repo/deploy" "$repo/scripts" -type f -name '*.sh' -print0)
 	return "$failed"
 }
 run_check "scripts-syntax" check_shell_syntax

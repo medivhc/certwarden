@@ -29,6 +29,9 @@ make ops-drill
 
 # 可重复的桌面走查矩阵（quick / --skip-bench / bench-only / 失败路径）
 scripts/ops-drill-walkthrough.sh
+
+# 备份归档损坏：截断/位翻转/解压超限被拒绝，坏归档不破坏现有库
+make backup-corruption-drill
 ```
 
 `make ops-drill` 的退出码/报告判据、`--skip-*` 语义、告警阈值与升级路径见
@@ -208,6 +211,7 @@ artifact 上传；本地复跑时建议显式传 `--report-dir`，避免混入�
 | 轮换压力 drill | `deploy/rotation-drill.sh` / `make rotation-drill` | 多 worker、多轮版本递增、到期模拟 |
 | 恢复演练 | `deploy/recovery-drill.sh` | 备份 → 恢复 → 独立校验 |
 | 告警/轮换链路失效 | `RUNBOOK.md` §6.5 | `drill.result` 失败证据、webhook 断连与恢复 |
+| 备份归档损坏 | `scripts/drill-backup-corruption.sh` / `make backup-corruption-drill` | 截断/位翻转/超限归档被拒绝、现有 DB 不被破坏（`RUNBOOK.md` §6.8） |
 | 告警+轮换风暴一键演练 | `deploy/ops-drill.sh` / `make ops-drill` | 告警链路证据、并行轮换风暴、p26 基准 smoke |
 | 部署验证 | `deploy/verify-deployment.sh` | 安装、serve、指标、agent、告警 |
 | 真实 ACME | `make pebble-integration` | 本地 Pebble 真实 HTTP-01 签发 |
