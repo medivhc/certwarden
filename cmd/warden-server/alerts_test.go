@@ -58,10 +58,21 @@ func TestAlertsListAndJSON(t *testing.T) {
 		t.Fatalf("alerts list: %v", err)
 	}
 	got := out.String()
-	for _, want := range []string{"alerts: 1 record", "certificate.expiring", "example.com", "30d"} {
+	for _, want := range []string{"alerts: 1 record", "certificate.expiring", "example.com", "30d", `\x00`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("alerts list output missing %q:\n%s", want, got)
 		}
+	}
+	keyLine := ""
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "key:") {
+			keyLine = strings.TrimPrefix(strings.TrimSpace(line), "key: ")
+		}
+	}
+	if want := encodeAlertKey(alerts.AlertKey(alerts.Event{
+		Type: alerts.EventExpiryWarning, CertificateID: "cert_1", Rule: "30d",
+	})); keyLine != want {
+		t.Fatalf("alerts list key = %q, want %q", keyLine, want)
 	}
 	if errOut.Len() != 0 {
 		t.Fatalf("unexpected stderr: %s", errOut.String())
@@ -121,6 +132,52 @@ func TestAlertsAckAndResolve(t *testing.T) {
 	}
 	if err := json.Unmarshal(out.Bytes(), &resolved); err != nil || resolved.Resolved != 1 {
 		t.Fatalf("resolve report = %+v, %v", resolved, err)
+	}
+}
+
+func TestAlertKeyEscapingRoundTrip(t *testing.T) {
+	key := alerts.AlertKey(alerts.Event{
+		Type: alerts.EventExpiryWarning, CertificateID: "cert_1", Rule: "30d",
+	})
+	escaped := encodeAlertKey(key)
+	if strings.ContainsRune(escaped, '\x00') {
+		t.Fatalf("encodeAlertKey left a raw NUL: %q", escaped)
+	}
+	if want := `certificate.expiring\x00cert_1\x0030d`; escaped != want {
+		t.Fatalf("encodeAlertKey = %q, want %q", escaped, want)
+	}
+	if got := decodeAlertKey(escaped); got != key {
+		t.Fatalf("decodeAlertKey(escaped) = %q, want %q", got, key)
+	}
+	jsonForm := strings.ReplaceAll(escaped, `\x00`, `\u0000`)
+	if got := decodeAlertKey(jsonForm); got != key {
+		t.Fatalf("decodeAlertKey(jsonForm) = %q, want %q", got, key)
+	}
+	if got := decodeAlertKey("  " + escaped + "\n"); got != key {
+		t.Fatalf("decodeAlertKey(trim) = %q, want %q", got, key)
+	}
+}
+
+func TestAlertsCommandsAcceptEscapedKey(t *testing.T) {
+	dir := seedAlertDB(t)
+	key := encodeAlertKey(alerts.AlertKey(alerts.Event{
+		Type: alerts.EventExpiryWarning, CertificateID: "cert_1", Rule: "30d",
+	}))
+
+	ui, out, _ := newTestUI()
+	if err := runAlertsUI(ui, []string{"ack", "--data-dir", dir, "--key", key, "--by", "oncall", "--json"}); err != nil {
+		t.Fatalf("alerts ack --key escaped: %v", err)
+	}
+	if !strings.Contains(out.String(), `"acknowledged": 1`) {
+		t.Fatalf("ack output = %s", out.String())
+	}
+
+	ui, out, _ = newTestUI()
+	if err := runAlertsUI(ui, []string{"resolve", "--data-dir", dir, "--key", key, "--reason", "renewed", "--json"}); err != nil {
+		t.Fatalf("alerts resolve --key escaped: %v", err)
+	}
+	if !strings.Contains(out.String(), `"resolved": 1`) {
+		t.Fatalf("resolve output = %s", out.String())
 	}
 }
 

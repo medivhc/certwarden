@@ -164,6 +164,77 @@ make alert-selftest
 | agent 失联 | agent 日志、token、网络 | 节点出站 HTTPS、token 轮换、`/readyz` |
 | 证书规模接近上限/扫描变慢 | `certwarden_certificates_total`、`certwarden_scheduler_tick_seconds` | 按 §7 复测扫描/磁盘；达到 100k 前分片 |
 | `doctor` FAIL | `[FAIL]` 行 | 逐项修复权限、配置、备份时效或磁盘 |
+| 收到到期/续期/服务告警 | 告警类型、severity/tier、证书或 `renewal_id` | 按 §5.1 决策树 ack/silence/升级/恢复 |
+
+### 5.1 告警处置与升级决策树（ack / silence / recovery）
+
+本节是值班第一屏：收到 `certificate.expiring`、`renewal.failed`、Prometheus/Alertmanager
+告警或 `on-call` 呼叫后，按下面的顺序判断。阈值矩阵见
+[`alerting.md` §2.5](alerting.md#25-阈值与升级路径)，具体故障步骤见 §6；这里只回答
+“先做什么、什么时候升级、什么时候不要动”。
+
+```text
+收到告警
+  │
+  ├─ 1. 确认通道与等级（不要只看标题）
+  │     webhook: type + severity（info/warning/critical）
+  │     Prometheus: tier=L1/L2/L3，并检查同一 scenario 是否已有 L3
+  │     L1 → chat，当班 24h 内确认，12h 重复
+  │     L2 → chat + 工单，4h 内处置，未缓解升 L3，4h 重复
+  │     L3 → on-call 立即；1h 未恢复升事故指挥官/发布负责人并冻结相关发布，1h 重复
+  │
+  ├─ 2. 是否已知维护窗口或明确误报？
+  │     是 → 精确静默（必须带至少一个过滤条件，禁止静默全部）
+  │          warden-server alerts silence --certificate cert_... \
+  │            --for 2h --by "$USER" --note 'OPS-42 maintenance'
+  │          记录工单和到期时间；静默到期自动失效，恢复通知仍会发
+  │     否 → 继续
+  │
+  ├─ 3. 是否已有人处理同一条记录？
+  │     是 → ack 并写备注，避免同级别重复打扰；severity 升级会自动清除 ack
+  │          warden-server alerts ack --certificate cert_... \
+  │            --by "$USER" --note 'OPS-42 investigating'
+  │     否 → ack + 开工单，或直接开始处置
+  │
+  ├─ 4. 按告警类型进入处置
+  │     certificate.expiring → 核对续期计划、ACME/DNS 凭据、出站网络；
+  │                             ≤7d 或续期失败按 §6.1/§6.3 处理
+  │     renewal.failed       → 用 renewal_id 查日志/CA/DNS/代理；风暴见 §6.4
+  │     Prometheus 服务类    → /readyz、5xx、SQLite 锁、磁盘；见 §5/§6
+  │
+  ├─ 5. 条件消失后验证恢复（不要先 resolve）
+  │     serve 的调度 tick 观察到证书离开到期窗口或续期成功，
+  │     自动发 certificate.recovered / renewal.recovered 并把状态转为 resolved；
+  │     恢复通知不受 ack/silence 影响，用来确认修复真的生效
+  │
+  └─ 6. 只在确需人工关闭时 resolve
+        已知恢复但等不到 tick、演练或重复记录：
+        warden-server alerts resolve \
+          --key 'certificate.expiring\x00cert_...\x0030d' --reason 'renewed'
+        resolve 只改状态、不发恢复通知；条件再次出现会自动 reopen 为 firing
+```
+
+**升级判据（与 [`alerting.md` §2.5](alerting.md#25-阈值与升级路径) 一致）**
+
+| 等级 | 典型信号 | 时限 | 未缓解时 |
+|---|---|---|---|
+| L1 `info` | 剩余 15–30d；5xx 1%–5%；容量 ≥50k | 当班 24h 内确认，12h 重复 | 记录并观察；进入 L2 窗口即按 L2 处理 |
+| L2 `warning` | 剩余 8–14d；5xx >5%；单次续期失败；续期尝试异常放大 | 4h 内给出处置/缓解结论，4h 重复 | 升级 L3，并补工单记录 |
+| L3 `critical` | 剩余 ≤7d；服务宕机/readiness 失败；6h 内 ≥3 次续期失败；临期 24h 无尝试 | on-call 立即响应，1h 重复 | 1h 未恢复：升级事故指挥官/发布负责人，冻结相关发布 |
+
+同一 `scenario` 的 L3 会抑制 L1/L2；webhook 通道没有自动抑制，用 `ack`/`silence` 做人工去重。
+Prometheus 与 webhook 是独立通道，同一事故可能两边都响，不要重复开工单。
+
+**走查中确认的步骤偏差（按此修正）**
+
+- `--key` 里的 NUL 分隔符不能靠 `$'...\x00...'` 或 `jq -r .key` 传递：shell 会在第一个 NUL
+  处截断，命令最终报 `alerts: alert not found`。用文本 `alerts list` 打印的转义 key
+  （`type\x00cert_id\x00rule`）加单引号，或改用 `--certificate/--rule/--type` 过滤器。
+- `ack`/`resolve` 只处理未 resolved 记录；对已 resolved 记录重复执行会退出 1，不是状态丢失。
+  `ack` 会确认所有命中且未 resolved 的记录。
+- `resolve` 不发恢复通知，也不能替代恢复验证；恢复通知只由 `serve` 的 tick 在检测到真实恢复时发。
+- `alerts silence` 的 `INFO` 日志在 stderr，`--json` 的 JSON 只在 stdout；解析时只读 stdout。
+- 静默是匹配器，可以为未来窗口预建，不要求当前有命中；`unsilence` 未知 id 会退出 1。
 
 ## 6. 故障演练手册（可复现）
 

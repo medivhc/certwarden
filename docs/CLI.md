@@ -485,7 +485,7 @@ warden-server alerts resolve (--key KEY | filters) [--reason TEXT]
 warden-server alerts ack --certificate cert_... --by alice --note 'OPS-42'
 
 # 维护窗口静默 2 小时
-warden-server alerts silence --domain example.com --for 2h --note 'DNS maintenance'
+warden-server alerts silence --domain example.com --for 2h --by alice --note 'DNS maintenance'
 
 # 查看并解除静默
 warden-server alerts silences --json
@@ -493,11 +493,23 @@ warden-server alerts unsilence --id sil_...
 
 # 机器可读的 firing 队列
 warden-server alerts list --status firing --json
+
+# 按完整 key 人工关闭（key 用单引号传入转义形式）
+warden-server alerts resolve \
+  --key 'certificate.expiring\x00cert_...\x0030d' --reason renewed
 ```
+
+`--key` 的告警 key 含 NUL 分隔符，argv 无法携带原始 NUL：CLI 接受字面量 `\x00`（或 JSON 的
+`\u0000`），文本 `alerts list` 也以 `type\x00certificate_id\x00rule` 形式打印，可直接复制。
+不要用 `$(warden-server alerts list --json | jq -r .key)`，命令替换会丢弃 NUL 导致
+`alerts: alert not found`；脚本优先用 `--certificate/--rule/--type` 过滤器。`ack`/`resolve`
+只处理未 resolved 的记录，对已 resolved 记录再操作会退出 1。`--json` 只写 stdout，
+`alerts silence` 的 `INFO` 日志在 stderr。
 
 `alerts ack`/`resolve` 和 `silences` 的写操作只改告警状态，不会触发新的通知；恢复通知由
 `serve` 的续期 tick 在检测到证书恢复/续期成功时发出。完整语义和配置见
-[`alerting.md` §4.4](alerting.md#44-告警生命周期ack--silence--recovery)。
+[`alerting.md` §4.4](alerting.md#44-告警生命周期ack--silence--recovery)，值班决策树见
+[`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
 
 ## 11. 巡检健康报告（check）
 
