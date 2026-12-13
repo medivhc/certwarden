@@ -10,6 +10,19 @@
 
 ### Added
 
+- 演练失败上报链路与证书轮换旅程（p48）：`deploy/scripts/certwarden-backup-corruption-drill.sh`
+  新增 `FAILURE_WEBHOOK_URL` 与 `FAILURE_HOOK`，失败时发送
+  `certwarden.alert/v1` 的 `drill.failed`（`critical`）并附带 `exit_code`、`report`、
+  `artifacts` 与日志路径；成功路径不误报，上报失败仍保持非零退出。新增
+  `make backup-corruption-drill-failure` 与
+  `deploy/tests/backup-corruption-cron-failure.sh`，用本地 HTTP sink 和假 drill
+  端到端验证失败上报、证据保留与成功静默；`docs/runbook-backup-corruption.md` §3.4
+  固化链路、payload 与处置。新增 `TestCertificateRotationJourney` 与
+  `make rotation-journey`，用真实 SQLite、证书仓库、分发 API 与 agent
+  runner/installer 覆盖初次安装、到期续期、新版本分发、agent 重装与稳态幂等；
+  `docs/RELEASE-NOTES-GA.md`、`RELEASE-CHECKLIST.md` 与 `docs/RELEASE.md` 同步刷新。
+  验收记录见
+  [`docs/acceptance/p48-mainline-deepening.md`](docs/acceptance/p48-mainline-deepening.md)。
 - OpenAPI 全量契约快照与备份损坏演练 cron 常态化（p47）：新增
   `TestOpenAPIContractSnapshot`，把 `docs/openapi.yaml` 规范化为带 SHA-256 的
   `internal/api/testdata/openapi.snapshot.json`；任何未显式更新的契约改动都会在

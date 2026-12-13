@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill backup-corruption-drill-cron bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill backup-corruption-drill-cron backup-corruption-drill-failure bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill rotation-journey security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -201,6 +201,12 @@ alert-lifecycle-e2e:
 post-merge-regression:
 	$(GO) test -count=1 -run '^TestPostMerge' -v ./internal/integration
 
+# P48 certificate rotation journey: initial install -> scheduler renewal ->
+# new immutable version -> distribution -> agent reinstall -> renewed report,
+# then a steady-state no-op pass. Real SQLite/repo/API/agent, fake ACME issuer.
+rotation-journey:
+	$(GO) test -count=1 -run '^TestCertificateRotationJourney$$' -v ./internal/integration
+
 # OpenAPI route/response contract plus operator docs and release checklist
 # consistency (the deploy/tests package owns the documentation gates).
 docs-consistency:
@@ -330,6 +336,15 @@ backup-corruption-drill-cron: server
 		WARDEN_SERVER_BIN="$(CURDIR)/$(BIN_DIR)/warden-server" \
 		DRILL_SCRIPT="$(CURDIR)/scripts/drill-backup-corruption.sh" \
 		bash deploy/scripts/certwarden-backup-corruption-drill.sh
+
+# End-to-end failure-reporting rehearsal for the scheduled drill: a broken
+# drill must exit non-zero, deliver a certwarden.alert/v1 "drill.failed" payload
+# to FAILURE_WEBHOOK_URL and FAILURE_HOOK, and retain evidence; the real drill
+# must exit 0 without reporting.
+BACKUP_CORRUPTION_FAILURE_FLAGS ?=
+backup-corruption-drill-failure: server
+	@WARDEN_SERVER_BIN="$(CURDIR)/$(BIN_DIR)/warden-server" \
+		bash deploy/tests/backup-corruption-cron-failure.sh $(BACKUP_CORRUPTION_FAILURE_FLAGS)
 
 # Regenerate the OpenAPI contract snapshot after reviewing the docs/openapi.yaml
 # diff. The test in internal/api is the anti-drift gate; this target is the

@@ -153,6 +153,65 @@ MAILTO=root
 仓库内可用 `make backup-corruption-drill-cron` 在临时目录复跑包装脚本，确认锁、
 超时、报告判据与清理逻辑未回归。
 
+## 3.4 失败上报链路（端到端演练）
+
+cron 失败不能只依赖日志：包装脚本的非零退出必须能转成可路由的告警。推荐链路：
+
+```text
+cron / systemd timer
+  -> certwarden-backup-corruption-drill.sh   （flock、超时、报告判据）
+  -> FAILURE_WEBHOOK_URL 和/或 FAILURE_HOOK  （drill.failed 告警）
+  -> 值班 webhook / Alertmanager / 邮件
+  -> cron MAILTO 或 systemd OnFailure 兜底
+```
+
+在 `/etc/certwarden/backup-corruption.env` 中配置（模板见
+[`../deploy/examples/backup-corruption.env.example`](../deploy/examples/backup-corruption.env.example)）：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `FAILURE_WEBHOOK_URL` | 空 | 失败时 POST 一条 JSON；需要 `curl` |
+| `FAILURE_WEBHOOK_TIMEOUT` | `10` | 单次 POST 超时（秒） |
+| `FAILURE_HOOK` | 空 | 失败时执行命令；stdin 是同一 JSON |
+
+payload 复用现有告警契约 `certwarden.alert/v1`，`type=drill.failed`、
+`severity=critical`，并带 `error`、`exit_code`、`report`、`artifacts`、`log`、
+`host` 字段，可直接接到现有 webhook/SMTP/Alertmanager 通道；不包含私钥、token 或
+备份内容。使用本地 pager/agent 时可用：
+
+```bash
+# /etc/certwarden/backup-corruption.env
+FAILURE_HOOK='/usr/local/sbin/my-pager --source certwarden-drill'
+```
+
+`FAILURE_HOOK` 同时收到 `DRILL_FAILURE_REASON`、`DRILL_FAILURE_EXIT`、
+`DRILL_FAILURE_REPORT`、`DRILL_FAILURE_ARTIFACTS` 环境变量。
+
+上报语义：
+
+- **只有失败才上报**；成功路径不触发 webhook 或 hook。
+- 上报失败本身只打印 warning，不改变非零退出，避免告警通道故障掩盖演练失败。
+- 失败现场（`DRILL_ROOT/run-*`、`drill.err`、报告）仍然保留；先取证再清理。
+- 重复告警交给现有 webhook `min_interval` 或 Alertmanager 抑制，不要在包装脚本里
+  自行长时间静默。
+- `MAILTO` / `OnFailure` 是兜底而不是主通道；如果 webhook 与 mail 都接通，收到
+  `drill.failed` 后按 §5 处置即可，不要重复开工单。
+
+仓库内可端到端复跑整条上报链路，不需要真实 cron、SMTP 或 root：
+
+```bash
+make backup-corruption-drill-failure
+
+# 保留现场并输出 JSON 摘要
+deploy/tests/backup-corruption-cron-failure.sh --keep --json
+```
+
+脚本会启动本地 HTTP sink，用故意失败的 drill 验证：非零退出、webhook 收到
+`drill.failed`、`FAILURE_HOOK` 收到同一 payload、`run-*/drill.err` 保留；随后用真实
+drill 验证成功路径不发送失败上报。若告警只在 cron 主机上出现，先在目标主机用同一
+env 文件手工跑一次包装脚本，确认 `FAILURE_WEBHOOK_URL`/`FAILURE_HOOK` 可达，再依赖
+调度器。
+
 ## 4. 预期输出与判读
 
 成功时脚本最后打印：
@@ -206,6 +265,7 @@ backup corruption drill: OK
 
 - `report.json`（或 `--json` 的 stdout）；
 - 每个失败场景的 `*.exit`、`*.err`；
+- 如经 cron 触发，附 `drill.failed` payload、cron 日志与 `FAILURE_HOOK` 记录；
 - 场景 5 的前后 `sha256sum` 与 `.pre-restore-*` 列表；
 - `warden-server version` 与 `VERSION`；
 - 如为真实故障复现，附备份文件大小、`gzip -t` 结果和存储侧事件。

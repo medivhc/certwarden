@@ -24,7 +24,8 @@
 - `VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md` 已按 `v1.0.0` 对齐；`go test ./deploy/tests` 会锁定版本/发布段一致。
 - 1.0 发布必须通过 `deploy/pre-release-check.sh`、`make lint`、`make security-scan`、
   `make alert-lifecycle-e2e`、`make docs-consistency`、`make e2e-acceptance`、`make post-install-acceptance`、
-  `make rotation-drill`、`make backup-corruption-drill`、`make monitoring-integration`、`make verify-deployment`、
+  `make rotation-drill`、`make rotation-journey`、`make backup-corruption-drill`、
+  `make backup-corruption-drill-failure`、`make monitoring-integration`、`make verify-deployment`、
   `make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
 - 发布包、`SHA256SUMS`、`MANIFEST.json`、release notes 与验收报告应一起归档。
 - GA 发布说明见 [`RELEASE-NOTES-GA.md`](RELEASE-NOTES-GA.md)：汇总亮点、升级/回滚、

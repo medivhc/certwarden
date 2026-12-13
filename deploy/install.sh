@@ -405,6 +405,9 @@ install_env_files() {
 			printf 'LOCK_FILE=/run/lock/certwarden-backup-corruption.lock\n'
 			printf 'DRILL_SCRIPT=%s/certwarden-backup-corruption.sh\n' "$sbin_dir"
 			printf 'DRILL_TIMEOUT=1800\n'
+			printf 'FAILURE_WEBHOOK_URL=\n'
+			printf 'FAILURE_WEBHOOK_TIMEOUT=10\n'
+			printf 'FAILURE_HOOK=\n'
 		} | write_file "$corruption_env" 0600 root:root
 	else
 		say "keeping existing $corruption_env"

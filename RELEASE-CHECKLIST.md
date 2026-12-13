@@ -152,6 +152,13 @@ make clean-install-smoke
 - [ ] `make backup-corruption-drill-cron` 通过：cron 包装脚本的锁、超时、`"ok": true`
       判据、报告保留与失败留证未回归；生产 cron 配置见
       [`docs/drill.md` §10.1](docs/drill.md#101-备份损坏演练常态化cron)。
+- [ ] `make backup-corruption-drill-failure` 通过：假 drill 失败后 webhook/hook 收到
+      `drill.failed`，证据保留；真实 drill 成功时不发送通知。链路见
+      [`docs/runbook-backup-corruption.md` §3.4](docs/runbook-backup-corruption.md#34-失败上报链路端到端演练)，
+      验收记录见 [`docs/acceptance/p48-mainline-deepening.md`](docs/acceptance/p48-mainline-deepening.md)。
+- [ ] `make rotation-journey` 通过：初次安装 → 到期续期 → 新版本分发 → agent 重装 →
+      `renewed` 上报 → 稳态不重装；验收记录见
+      [`docs/acceptance/p48-mainline-deepening.md`](docs/acceptance/p48-mainline-deepening.md)。
 - [ ] `make monitoring-integration` 通过：Prometheus/Alertmanager 配置契约与三档真实投递。
 - [ ] `make verify-deployment` 通过：隔离安装 → `serve` → 指标 → agent → 告警 → 优雅退出。
 - [ ] `make ga-acceptance` 通过：lint、security、告警生命周期、OpenAPI/文档一致性、rotation、

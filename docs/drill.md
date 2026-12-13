@@ -284,13 +284,19 @@ MAILTO=root
   成功/失败摘要，stderr 保留失败原因与 drill 日志末尾；
 - 只有报告含 `"ok": true` 且退出码为 0 才成功；失败保留 `DRILL_ROOT/run-*` 现场并
   以非零退出，便于 cron 的 `MAILTO` 或监控告警接住；
+- `FAILURE_WEBHOOK_URL` 把失败 POST 成 `certwarden.alert/v1` 的 `drill.failed`
+  `critical` 告警；`FAILURE_HOOK` 把同一 JSON 交给本地 pager/agent。两者只在本脚本
+  失败时触发，`MAILTO` / systemd `OnFailure` 仍是兜底；
 - 成功运行后按 `RETENTION_RUNS`（默认 8）清理旧报告与运行目录。
 
 环境变量模板见
 [`../deploy/examples/backup-corruption.env.example`](../deploy/examples/backup-corruption.env.example)。
 与生命周期 drill 一样，它只使用本地 CA、隔离目录和一次性归档，不读取生产数据目录，
 也不访问公网 ACME。`make backup-corruption-drill-cron` 会在仓库内用临时目录跑一次包装
-脚本，验证锁、超时、报告判据与清理逻辑。
+脚本，验证锁、超时、报告判据与清理逻辑；`make backup-corruption-drill-failure` 端到端
+验证失败上报链路（本地 HTTP sink + `FAILURE_HOOK`），并确认成功路径不会误报。完整
+上报链路、payload 与处置说明见
+[`runbook-backup-corruption.md` §3.4](runbook-backup-corruption.md#34-失败上报链路端到端演练)。
 
 ---
 

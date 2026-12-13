@@ -966,6 +966,7 @@ bench-storm.log                      # BenchmarkRotationStorm smoke 输出
 - `restore`/`restore-drill` 非零退出，错误含 `recovery: read gzip`、
   `manifest checksum`、`unexpected manifest format`、`archive expands beyond`；
 - 定时恢复演练 `ok: false`、备份文件大小异常或 `gzip -t` 失败；
+- cron/systemd 的 backup-corruption 包装脚本非零退出，或收到 `drill.failed` 告警；
 - `restore --force` 后旧库没有 `.pre-restore-*`，或恢复目标出现半成品文件但没有
   可用 `certwarden.db`。
 
@@ -986,6 +987,20 @@ scripts/drill-backup-corruption.sh --work-dir /var/tmp/cw-backup-corruption --ke
 - 坏归档 `restore --force` 前后现有 `certwarden.db` 的 sha256 不变，且没有
   `.pre-restore-*`；
 - 完好归档 `restore --force` 成功，旧库保留为 `certwarden.db.pre-restore-<UTC>`。
+
+**失败上报（cron/定时）**
+
+定时包装脚本失败时除非零退出外，还会向 `FAILURE_WEBHOOK_URL` POST
+`certwarden.alert/v1` 的 `drill.failed`（`critical`），并可执行 `FAILURE_HOOK`；
+成功时不发送。端到端演练：
+
+```bash
+make backup-corruption-drill-failure
+```
+
+收到 `drill.failed` 后按下方恢复步骤处理，并保留 `report` / `artifacts` / `drill.err`。
+`MAILTO` 或 systemd `OnFailure` 只是兜底；完整 payload、配置与判读见
+[`runbook-backup-corruption.md` §3.4](runbook-backup-corruption.md#34-失败上报链路端到端演练)。
 
 **恢复与验证**
 

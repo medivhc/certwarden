@@ -1,7 +1,10 @@
 # /etc/cron.d/certwarden-backup-corruption
 # Monthly backup-corruption drill. The wrapper exits non-zero when the report is
 # missing or not "ok": true; hook cron's MAILTO or your monitoring agent to that
-# exit status. Adjust the schedule and paths to match the installed prefix.
+# exit status. Set FAILURE_WEBHOOK_URL or FAILURE_HOOK in
+# /etc/certwarden/backup-corruption.env to push a structured "drill.failed"
+# payload before cron's own mail path runs. Adjust the schedule and paths to
+# match the installed prefix.
 SHELL=/bin/sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 MAILTO=root
