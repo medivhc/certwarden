@@ -122,6 +122,53 @@ func TestAlertRulesReferenceKnownMetricsAndLabels(t *testing.T) {
 	}
 }
 
+// TestDashboardPublishResultValuesMatchEmitter locks the dashboard publish
+// result enum on both sides of the contract. The p49 docs and the rule used to
+// match result=~"error|failed", but the Refresher only emits ok and error, so a
+// "failed" selector could never fire. This test reads the real call sites and
+// rejects any rule selector that names a value the emitter never produces.
+func TestDashboardPublishResultValuesMatchEmitter(t *testing.T) {
+	allowed := map[string]bool{"ok": true, "error": true}
+
+	source, err := os.ReadFile(filepath.Join("..", "..", "internal", "dashboard", "runner.go"))
+	if err != nil {
+		t.Fatalf("read dashboard runner: %v", err)
+	}
+	emitted := make(map[string]bool)
+	call := regexp.MustCompile(`observe\("([^"]+)"\)`)
+	for _, match := range call.FindAllStringSubmatch(string(source), -1) {
+		emitted[match[1]] = true
+		if !allowed[match[1]] {
+			t.Errorf("dashboard runner emits result %q, not in the rule enum %v", match[1], allowed)
+		}
+	}
+	for value := range allowed {
+		if !emitted[value] {
+			t.Errorf("dashboard runner never emits result %q", value)
+		}
+	}
+
+	file := loadRuleFile(t)
+	selector := regexp.MustCompile(`certwarden_dashboard_publish_total\{result\s*(?:=~|=)\s*"([^"]*)"\}`)
+	selectors := 0
+	for _, group := range file.Groups {
+		for _, rule := range group.Rules {
+			for _, match := range selector.FindAllStringSubmatch(rule.Expr, -1) {
+				selectors++
+				for _, value := range strings.Split(match[1], "|") {
+					if !allowed[value] {
+						t.Errorf("%s selects dashboard result %q, but the emitter only produces %v",
+							rule.Alert, value, allowed)
+					}
+				}
+			}
+		}
+	}
+	if selectors == 0 {
+		t.Error("no rule selects certwarden_dashboard_publish_total by result; contract is not exercised")
+	}
+}
+
 // TestAlertRuleMetadataAndRunbooks keeps rule identifiers unique, requires
 // routable metadata, and verifies every runbook link points at a real file and
 // heading.

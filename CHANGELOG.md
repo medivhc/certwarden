@@ -10,6 +10,16 @@
 
 ### Added
 
+- telemetry 接线契约与看板告警修正（p50-telemetry-wiring）：新增
+  `deploy/tests/p50_telemetry_impl_contract_test.go`，把 catalog 的 `Wired` 标记变成可执行
+  契约——每个标记为“生产”的 family 必须在 `internal/`/`cmd/` 的非测试代码里存在真实调用点，
+  预留 family 则不得存在，避免 p49 验收报告提到的“文档/规则已上线、生产从未写入”漂移。
+  同时修正 P49 引入的看板告警值域错误：`CertwardenDashboardPublishFailed` 与
+  `MONITORING.md`/`TELEMETRY.md` 曾使用 `result=~"error|failed"`，但刷新器只发出
+  `ok`/`error`，`failed` 永远不会命中；新增 `TestDashboardPublishResultValuesMatchEmitter`
+  从 `internal/dashboard/runner.go` 的真实调用点校验规则值域。并澄清证书状态计数每次刷新
+  都会覆盖全部已知 `status`/`state`（含零值）。本项不改生产行为；验收记录见
+  [`docs/acceptance/p50-telemetry-wiring.md`](docs/acceptance/p50-telemetry-wiring.md)。
 - telemetry 指标清单、看板文档与 agent 生命周期基准（p49-telemetry-docs）：新增
   `internal/telemetry/catalog.go` 作为 `/metrics` family 的代码事实来源（名称、类型、
   HELP、标签、生产者、更新时机、接线状态），`deploy/prometheus` 契约测试改为直接派生

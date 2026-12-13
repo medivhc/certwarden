@@ -87,8 +87,11 @@
   `revoked > expired > critical > warning > ok`。
 - `certwarden_dashboard_drift_total`：至少一个 agent 报告了不同版本或指纹的证书数。
 
-证书到期与状态三组序列使用整族替换：删除证书或吊销状态变化后，旧标签会在下一次刷新
-消失，不会留下永久 firing 的序列。
+证书到期序列使用整族替换：删除证书或吊销状态变化后，旧 `domain` 标签会在下一次刷新
+消失，不会留下永久 firing 的序列。`certwarden_certificates_total` 与
+`certwarden_dashboard_certificates_total` 每次刷新都会覆盖全部已知
+`status`/`state`（包括零值），因此正常状态迁移也不会留下旧标签。agent last-seen
+序列同样使用整族替换。
 
 ### 3.2 agent
 
@@ -132,7 +135,7 @@ agent 生命周期与证书在同一次 inventory 刷新中投影：
 | 订单失败 | `certwarden_orders_total{status=~"invalid\|failed\|error"}` | `CertwardenOrderFailures` |
 | CA 回退/熔断 | `certwarden_acme_fallbacks_total`、`certwarden_acme_attempts_total` | `CertwardenACMFallback` / `CircuitOpen` |
 | 服务可用性 | `certwarden_http_requests_total`、`up`、`probe_success` | `CertwardenServiceDegraded` / `HTTP5xxRatio` / `ServerDown` |
-| 看板发布 | `certwarden_dashboard_publish_total{result=~"error\|failed"}` | `CertwardenDashboardPublishFailed` |
+| 看板发布 | `certwarden_dashboard_publish_total{result="error"}` | `CertwardenDashboardPublishFailed` |
 | 容量 | `certwarden_certificates_total{status="active"}`、`certwarden_scheduler_tick_seconds` | `CertwardenCertificateInventoryLarge` / `SchedulerTickSlow` |
 
 规则的完整表达式、tier 与 runbook 链接见
@@ -207,18 +210,25 @@ P49 在 12th Gen Intel i7-12700、共享 Linux 主机上的中位数（`-count=3
 - `certwarden_health_checks_total`
 
 在接线前，依赖这些指标的告警可能永远不触发；值班排障应以 HTTP 状态码、服务日志和现有
-`certwarden_http_*` 指标为准。接线时必须同时：
+`certwarden_http_*` 指标为准。
+
+catalog 的 `Wired` 标记由 `deploy/tests/p50_telemetry_impl_contract_test.go` 校验：每个
+标记为已接线的 family 必须在 `internal/` 或 `cmd/` 的非测试代码里存在对应调用点，预留
+family 则不得存在。这不能证明调用频率，但能防止“文档/规则已上线、生产从未写入”的漂移。
+接线时必须同时：
 
 1. 在真实生产路径调用对应 `Observe*` 方法，而不是只在测试或 CLI 中调用；
 2. 保留 catalog 中的名称、类型、HELP 与标签；
 3. 更新本页“接线”列与取值表；
-4. 运行 `go test ./deploy/prometheus ./deploy/tests`，确保规则 schema 与文档契约通过；
+4. 运行 `go test ./deploy/prometheus ./deploy/tests`，确保规则 schema、接线状态与文档契约通过；
 5. 如果位于热路径，补充基准或说明为何不需要。
 
 新增指标的完整顺序：
 
 1. 在 `internal/telemetry` 增加 `Observe*`/`Set*` 方法，并更新 `catalog.go`；
 2. 在 `deploy/prometheus/rules_contract_test.go` 的渲染清单里调用新方法；
-3. 在本页表格与标签取值中登记；
-4. 若用于告警，更新 `certwarden.rules.yaml`、`MONITORING.md` 和 runbook 链接；
-5. 运行 `make docs-consistency` 与 `go test ./... -count=1`。
+3. 在 `deploy/tests/p50_telemetry_impl_contract_test.go` 的 `productionWiring` 表里登记
+   生产调用点（预留指标也要登记，测试会验证 `Wired` 与实际调用一致）；
+4. 在本页表格与标签取值中登记；
+5. 若用于告警，更新 `certwarden.rules.yaml`、`MONITORING.md` 和 runbook 链接；
+6. 运行 `make docs-consistency` 与 `go test ./... -count=1`。

@@ -393,7 +393,7 @@ groups:
   - name: certwarden-dashboard
     rules:
       - alert: CertwardenDashboardPublishFailed
-        expr: increase(certwarden_dashboard_publish_total{result=~"error|failed"}[1h]) > 0
+        expr: increase(certwarden_dashboard_publish_total{result="error"}[1h]) > 0
         for: 10m
         labels:
           severity: warning
