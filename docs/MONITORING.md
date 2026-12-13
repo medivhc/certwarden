@@ -42,7 +42,7 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 | DNS-01 失败 | `certwarden_dns_present_total{result=~"error\|failed"}` | `CertwardenDNSFailures` | provider token、zone 权限、传播延迟 |
 | agent 分发 5xx | `certwarden_distribution_requests_total{code=~"5.."}` | `CertwardenDistributionErrors` | 数据库、master key、磁盘 |
 | agent 失联 | `certwarden_agent_last_seen_seconds` | `CertwardenAgentStale` | 节点网络、token 轮换、agent 日志 |
-| 看板发布失败 | `certwarden_dashboard_publish_total{result=~"error\|failed"}` | `CertwardenDashboardPublishFailed` | 目标路径、权限、模板 |
+| 看板发布失败 | `certwarden_dashboard_publish_total{result="error"}` | `CertwardenDashboardPublishFailed` | 目标路径、权限、模板 |
 | 证书规模达到 5 万 | `certwarden_certificates_total{status="active"}` | `CertwardenCertificateInventoryLarge` | 按 RUNBOOK §7 复测扫描/磁盘并规划分片 |
 | 证书规模达到 10 万 | 同上 | `CertwardenCertificateInventoryShard` | 必须按证书 ID/租户分片到 2+ 实例 |
 | 续期扫描变慢 | `certwarden_scheduler_tick_seconds` | `CertwardenSchedulerTickSlow` | 证书规模、SQLite/WAL、磁盘 fsync 延迟 |
