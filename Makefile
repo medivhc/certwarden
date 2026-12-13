@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill backup-corruption-drill-cron bench bench-agent-lifecycle bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill backup-corruption-drill-cron bench bench-agent-lifecycle bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough ops-regression p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -208,6 +208,17 @@ alert-scenarios:
 # the same lifecycle stack serve uses.
 alert-lifecycle-e2e:
 	$(GO) test -count=1 -run 'TestLifecycle' -v ./internal/alerts
+
+# Post-GA operations regression: alert lifecycle + telemetry/document
+# contracts + the alert/rotation drill, with one JSON/Markdown report. The
+# benchmark smoke is skipped by default for routine runs; pass
+# OPS_REGRESSION_FLAGS=--bench to include it, or --skip-drill for a fast
+# lifecycle/docs-only check. See docs/RUNBOOK.md §3.2.
+OPS_REGRESSION_PROFILE ?= quick
+OPS_REGRESSION_FLAGS ?=
+ops-regression:
+	@GO="$(GO)" OPS_REGRESSION_PROFILE="$(OPS_REGRESSION_PROFILE)" \
+		bash deploy/tests/post-ga-ops-regression.sh $(OPS_REGRESSION_FLAGS)
 
 # P46 integrated regression: alert lifecycle + dashboard/telemetry + p45
 # renewal security hardening against real SQLite and HTTP webhooks.

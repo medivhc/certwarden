@@ -88,6 +88,7 @@ sudo warden-server check --warn-days 30 --critical-days 7
 
 - 每日：备份 timer 成功、`check` 无 FAIL、`doctor` 无 FAIL、磁盘余量；看板 `generated_at` 在 2×refresh_interval 内，summary 与 `certwarden_dashboard_certificates_total` 抽检一致；
 - 每周：`verify`、`/metrics` 关键序列、续期失败/到期告警、活跃证书规模与扫描耗时（§7）；`certwarden-drill.timer` 最近一次报告 `"ok": true`（§3.1）；
+- 每月：`make ops-regression`，复核告警生命周期、telemetry 契约与告警/轮换演练（§3.2）；
 - 每季度：真实备份的 `restore-drill`、发布包升级/回滚演练、容量基准复测（§7）。
 
 ## 3. 备份与恢复演练
@@ -147,6 +148,36 @@ sudo systemctl start certwarden-drill.service
   `OnFailure=` 或监控最新报告的 mtime/`ok`。
 - 只证明本机二进制和代码路径可用；真实 ACME/DNS staging 验收仍按
   [`DEPLOY.md` §7](DEPLOY.md) 单独执行。产物说明见 [`drill.md` §10](drill.md)。
+
+### 3.2 每月 post-GA 运维回归（`make ops-regression`）
+
+GA 后除每周生命周期演练外，每月（或告警、轮换、telemetry 变更合入后）跑一次组合回归。
+一条命令覆盖三个运维面：
+
+| 步骤 | 覆盖 | 关键证据 |
+| --- | --- | --- |
+| `alert-lifecycle` | 真实 SQLite + HTTP webhook 的 ack/silence/escalation/recovery/repeat/prune | `internal/alerts` 的 `TestLifecycle*` |
+| `telemetry-contract` | catalog、Prometheus 规则、p49/p50 文档与接线契约 | `go test ./internal/telemetry ./deploy/prometheus ./deploy/tests` |
+| `drill-automation` | 告警/轮换链与轮换风暴；`--bench` 追加基准 smoke | `deploy/ops-drill.sh` 的 `ops-drill.json` |
+
+```bash
+# 默认 quick，跳过基准 smoke；报告写入 dist/ops-regression-<UTC>-<pid>/
+make ops-regression
+
+# 包含 BenchmarkRotationStorm smoke，或只跑告警 + telemetry
+make ops-regression OPS_REGRESSION_FLAGS=--bench
+make ops-regression OPS_REGRESSION_FLAGS=--skip-drill
+```
+
+产物 `ops-regression.json` / `ops-regression.md` 记录每步命令、耗时、退出码与日志路径；
+任一步失败整体非零退出。失败时先看对应 `logs/*.log`，再按 §6 或
+[`TELEMETRY.md` §7](TELEMETRY.md) 处理。该命令不读生产数据、不需要 root；真实安装环境的
+serve/agent/指标验证仍用 `make verify-deployment`。
+
+- 频率：每月一次；`internal/alerts/*`、`deploy/prometheus/*`、`deploy/ops-drill.sh` 或
+  telemetry catalog 变更后追加一次。
+- 与 `make ga-acceptance` 的区别：不含 lint/security-scan/安装验证和并行
+  `rotation-drill`，适合值班窗口快速复核；发布前仍以 `ga-acceptance` 为准。
 
 ## 4. 证书、续期与监控
 

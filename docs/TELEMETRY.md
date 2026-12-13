@@ -232,3 +232,17 @@ family 则不得存在。这不能证明调用频率，但能防止“文档/规
 4. 在本页表格与标签取值中登记；
 5. 若用于告警，更新 `certwarden.rules.yaml`、`MONITORING.md` 和 runbook 链接；
 6. 运行 `make docs-consistency` 与 `go test ./... -count=1`。
+
+### 7.1 每月回归中的 telemetry 检查
+
+[`RUNBOOK.md` §3.2](RUNBOOK.md#32-每月-post-ga-运维回归make-ops-regression) 的
+`make ops-regression` 会执行 `telemetry-contract` 步骤：
+
+```bash
+go test -count=1 ./internal/telemetry ./deploy/prometheus ./deploy/tests
+```
+
+它覆盖 catalog 与实际 exposition 的 HELP/TYPE/标签、`Wired` 与生产调用点、规则选择器
+值域、`docs/TELEMETRY.md` 对本页 family 的覆盖，以及 `docs/DASHBOARD.md` 的字段契约。
+任一步失败都会写入 `dist/ops-regression-<UTC>-<pid>/logs/telemetry-contract.log` 并以
+非零退出；日常抓取仍以 `/metrics` 和告警规则为准，回归只证明代码、规则与文档没有漂移。
