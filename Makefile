@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms rotation-drill server test verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill server test verify-deployment vet
 
 all: check build
 
@@ -180,6 +180,15 @@ RELEASE_FLAGS ?=
 release:
 	@GO="$(GO)" bash deploy/release.sh --version "$(VERSION)" --out "$(RELEASE_OUT)" \
 		--targets "$(RELEASE_TARGETS)" $(RELEASE_FLAGS)
+
+# Verify a built release directory before publishing/uploading it. This checks
+# checksums, top-level and per-bundle manifests, bundle contents, executable
+# bits, host-architecture binary versions, and rendered configs/secrets.
+RELEASE_VERIFY_DIR ?= $(RELEASE_OUT)
+RELEASE_VERIFY_FLAGS ?=
+release-verify:
+	@VERSION="$(VERSION)" bash deploy/verify-release.sh --dir "$(RELEASE_VERIFY_DIR)" \
+		--version "$(VERSION)" $(RELEASE_VERIFY_FLAGS)
 
 # Linux server bundles plus Windows and Android agent bundles.
 RELEASE_PLATFORM_TARGETS ?= linux/amd64 linux/arm64 windows/amd64 android/arm64

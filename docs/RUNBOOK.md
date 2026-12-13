@@ -21,11 +21,12 @@ journalctl -u certwarden-server -n 200 --no-pager
 # 发布前自检（源码仓库内；无 root、无公网 ACME）
 deploy/pre-release-check.sh
 
-# 生成版本化产物
+# 生成版本化产物并校验
 make release VERSION=v1.2.3
+make release-verify VERSION=v1.2.3
 
-# 校验产物
-cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
+# 查看构建元数据
+cd dist && cat MANIFEST.json
 
 # 全新安装
 tar -xzf certwarden-v1.2.3-linux-amd64.tar.gz

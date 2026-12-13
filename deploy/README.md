@@ -11,6 +11,7 @@ deploy/
 ├── ops-drill.sh              # 告警链路 + 轮换风暴 + 基准 smoke 一键演练
 ├── recovery-drill.sh         # 一条命令重演备份 -> 恢复 -> 校验
 ├── release.sh                # 版本化发布包 + SHA256SUMS + MANIFEST
+├── verify-release.sh         # 发布目录校验：校验和/MANIFEST/包内容/二进制版本
 ├── caddy/
 │   └── certwarden.caddy      # 反代片段模板
 ├── docker/
@@ -307,6 +308,7 @@ make monitoring-integration # 监控配置契约 + 三种严重度真实投递 +
 make verify-deployment     # 部署一键验证：安装 -> serve -> 指标 -> agent -> 告警 + 报告
 make ga-acceptance         # GA 门禁：rotation + monitoring + deployment 三项
 make release               # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
+make release-verify        # 校验 dist/：校验和、MANIFEST、包内容、二进制版本与敏感文件
 make build                 # bin/warden-server、bin/warden-agent
 docker build --build-arg VERSION=$(cat VERSION) -t certwarden:$(cat VERSION) .
 

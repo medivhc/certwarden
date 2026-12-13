@@ -102,7 +102,10 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
 dirty=0
-if [ -d "$repo/.git" ]; then
+# Use `git rev-parse` instead of testing for $repo/.git: linked worktrees use a
+# .git file, not a directory, and must still be checked for dirty files before
+# packaging or creating a source archive.
+if git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
 	status=$(git -C "$repo" status --porcelain --untracked-files=normal)
 	[ -n "$status" ] && dirty=1
 fi

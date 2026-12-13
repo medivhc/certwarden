@@ -236,6 +236,12 @@ else
 		--skip-tests \
 		--no-source \
 		--allow-dirty
+	"$repo/deploy/verify-release.sh" \
+		--dir "$dist" \
+		--version "$version" \
+		--targets linux/amd64 \
+		--allow-dirty
+	log "release checksums, manifests, contents, and binary versions verified"
 	if command -v sha256sum >/dev/null 2>&1; then
 		(cd "$dist" && sha256sum -c SHA256SUMS)
 	elif command -v shasum >/dev/null 2>&1; then

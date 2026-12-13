@@ -173,12 +173,15 @@ doctor/verify: ______________________________
 
 ```bash
 make release
+make release-verify
 cd dist
 sha256sum -c SHA256SUMS
 cat MANIFEST.json
 ```
 
 - [ ] `make release` 成功，版本默认来自 `VERSION`，未使用 `--allow-dirty` 或临时覆盖版本。
+- [ ] `make release-verify` 通过（或 `deploy/verify-release.sh --targets "linux/amd64 linux/arm64" --require-source`），
+      覆盖校验和、顶层/包内 MANIFEST、包内容、二进制版本与敏感文件。
 - [ ] 产物齐全：linux/amd64、linux/arm64、source archive（干净树时）、`SHA256SUMS`、`MANIFEST.json`。
 - [ ] `sha256sum -c SHA256SUMS` 全部 `OK`。
 - [ ] `MANIFEST.json` 的 `version`、`commit`、`built_at`、`go_version`、`dirty=false` 与本次发布一致。
@@ -194,6 +197,7 @@ cat MANIFEST.json
 
 ```text
 dist 路径: ______________________________
+verify-release: ______________________________
 SHA256SUMS: ______________________________
 MANIFEST commit: ______________________________
 ```

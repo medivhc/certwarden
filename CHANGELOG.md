@@ -20,6 +20,10 @@
   `VERSION`/`CHANGELOG.md` 一致性、必需发布资产、脚本可执行与语法、工作树清洁、被跟踪的
   密钥/渲染配置、版本化构建，以及 `gofmt`/`go vet`/`go test`；支持 `--allow-dirty`、
   `--skip-tests` 和 `--json`，不需要 root 或公网 ACME。
+- 新增 `deploy/verify-release.sh` 与 `make release-verify`：在发布目录上校验 `SHA256SUMS`、
+  顶层/包内 `MANIFEST.json`、归档路径安全、包内 `VERSION`/`CHANGELOG.md`/必需资产、可执行位、
+  敏感文件，并在宿主架构上执行两个二进制的 `version`；支持 `--targets`、`--require-source`、
+  `--allow-dirty`、`--skip-binaries` 和 `--json`。GitHub Release 与 CI 构建后统一走该门禁。
 - 新增 `warden-server check` 只读巡检命令：直接读取 SQLite，输出数据库完整性、证书到期
   分级、续期失败/超期、agent 失联与磁盘余量的健康报告，支持 `--json` 和可调阈值；
   [FAIL] 退出非零、[WARN] 仅提示，不需要 master key 或运行中的 `serve`。新增
@@ -98,6 +102,10 @@
 
 ### Changed
 
+- 修复 `deploy/release.sh` 在 linked worktree 中把 `.git` 当作目录判断的问题：worktree 的
+  `.git` 是文件，旧逻辑会漏检脏工作树并可能从脏树生成源码归档；现在统一用
+  `git rev-parse --git-dir` 判断，`deploy/verify-release.sh` 也会拒绝 `dirty=true` 的发布目录
+  （本地验证需显式 `--allow-dirty`）。
 - 发布审计迭代：README 补齐 p25/p26 的基准与告警/轮换/部署门禁，`docs/RELEASE.md` 增加
   升级前检查、server → canary agent → 全量 agent 的升级顺序、agent 回滚与二进制/数据恢复
   回滚决策；`RELEASE-CHECKLIST.md`、`docs/RUNBOOK.md`、`deploy/README.md` 同步新门禁和

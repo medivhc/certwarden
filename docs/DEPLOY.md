@@ -72,6 +72,7 @@ make product-drill  # 一键部署 + 签发/续期/备份/恢复全链路演练
 make deploy-check   # 安装器 + drill + Prometheus 规则完整门禁
 make recovery-drill # 一条命令重演恢复演练
 make release         # 版本化产物 + SHA256SUMS + MANIFEST（版本取自 VERSION）
+make release-verify  # 校验 dist/：校验和、MANIFEST、包内容、二进制版本
 make p8-acceptance   # P8 验收：版本/演练/告警/发布包/staging 安装
 # 需要临时覆盖版本时：make release VERSION=v1.2.3
 # 或直接：
@@ -1093,6 +1094,7 @@ verify      ok  24ms   1 certificate(s)
 
 ```bash
 make release          # 版本号来自仓库根目录 VERSION
+make release-verify   # 校验校验和、MANIFEST、包内容与二进制版本
 version=$(cat VERSION)
 cd dist && sha256sum -c SHA256SUMS && cat MANIFEST.json
 tar -xzf "certwarden-$version-linux-amd64.tar.gz"

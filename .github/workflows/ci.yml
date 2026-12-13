@@ -82,17 +82,14 @@ jobs:
       - name: Release bundle
         run: |
           version="ci-${GITHUB_SHA::12}"
-          bundle="certwarden-$version-linux-amd64"
           make release VERSION="$version" \
             RELEASE_OUT="$RUNNER_TEMP/certwarden-release" \
             RELEASE_FLAGS="--skip-tests"
-          cd "$RUNNER_TEMP/certwarden-release"
-          sha256sum -c SHA256SUMS
-          tar -xzf "$bundle.tar.gz"
-          test "$(cat "$bundle/VERSION")" = "$version"
-          test -f "$bundle/CHANGELOG.md"
-          test "$("./$bundle/bin/warden-server" version)" = "warden-server $version"
-          test "$("./$bundle/bin/warden-agent" version)" = "warden-agent $version"
+          deploy/verify-release.sh \
+            --dir "$RUNNER_TEMP/certwarden-release" \
+            --version "$version" \
+            --targets "linux/amd64 linux/arm64" \
+            --require-source
 
   windows:
     name: windows/amd64

@@ -46,9 +46,10 @@ git push origin v1.0.0
 
 `.github/workflows/release.yml` 会在 `v*` tag 推送后自动执行：
 
-1. 校验 tag 与 `VERSION` 一致；
+1. 校验 tag 与 `VERSION` 一致，并跑一次 `make pre-release-check` 元数据门禁；
 2. 运行 race 测试并构建 linux/amd64、linux/arm64 安装包与 source archive；
-3. 校验 `SHA256SUMS`；
+3. 用 `deploy/verify-release.sh` 校验 `SHA256SUMS`、顶层/包内 `MANIFEST.json`、包内容、
+   二进制版本与敏感文件；
 4. 从 `CHANGELOG.md` 提取 `## [v1.0.0]` 段作为 release notes；
 5. 创建 GitHub Release 并上传 `certwarden-*.tar.gz`、`SHA256SUMS`、`MANIFEST.json`。
 
@@ -96,6 +97,13 @@ deploy/release.sh --out dist --targets "linux/amd64 linux/arm64"
 ## 3. 校验与解包
 
 ```bash
+# 一键校验整个发布目录（推荐在归档/上传前执行）
+deploy/verify-release.sh --version v1.0.0
+
+# CI/制品库场景可要求固定目标平台与源码归档
+deploy/verify-release.sh --version v1.0.0 \
+  --targets "linux/amd64 linux/arm64" --require-source
+
 cd dist
 sha256sum -c SHA256SUMS
 
@@ -112,6 +120,8 @@ head -40 CHANGELOG.md       # 发布说明
 ```
 
 `MANIFEST.json` 记录 `version`、`commit`、`target`、`built_at`、`go_version`、`dirty` 和每个归档的 SHA-256/字节数。发布到制品库时同时上传 `SHA256SUMS` 与 `MANIFEST.json`，不要只上传 tar.gz。
+
+`deploy/verify-release.sh` 会交叉校验 `SHA256SUMS` 与顶层 `MANIFEST.json` 的哈希/字节数，检查每个归档的顶层目录、`VERSION`、CHANGELOG 段、必需资产、可执行位和 `deploy/secrets/`，并在宿主平台与目标一致时执行 `bin/warden-server version`/`bin/warden-agent version`。`--targets` 可固定目标平台集合，`--require-source` 要求源码归档存在；`--allow-dirty` 只用于本地验证脏树产物，`--skip-binaries` 跳过执行，`--json` 输出机器可读报告。临时 CI 版本（如 `ci-<sha>`）不要求 CHANGELOG 段，与 `deploy/release.sh` 的行为一致。
 
 > 二进制包不包含 Go 源码，因此包内的 `deploy/release.sh`/`deploy/drill.sh` 不能重新编译；安装和运维请使用包内 `bin/` 或系统已安装的 `warden-server`。需要从源码复现时使用 `-source.tar.gz`。
 
@@ -348,12 +358,16 @@ make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> �
 make prometheus-verify       # 指标/规则契约测试 + promtool 语法校验
 make clean-install-smoke     # 发布包在 env -i 干净环境安装冒烟
 make release                 # 版本化产物 + SHA256SUMS + MANIFEST
+make release-verify          # 校验 dist/：校验和、MANIFEST、包内容、二进制版本
 ```
 
 `deploy/pre-release-check.sh` 是最快的本地门禁：它检查 `VERSION`/`CHANGELOG.md` 一致性、必需资产、
 脚本可执行与语法、工作树清洁、被跟踪的密钥/渲染配置、示例配置、带版本号的构建，以及
 `gofmt`/`go vet`/`go test`。准备提交时可用 `--allow-dirty`；只做元数据检查时用 `--skip-tests`；
 `--json` 输出机器可读报告。它不访问公网 ACME/DNS，也不需要 root 或生产数据。
+
+`make release-verify` 校验已生成的 `dist/`：CI 在 `make release` 之后、创建 GitHub Release 之前执行，
+本地归档/上传制品前也应执行。它不重新编译，只对产物做交叉校验，适合制品库入库前的最后一道门禁。
 
 > 完整、可签字、含证据记录的发布前门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 > 本节的命令是其中的自动化部分；CI 会执行除基准以外的这些门禁。
@@ -406,6 +420,7 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `make p8-acceptance`、`make e2e-acceptance`、`make post-install-acceptance` 通过；
 - [ ] `make prometheus-verify` 与 `make clean-install-smoke` 通过；
 - [ ] 工作树干净，`make release`（或显式 `VERSION=vX.Y.Z`）成功；
+- [ ] `make release-verify`（或显式 `--targets`/`--require-source`）通过；
 - [ ] `sha256sum -c SHA256SUMS` 通过，`MANIFEST.json` 的 commit/version 正确；
 - [ ] 解包后 `VERSION`、`CHANGELOG.md`、两个二进制的 `version` 输出一致；
 - [ ] 在 staging 用发布包执行 `install.sh install` 与 `install.sh doctor`；

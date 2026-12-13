@@ -22,12 +22,18 @@ jobs:
       - name: Verify tag matches VERSION
         run: |
           test "$GITHUB_REF_NAME" = "$(tr -d '[:space:]' < VERSION)"
+      - name: Pre-release metadata check
+        run: make pre-release-check PRE_RELEASE_FLAGS=--skip-tests
       - name: Test
         run: go test -race -count=1 ./...
       - name: Build release bundles
         run: make release
-      - name: Verify checksums
-        run: cd dist && sha256sum -c SHA256SUMS
+      - name: Verify release bundles
+        run: |
+          deploy/verify-release.sh \
+            --version "$GITHUB_REF_NAME" \
+            --targets "linux/amd64 linux/arm64" \
+            --require-source
       - name: Extract release notes
         run: |
           version="${GITHUB_REF_NAME#v}"

@@ -150,6 +150,7 @@ required=(
 	deploy/install.sh
 	deploy/release.sh
 	deploy/pre-release-check.sh
+	deploy/verify-release.sh
 	deploy/examples/server.yaml
 	deploy/examples/agent.yaml
 )

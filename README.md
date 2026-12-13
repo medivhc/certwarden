@@ -55,14 +55,17 @@ make bench-storm       # 8–64 并发续期 + 500/1000 张风暴 + 3-CA 轮换
 
 # 版本化发布包（版本取自仓库根目录 VERSION；linux/amd64 + linux/arm64 + SHA256SUMS）
 make release
+# 校验 dist/：SHA256SUMS、MANIFEST、包内容、二进制版本与敏感文件
+make release-verify
 # 追加 Windows/amd64 与 Android/arm64 的 agent 包（server 仍只交付 Linux）
 make release-platforms
 ```
 
 版本号唯一来源是 [`VERSION`](VERSION)，用户可见变更见 [`CHANGELOG.md`](CHANGELOG.md)；发布前
 同步更新两者（`go test ./...` 会检查一致性）。`make pre-release-check` 可用
-`PRE_RELEASE_FLAGS="--allow-dirty"` 在提交前预跑；一键验收的报告字段与通过标准见
-[`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md)。
+`PRE_RELEASE_FLAGS="--allow-dirty"` 在提交前预跑；`make release-verify` 会校验 `dist/` 的
+校验和、MANIFEST、包内容、二进制版本与敏感文件，发布到制品库或创建 tag 前先跑一遍。
+一键验收的报告字段与通过标准见 [`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md)。
 
 发布包解压后直接安装：
 
