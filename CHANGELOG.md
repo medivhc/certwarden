@@ -10,6 +10,12 @@
 
 ### Added
 
+- 告警生命周期场景矩阵与 on-call 决策树（p38）：`make alert-lifecycle-e2e` 在原有基线链路外新增
+  4 个独立场景（ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），每个场景都使用
+  真实 SQLite、模板渲染与 HTTP webhook；on-call 升级决策树落地为
+  [`docs/runbook-alert-escalation.md`](docs/runbook-alert-escalation.md)，并从 RUNBOOK、alerting、
+  CLI 与 README 建立入口；验收记录见
+  [`docs/acceptance/p38-ga-ops-e2e.md`](docs/acceptance/p38-ga-ops-e2e.md)。
 - GA 门禁复检与 `v1.0.0` tag 清单收尾（p36 复检）：在 p37 合入后的 `origin/main` 上复跑
   `go build`/`go vet`/`go test`、`make lint`、`make security-scan`、`make alert-lifecycle-e2e`
   与 `make docs-consistency`；修复 p37-ops-iter 合并时被覆盖的 p37 CHANGELOG 条目，并在
