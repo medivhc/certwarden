@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Certwarden HTTP API
-  version: v1
+  version: v1.0.0
   description: |
     Certwarden exposes two HTTP surfaces:
 
@@ -17,7 +17,8 @@ info:
 
     This document is checked against the handler route tables by
     `internal/api/openapi_test.go`; adding or removing a route without updating
-    the contract fails `go test ./internal/api`.
+    the contract fails `go test ./internal/api`. `info.version` tracks the
+    release `VERSION` file and is verified by the release bundle checks.
 servers:
   - url: http+unix:///run/certwarden/admin.sock
     description: Admin API over the local Unix socket.

@@ -533,6 +533,7 @@ check_bundle() {
 		deploy/verify-release.sh
 		docs/RELEASE.md
 		docs/RUNBOOK.md
+		docs/openapi.yaml
 	)
 	local file
 	for file in "${required[@]}"; do
@@ -547,6 +548,16 @@ check_bundle() {
 		got_version=$(tr -d '[:space:]' <"$pkg/VERSION")
 		[ "$got_version" = "$version" ] || {
 			printf 'bundle VERSION = %s, want %s\n' "$got_version" "$version"
+			errors=$((errors + 1))
+		}
+	fi
+	# docs/openapi.yaml ships with the bundle; its info.version is the product
+	# release version, so a stale contract cannot be published silently.
+	if [ "$require_changelog" = 1 ] && [ -f "$pkg/docs/openapi.yaml" ]; then
+		local got_openapi
+		got_openapi=$(sed -n 's/^  version:[[:space:]]*//p' "$pkg/docs/openapi.yaml" | head -n 1 | tr -d '"' | tr -d "'" | tr -d '[:space:]')
+		[ "$got_openapi" = "$version" ] || {
+			printf 'bundle docs/openapi.yaml info.version = %s, want %s\n' "$got_openapi" "$version"
 			errors=$((errors + 1))
 		}
 	fi
@@ -725,6 +736,14 @@ check_source() {
 		got_version=$(tr -d '[:space:]' <"$pkg/VERSION")
 		[ "$got_version" = "$version" ] || {
 			printf 'source VERSION = %s, want %s\n' "$got_version" "$version"
+			errors=$((errors + 1))
+		}
+	fi
+	if [ "$require_changelog" = 1 ] && [ -f "$pkg/docs/openapi.yaml" ]; then
+		local got_openapi
+		got_openapi=$(sed -n 's/^  version:[[:space:]]*//p' "$pkg/docs/openapi.yaml" | head -n 1 | tr -d '"' | tr -d "'" | tr -d '[:space:]')
+		[ "$got_openapi" = "$version" ] || {
+			printf 'source docs/openapi.yaml info.version = %s, want %s\n' "$got_openapi" "$version"
 			errors=$((errors + 1))
 		}
 	fi

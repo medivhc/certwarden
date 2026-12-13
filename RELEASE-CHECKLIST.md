@@ -186,6 +186,8 @@ cat MANIFEST.json
 - [ ] `sha256sum -c SHA256SUMS` 全部 `OK`。
 - [ ] `MANIFEST.json` 的 `version`、`commit`、`built_at`、`go_version`、`dirty=false` 与本次发布一致。
 - [ ] 解包后包内 `VERSION` 与 `CHANGELOG.md` 存在且版本一致。
+- [ ] 包内 `docs/openapi.yaml` 存在，且 `info.version` 与 `VERSION` 一致
+      （`make release-verify` / `deploy/pre-release-check.sh` 已覆盖该检查）。
 - [ ] `./bin/warden-server version` 与 `./bin/warden-agent version` 均输出发布版本。
 - [ ] 包内包含 `deploy/`、`docs/`、`dashboard/`、`README.md`、`VERSION`、`CHANGELOG.md`、
       `MANIFEST.json`、`go.mod`、`go.sum`，且没有 `deploy/secrets/` 实际凭据。

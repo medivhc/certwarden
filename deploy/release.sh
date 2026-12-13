@@ -152,8 +152,10 @@ copy_payload() {
 	if [ -d "$repo/dashboard" ]; then
 		cp -a "$repo/dashboard" "$root/dashboard"
 	fi
-	for file in "$repo"/docs/*.md; do
-		cp "$file" "$root/docs/"
+	for file in "$repo"/docs/*; do
+		if [ -f "$file" ]; then
+			cp "$file" "$root/docs/"
+		fi
 	done
 	find "$root" -type f -name '*.sh' -exec chmod 0755 {} +
 	printf '%s\n' "$version" >"$root/VERSION"

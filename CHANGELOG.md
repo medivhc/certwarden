@@ -106,10 +106,18 @@
 
 ### Changed
 
+- 发布产物补齐 OpenAPI 契约：`deploy/release.sh` 现在复制 `docs/` 下所有文件（含
+  `docs/openapi.yaml`），`deploy/verify-release.sh` 校验包内 `info.version` 与 `VERSION`
+  一致；`deploy/pre-release-check.sh` 新增源码侧 `openapi-version` 检查，
+  `TestOpenAPIVersionMatchesProductVersion` 在 `go test` 时锁定二者。
 - 运维演练文档复审：`RUNBOOK.md` §6.7 修正 `--skip-*` 的 `skipped` 判据、失败/成功
   work dir 保留语义和 quick 耗时说明，补充告警阈值与 L1/L2/L3 升级路径；
   `alerting.md`、`MONITORING.md`、`deploy/README.md`、`drill.md` 同步阈值、路由与升级
   入口，并由 `TestOpsDrillDocsCoverThresholdsAndEscalation` 锁定。
+- 修复 `deploy/release.sh` 在 linked worktree 中把 `.git` 当作目录判断的问题：worktree 的
+  `.git` 是文件，旧逻辑会漏检脏工作树并可能从脏树生成源码归档；现在统一用
+  `git rev-parse --git-dir` 判断，`deploy/verify-release.sh` 也会拒绝 `dirty=true` 的发布目录
+  （本地验证需显式 `--allow-dirty`）。
 - 发布审计迭代：README 补齐 p25/p26 的基准与告警/轮换/部署门禁，`docs/RELEASE.md` 增加
   升级前检查、server → canary agent → 全量 agent 的升级顺序、agent 回滚与二进制/数据恢复
   回滚决策；`RELEASE-CHECKLIST.md`、`docs/RUNBOOK.md`、`deploy/README.md` 同步新门禁和
@@ -148,6 +156,14 @@
 
 ### Fixed
 
+- OpenAPI 契约与 handler 实际行为对齐：`enroll` 改为声明真实会返回的 `401`（不再声明
+  未实现的 `409`）；证书 bundle/report/renew-request 补齐 `410`（证书已吊销/过期），
+  `renew-request` 补齐 `404` 与实际的 `429`（续期冷却/限流），并为可能返回的
+  `500` 统一增加 `InternalError` 响应；`EnrollRequest` 只把 token 与两把公钥标为必填。
+  新增 `TestOpenAPIResponseContract` 为每个端点锁定精确状态码集合。
+- 修复 `AgentAPI.Routes` 在 `Metrics == nil` 时重复创建 registry 的问题：中间件与
+  `/metrics` handler 现在共享同一个默认 registry，请求计数不会再写入无人读取的实例；
+  新增 `TestDefaultMetricsRegistryIsShared` 回归覆盖。
 - 修正 `RUNBOOK.md` §6.5 对 `make alert-scenarios` 成功输出的描述：脚本最后一行是
   `all alert-test scenarios passed`，不是 `PASS`；同时对齐 §6.7 的 quick 耗时和
   `--skip-*` 步骤状态。

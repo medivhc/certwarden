@@ -121,7 +121,7 @@ head -40 CHANGELOG.md       # 发布说明
 
 `MANIFEST.json` 记录 `version`、`commit`、`target`、`built_at`、`go_version`、`dirty` 和每个归档的 SHA-256/字节数。发布到制品库时同时上传 `SHA256SUMS` 与 `MANIFEST.json`，不要只上传 tar.gz。
 
-`deploy/verify-release.sh` 会交叉校验 `SHA256SUMS` 与顶层 `MANIFEST.json` 的哈希/字节数，检查每个归档的顶层目录、`VERSION`、CHANGELOG 段、必需资产、可执行位和 `deploy/secrets/`，并在宿主平台与目标一致时执行 `bin/warden-server version`/`bin/warden-agent version`。`--targets` 可固定目标平台集合，`--require-source` 要求源码归档存在；`--allow-dirty` 只用于本地验证脏树产物，`--skip-binaries` 跳过执行，`--json` 输出机器可读报告。临时 CI 版本（如 `ci-<sha>`）不要求 CHANGELOG 段，与 `deploy/release.sh` 的行为一致。
+`deploy/verify-release.sh` 会交叉校验 `SHA256SUMS` 与顶层 `MANIFEST.json` 的哈希/字节数，检查每个归档的顶层目录、`VERSION`、CHANGELOG 段、必需资产、可执行位和 `deploy/secrets/`，并校验包内 `docs/openapi.yaml` 的 `info.version` 与发布版本一致，再在宿主平台与目标一致时执行 `bin/warden-server version`/`bin/warden-agent version`。`--targets` 可固定目标平台集合，`--require-source` 要求源码归档存在；`--allow-dirty` 只用于本地验证脏树产物，`--skip-binaries` 跳过执行，`--json` 输出机器可读报告。临时 CI 版本（如 `ci-<sha>`）不要求 CHANGELOG 段，与 `deploy/release.sh` 的行为一致。
 
 > 二进制包不包含 Go 源码，因此包内的 `deploy/release.sh`/`deploy/drill.sh` 不能重新编译；安装和运维请使用包内 `bin/` 或系统已安装的 `warden-server`。需要从源码复现时使用 `-source.tar.gz`。
 
@@ -361,9 +361,9 @@ make release                 # 版本化产物 + SHA256SUMS + MANIFEST
 make release-verify          # 校验 dist/：校验和、MANIFEST、包内容、二进制版本
 ```
 
-`deploy/pre-release-check.sh` 是最快的本地门禁：它检查 `VERSION`/`CHANGELOG.md` 一致性、必需资产、
-脚本可执行与语法、工作树清洁、被跟踪的密钥/渲染配置、示例配置、带版本号的构建，以及
-`gofmt`/`go vet`/`go test`。准备提交时可用 `--allow-dirty`；只做元数据检查时用 `--skip-tests`；
+`deploy/pre-release-check.sh` 是最快的本地门禁：它检查 `VERSION`/`CHANGELOG.md` 一致性、
+`docs/openapi.yaml` 的 `info.version`、必需资产、脚本可执行与语法、工作树清洁、被跟踪的密钥/
+渲染配置、示例配置、带版本号的构建，以及 `gofmt`/`go vet`/`go test`。准备提交时可用 `--allow-dirty`；只做元数据检查时用 `--skip-tests`；
 `--json` 输出机器可读报告。它不访问公网 ACME/DNS，也不需要 root 或生产数据。
 
 `make release-verify` 校验已生成的 `dist/`：CI 在 `make release` 之后、创建 GitHub Release 之前执行，

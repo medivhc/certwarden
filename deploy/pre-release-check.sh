@@ -136,6 +136,20 @@ else
 	fail "CHANGELOG" "missing '## [$version]' section in CHANGELOG.md"
 fi
 
+# docs/openapi.yaml ships in every bundle; keep its info.version tied to VERSION
+# so the published API contract cannot lag a release bump.
+openapi_file="$repo/docs/openapi.yaml"
+if [ -f "$openapi_file" ]; then
+	openapi_version=$(sed -n 's/^  version:[[:space:]]*//p' "$openapi_file" | head -n 1 | tr -d '"' | tr -d "'" | tr -d '[:space:]')
+	if [ -n "$version" ] && [ "$openapi_version" = "$version" ]; then
+		pass "openapi-version" "info.version $openapi_version matches VERSION"
+	else
+		fail "openapi-version" "docs/openapi.yaml info.version = '${openapi_version}' but VERSION is '${version}'"
+	fi
+else
+	fail "openapi-version" "missing docs/openapi.yaml"
+fi
+
 # --- repository assets -----------------------------------------------------
 
 required=(
