@@ -91,3 +91,20 @@ func TestDefaultMonitoringEndpointsAreSafe(t *testing.T) {
 		t.Fatalf("default metrics status = %d", rec.Code)
 	}
 }
+
+// TestDefaultMetricsRegistryIsShared guards the default (Metrics == nil) path:
+// the middleware and /metrics must agree on one registry, otherwise request
+// counters are silently recorded into a registry the exposition never reads.
+func TestDefaultMetricsRegistryIsShared(t *testing.T) {
+	handler := NewAgentAPI(nil, nil, nil, nil).Routes()
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `certwarden_http_requests_total{code="200",method="GET"} 1`) {
+		t.Fatalf("default metrics registry does not expose middleware counters:\n%s", body)
+	}
+}

@@ -25,11 +25,24 @@ type openAPIComponents struct {
 }
 
 type openAPIOperation struct {
-	OperationID string                `yaml:"operationId"`
-	Summary     string                `yaml:"summary"`
-	Security    []map[string][]string `yaml:"security"`
-	Parameters  []openAPIParameter    `yaml:"parameters"`
-	Responses   map[string]any        `yaml:"responses"`
+	OperationID string                     `yaml:"operationId"`
+	Summary     string                     `yaml:"summary"`
+	Security    []map[string][]string      `yaml:"security"`
+	Parameters  []openAPIParameter         `yaml:"parameters"`
+	Responses   map[string]openAPIResponse `yaml:"responses"`
+}
+
+// openAPIResponse captures the parts of a response object the contract tests
+// inspect. A response is either inline (description/content) or a $ref into
+// components.responses.
+type openAPIResponse struct {
+	Description string                      `yaml:"description"`
+	Ref         string                      `yaml:"$ref"`
+	Content     map[string]openAPIMediaType `yaml:"content"`
+}
+
+type openAPIMediaType struct {
+	Schema any `yaml:"schema"`
 }
 
 // openAPIParameter handles both inline parameters and `$ref` entries pointing
@@ -157,7 +170,7 @@ func routeKey(method, pattern string) string {
 	return strings.ToUpper(method) + " " + pattern
 }
 
-func hasSuccessOrReservedResponse(responses map[string]any) bool {
+func hasSuccessOrReservedResponse(responses map[string]openAPIResponse) bool {
 	for code := range responses {
 		switch {
 		case strings.HasPrefix(code, "2"):
@@ -169,7 +182,7 @@ func hasSuccessOrReservedResponse(responses map[string]any) bool {
 	return false
 }
 
-func responseCodes(responses map[string]any) []string {
+func responseCodes(responses map[string]openAPIResponse) []string {
 	codes := make([]string, 0, len(responses))
 	for code := range responses {
 		codes = append(codes, code)
@@ -238,6 +251,96 @@ func TestOpenAPIOperationIDsAreUnique(t *testing.T) {
 				t.Fatalf("operationId %q used by both %s and %s", op.OperationID, prev, key)
 			}
 			seen[op.OperationID] = key
+		}
+	}
+}
+
+// TestOpenAPIResponseContract pins the status codes each handler can actually
+// emit. Route coverage alone would still let the published contract promise a
+// 409 the handler never returns, or omit the 410/429 path clients must handle,
+// so every endpoint gets an explicit response-set assertion here.
+func TestOpenAPIResponseContract(t *testing.T) {
+	expected := map[string][]string{
+		"GET /v1/admin/status":                               {"200", "500"},
+		"GET /v1/admin/agents":                               {"200", "500"},
+		"GET /v1/admin/audit":                                {"200", "400", "500", "503"},
+		"POST /v1/admin/providers":                           {"501"},
+		"POST /v1/admin/domains":                             {"501"},
+		"POST /v1/admin/agents":                              {"201", "400", "409", "500", "503"},
+		"POST /v1/admin/agents/{id}/grants":                  {"200", "400", "404", "500"},
+		"POST /v1/admin/agents/{id}/revoke":                  {"204", "404", "500"},
+		"POST /v1/admin/orders":                              {"202", "400", "409", "500", "503"},
+		"POST /v1/admin/orders/{id}/continue":                {"204", "400", "409", "500", "503"},
+		"POST /v1/admin/certificates/{id}/renew":             {"202", "404", "409", "500", "503"},
+		"POST /v1/admin/certificates/{id}/revoke":            {"204", "400", "404", "500", "502", "503"},
+		"POST /v1/admin/dashboard/publish":                   {"501"},
+		"POST /v1/admin/backup":                              {"501"},
+		"POST /v1/admin/verify":                              {"501"},
+		"POST /v1/agent/enroll":                              {"201", "400", "401", "500", "503"},
+		"POST /v1/agent/token/refresh":                       {"200", "400", "401", "500", "503"},
+		"GET /v1/agent/certificates":                         {"200", "401", "403", "500", "503"},
+		"GET /v1/agent/certificates/{certID}":                {"200", "401", "403", "404", "500", "503"},
+		"GET /v1/agent/certificates/{certID}/bundle":         {"200", "304", "401", "403", "404", "410", "500", "503"},
+		"POST /v1/agent/reports":                             {"204", "400", "401", "403", "404", "410", "500", "503"},
+		"POST /v1/agent/certificates/{certID}/renew-request": {"202", "400", "401", "403", "404", "410", "429", "500", "503"},
+		"GET /healthz":                                       {"200"},
+		"GET /readyz":                                        {"200", "503"},
+		"GET /metrics":                                       {"200"},
+	}
+
+	raw, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("read docs/openapi.yaml: %v", err)
+	}
+	var doc openAPIDoc
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse docs/openapi.yaml: %v", err)
+	}
+
+	seen := make(map[string]bool, len(expected))
+	for path, methods := range doc.Paths {
+		for method, op := range methods {
+			if !httpMethods[strings.ToUpper(method)] {
+				continue
+			}
+			key := routeKey(method, path)
+			want, ok := expected[key]
+			if !ok {
+				t.Errorf("%s: no response contract entry; add one to TestOpenAPIResponseContract", key)
+				continue
+			}
+			seen[key] = true
+
+			want = append([]string(nil), want...)
+			sort.Strings(want)
+			got := responseCodes(op.Responses)
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("%s: documented responses %v, want %v", key, got, want)
+			}
+
+			for _, code := range want {
+				if !strings.HasPrefix(code, "2") || code == "204" || code == "304" {
+					continue
+				}
+				resp := op.Responses[code]
+				if resp.Ref != "" {
+					continue
+				}
+				if len(resp.Content) == 0 {
+					t.Errorf("%s %s: success response has no content schema", key, code)
+					continue
+				}
+				for mediaType, media := range resp.Content {
+					if media.Schema == nil {
+						t.Errorf("%s %s: %s has no schema", key, code, mediaType)
+					}
+				}
+			}
+		}
+	}
+	for key := range expected {
+		if !seen[key] {
+			t.Errorf("%s: response contract entry has no matching OpenAPI operation", key)
 		}
 	}
 }

@@ -86,11 +86,22 @@ func (a *AgentAPI) SetAgents(directory AgentDirectory, now func() time.Time) {
 
 // Routes returns the agent API mux.
 func (a *AgentAPI) Routes() http.Handler {
+	// Resolve the defaults once and share them between the middleware and the
+	// /metrics handler. Resolving independently would record request counters
+	// into a registry the exposition never reads when Metrics is nil.
+	checker := a.Health
+	if checker == nil {
+		checker = health.NewChecker()
+	}
 	metrics := a.Metrics
 	if metrics == nil {
 		metrics = telemetry.NewMetrics()
 	}
-	var handler http.Handler = newMux(a.wrapAgentAuth(a.agentRouteTable()))
+	local := *a
+	local.Health = checker
+	local.Metrics = metrics
+
+	var handler http.Handler = newMux(local.wrapAgentAuth(local.agentRouteTable()))
 	handler = metrics.Middleware(handler)
 	return tracing.Middleware(handler)
 }

@@ -144,6 +144,14 @@
 
 ### Fixed
 
+- OpenAPI 契约与 handler 实际行为对齐：`enroll` 改为声明真实会返回的 `401`（不再声明
+  未实现的 `409`）；证书 bundle/report/renew-request 补齐 `410`（证书已吊销/过期），
+  `renew-request` 补齐 `404` 与实际的 `429`（续期冷却/限流），并为可能返回的
+  `500` 统一增加 `InternalError` 响应；`EnrollRequest` 只把 token 与两把公钥标为必填。
+  新增 `TestOpenAPIResponseContract` 为每个端点锁定精确状态码集合。
+- 修复 `AgentAPI.Routes` 在 `Metrics == nil` 时重复创建 registry 的问题：中间件与
+  `/metrics` handler 现在共享同一个默认 registry，请求计数不会再写入无人读取的实例；
+  新增 `TestDefaultMetricsRegistryIsShared` 回归覆盖。
 - 到期告警投递失败时仍写入 `alert.certificate.expiring` trace 事件，仅跳过
   `expirySent` 标记以便下轮重试，与其他告警先写 trace、后投递的语义一致。
 - `alert.renewal.failed` trace 事件复用 `alerts.min_interval` 的
