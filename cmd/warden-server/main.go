@@ -40,8 +40,6 @@ func (e *usageError) Error() string { return e.err.Error() }
 func (e *usageError) Unwrap() error { return e.err }
 func (e *usageError) Hint() string  { return e.hint }
 
-func wrapUsage(err error) error { return &usageError{err: err} }
-
 func usageErr(format string, args ...any) error {
 	return &usageError{err: fmt.Errorf(format, args...)}
 }
@@ -252,7 +250,8 @@ func runBackupUI(ui *cliui.UI, args []string) error {
 		return withHint(err, "check that --out is writable and has enough free space")
 	}
 	ui.Printf("backup %s: %d files, %s\n", *out, len(manifest.Files), manifest.CreatedAt.Format("2006-01-02T15:04:05Z"))
-	if info, err := os.Stat(*out); err == nil {
+	if info, err := os.Stat(*out); err == nil && info.Size() >= 0 {
+		// #nosec G115 -- size is a non-negative filesystem value
 		ui.Printf("  size: %s\n", humanBytes(uint64(info.Size())))
 	}
 	ui.Printf("  duration: %s\n", time.Since(started).Round(time.Millisecond))

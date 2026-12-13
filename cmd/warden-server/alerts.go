@@ -17,10 +17,6 @@ import (
 // runAlerts manages the durable alert lifecycle. It reads and writes the same
 // SQLite database as serve, so acknowledgements and silences take effect on a
 // running server without a restart.
-func runAlerts(args []string) error {
-	return runAlertsUI(defaultUI(), args)
-}
-
 func runAlertsUI(ui *cliui.UI, args []string) error {
 	if len(args) == 0 {
 		ui.RenderCommand(serverCommandHelp("alerts", nil))

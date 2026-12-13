@@ -14,10 +14,6 @@ import (
 	"github.com/medivhc/certwarden/internal/recovery"
 )
 
-func runVerify(args []string) error {
-	return runVerifyUI(defaultUI(), args)
-}
-
 func runVerifyUI(ui *cliui.UI, args []string) error {
 	fs := newFlagSet(ui, "verify")
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory to verify")
@@ -56,10 +52,6 @@ func runVerifyUI(ui *cliui.UI, args []string) error {
 		return withHint(errors.New("verify: recovery checks failed"), "inspect the failed certificate rows, then restore from a known-good backup if needed")
 	}
 	return nil
-}
-
-func runRestore(args []string) error {
-	return runRestoreUI(defaultUI(), args)
 }
 
 func runRestoreUI(ui *cliui.UI, args []string) error {

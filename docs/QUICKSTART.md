@@ -23,7 +23,7 @@
 
 - Linux；本文以 Linux 为例。`warden-server` 官方只交付 Linux；`warden-agent` 另支持
   Windows 与 Android/Termux，见 [`PLATFORMS.md`](PLATFORMS.md)。
-- Go 1.25.x（`go.mod` 要求 `go 1.25.0`，`toolchain go1.25.5`）。
+- Go 1.26.x（`go.mod` 要求 `go 1.26.0`，`toolchain go1.26.12`）。
 - `make`、`git`、`curl`。
 - 约 1 GiB 可用磁盘；`doctor` 默认建议至少 2 GiB，小磁盘主机可加
   `--disk-min-free 128MiB --disk-warn-free 256MiB`。
@@ -34,7 +34,7 @@ go version
 ```
 
 ```text
-go version go1.25.5 linux/amd64
+go version go1.26.12 linux/amd64
 ```
 
 如果 Go 不在 `PATH`，先按安装方式导出，例如：

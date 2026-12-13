@@ -80,6 +80,7 @@ func (s *StateStore) Save(state *State) error {
 	if state.Certificates == nil {
 		state.Certificates = map[string]CertState{}
 	}
+	// #nosec G117 -- 0600 agent state file is the intended destination for tokens
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("agent: encode state: %w", err)
@@ -160,6 +161,7 @@ func LoadOrCreateKeys(stateDir string) (*Keys, error) {
 	signingPath := filepath.Join(stateDir, "signing.key")
 	encryptionPath := filepath.Join(stateDir, "encryption.key")
 	keys := &Keys{}
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(signingPath)
 	switch {
 	case err == nil:
@@ -192,6 +194,7 @@ func LoadOrCreateKeys(stateDir string) (*Keys, error) {
 	default:
 		return nil, fmt.Errorf("agent: read signing.key: %w", err)
 	}
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err = os.ReadFile(encryptionPath)
 	switch {
 	case err == nil:

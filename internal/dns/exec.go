@@ -2,7 +2,6 @@ package dns
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -74,6 +73,7 @@ func (p *execProvider) run(ctx context.Context, action string, command []string,
 	runCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	args := append(append([]string(nil), command[1:]...), fqdn, value)
+	// #nosec G204 -- command is an operator-configured hook or DNS helper
 	cmd := exec.CommandContext(runCtx, command[0], args...)
 	cmd.Env = append(os.Environ(),
 		"CERTWARDEN_DNS_ACTION="+action,
@@ -85,14 +85,4 @@ func (p *execProvider) run(ctx context.Context, action string, command []string,
 		return fmt.Errorf("dns: exec %s %s: %w: %s", action, strings.Join(command, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
-}
-
-// execCredentialsDoc is exported for tests that need to render a credentials
-// file without duplicating the wire format.
-func execCredentialsDoc(present, cleanup []string, timeout time.Duration) ([]byte, error) {
-	doc := execCredentials{Present: present, Cleanup: cleanup}
-	if timeout > 0 {
-		doc.Timeout = timeout.String()
-	}
-	return json.MarshalIndent(doc, "", "  ")
 }

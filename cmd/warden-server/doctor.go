@@ -78,10 +78,6 @@ func (r *doctorReport) fail(name, format string, args ...any) {
 // integrity, certificate usability, configuration sanity, and backup recency.
 // It exits non-zero when any check fails so it can gate upgrades and CI smoke
 // tests.
-func runDoctor(args []string) error {
-	return runDoctorUI(defaultUI(), args)
-}
-
 func runDoctorUI(ui *cliui.UI, args []string) error {
 	fs := newFlagSet(ui, "doctor")
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")
@@ -262,6 +258,7 @@ func checkServerConfig(report *doctorReport, path string) {
 	if perm&0o004 != 0 {
 		report.warn("config", "%s 权限 %04o 允许其他用户读取", path, perm)
 	}
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		report.fail("config", "读取失败: %v", err)

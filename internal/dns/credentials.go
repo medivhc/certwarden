@@ -17,6 +17,7 @@ func loadEnvFile(path string) (map[string]string, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("dns: credentials_file is required")
 	}
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("dns: read credentials file: %w", err)
@@ -50,6 +51,7 @@ func loadJSONFile(path string, out any) error {
 	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("dns: credentials_file is required")
 	}
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("dns: read credentials file: %w", err)

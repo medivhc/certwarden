@@ -291,9 +291,11 @@ func loadOrCreateMasterKey(path string) (*cryptox.MasterKey, bool, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return nil, false, fmt.Errorf("serve: generate master key: %w", err)
 	}
+	// #nosec G703 -- path is operator-configured or read from the server database
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, false, fmt.Errorf("serve: create master key directory: %w", err)
 	}
+	// #nosec G703 -- path is operator-configured or read from the server database
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		return nil, false, fmt.Errorf("serve: write master key: %w", err)
 	}

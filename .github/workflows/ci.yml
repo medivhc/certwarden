@@ -24,6 +24,10 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race -count=1 ./...
+      - name: Lint
+        run: make lint
+      - name: Security scan
+        run: make security-scan
       - name: Pre-release self-check
         run: make pre-release-check PRE_RELEASE_FLAGS=--skip-tests
       - name: CLI UX smoke test

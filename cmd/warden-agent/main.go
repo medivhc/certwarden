@@ -38,8 +38,6 @@ func (e *usageError) Error() string { return e.err.Error() }
 func (e *usageError) Unwrap() error { return e.err }
 func (e *usageError) Hint() string  { return e.hint }
 
-func wrapUsage(err error) error { return &usageError{err: err} }
-
 func usageErr(format string, args ...any) error {
 	return &usageError{err: fmt.Errorf(format, args...)}
 }
@@ -124,10 +122,6 @@ func reportError(ui *cliui.UI, err error) int {
 	return 1
 }
 
-func runWithTracing(args []string) error {
-	return runWithTracingUI(defaultUI(), args)
-}
-
 func runWithTracingUI(ui *cliui.UI, args []string) error {
 	rt, err := tracing.InitFromEnv()
 	if err != nil {
@@ -206,10 +200,6 @@ func runVersion(ui *cliui.UI, args []string) error {
 	}
 	ui.Printf("%s %s\n", prog, version)
 	return nil
-}
-
-func runWithConfig(name string, args []string) error {
-	return runWithConfigUI(defaultUI(), name, args)
 }
 
 func runWithConfigUI(ui *cliui.UI, name string, args []string) error {

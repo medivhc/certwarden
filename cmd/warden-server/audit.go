@@ -14,10 +14,6 @@ import (
 	"github.com/medivhc/certwarden/internal/store"
 )
 
-func runAudit(args []string) error {
-	return runAuditUI(defaultUI(), args)
-}
-
 // runAuditUI reads the append-only admin audit log directly from SQLite. It
 // intentionally does not require a running serve process so on-call engineers
 // can inspect a stopped or restored host.

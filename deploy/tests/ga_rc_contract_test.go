@@ -16,7 +16,7 @@ func TestGARCGateWiring(t *testing.T) {
 		"-run TestLifecycleEndToEnd -v ./internal/alerts",
 		"docs-consistency:",
 		"$(GO) test -count=1 ./internal/api ./deploy/tests",
-		"ga-acceptance: alert-lifecycle-e2e docs-consistency",
+		"ga-acceptance: lint security-scan alert-lifecycle-e2e docs-consistency",
 	} {
 		if !strings.Contains(makefile, want) {
 			t.Errorf("Makefile is missing %q", want)
@@ -25,6 +25,8 @@ func TestGARCGateWiring(t *testing.T) {
 
 	ci := readFile(t, ".github/workflows/ci.yml")
 	for _, want := range []string{
+		"make lint",
+		"make security-scan",
 		"make alert-lifecycle-e2e",
 		"make docs-consistency",
 	} {

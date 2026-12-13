@@ -77,6 +77,9 @@ func NewClient(cfg config.AgentConfig) *Client {
 		}
 	}
 	if pin := normalizePin(cfg.TLS.PinSHA256); pin != "" {
+		// Custom verification must not be bypassed by a resumed session from
+		// a previous, unpinned configuration.
+		tlsConfig.SessionTicketsDisabled = true
 		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return fmt.Errorf("agent: server sent no certificate")
@@ -294,6 +297,7 @@ func (c *Client) retryWait(ctx context.Context, attempt int) error {
 		delay = c.retryMax
 	}
 	if jitter := delay / 4; jitter > 0 {
+		// #nosec G404 -- randomness is used only for retry and sync jitter
 		delay += time.Duration(rand.Int63n(int64(jitter) + 1))
 	}
 	if c.sleep != nil {

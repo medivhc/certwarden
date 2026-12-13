@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -93,7 +94,7 @@ func (c AlertsConfig) webhookChannels() ([]alerts.Channel, error) {
 		channel, err := c.newWebhook(webhook)
 		if err != nil {
 			for _, opened := range channels {
-				_ = opened.Close(nil)
+				_ = opened.Close(context.Background())
 			}
 			return nil, fmt.Errorf("config: alerts webhook %s: %w", webhook.Name, err)
 		}
@@ -202,7 +203,7 @@ func (c AlertsConfig) Notifier() (alerts.Channel, error) {
 	smtp, err := c.SMTP.Channel()
 	if err != nil {
 		for _, webhook := range webhooks {
-			_ = webhook.Close(nil)
+			_ = webhook.Close(context.Background())
 		}
 		return nil, err
 	}
@@ -270,6 +271,7 @@ func (s SMTPConfig) password() (string, error) {
 	}
 	switch {
 	case file != "":
+		// #nosec G304 -- path is an operator-configured or server-managed location
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			return "", fmt.Errorf("config: alerts.smtp.password_file: %w", err)

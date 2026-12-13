@@ -64,6 +64,7 @@ type SigningKey struct {
 // LoadMasterKey reads a master key from a systemd credential or key file. The
 // file may contain either 32 raw bytes or a base64 encoding of those bytes.
 func LoadMasterKey(path string) (*MasterKey, error) {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cryptox: read master key: %w", err)
@@ -297,6 +298,7 @@ func MarshalSigningKey(key *SigningKey) ([]byte, error) {
 // LoadSigningKey reads an Ed25519 signing key and its kid. The kid is the file
 // name without the .key suffix.
 func LoadSigningKey(path string) (*SigningKey, error) {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("cryptox: read signing key: %w", err)

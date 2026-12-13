@@ -54,6 +54,8 @@ make vet
 make test
 make race          # 建议在 CI 或发布机上执行；至少覆盖本次改动包
 make check
+make lint          # staticcheck（v0.8.2，安装到 bin/tools）
+make security-scan # gosec v2.30.0 + govulncheck v1.11.0
 ```
 
 - [ ] `git status --short` 无输出（发布包不得包含未提交改动）。
@@ -63,6 +65,9 @@ make check
 - [ ] `make test` 通过（包含仓库级发布契约测试）。
 - [ ] `make race` 通过，或已记录 CI 的 race 任务通过链接。
 - [ ] `make check`（fmt + vet + test）通过。
+- [ ] `make lint` 通过（staticcheck 零告警；抑制项必须带规则 ID 与理由）。
+- [ ] `make security-scan` 通过（gosec 零告警，`#nosec` 必须带规则 ID 与理由；
+      govulncheck 报告 0 个可达漏洞）。
 - [ ] 新增/修改代码有确定性测试；错误路径有非零退出码断言。
 - [ ] 没有提交密钥、token、真实域名凭据、`deploy/secrets/` 内容或渲染后的 `server.yaml`/`agent.yaml`。
 
@@ -70,6 +75,8 @@ make check
 
 ```text
 CI run: ______________________________
+lint: ______________________________
+security-scan: ______________________________
 失败/跳过项与原因: ______________________________
 ```
 
@@ -135,8 +142,9 @@ make clean-install-smoke
 - [ ] `make rotation-drill` 通过：并行 worker 轮换、版本递增、加密私钥与到期模拟断言。
 - [ ] `make monitoring-integration` 通过：Prometheus/Alertmanager 配置契约与三档真实投递。
 - [ ] `make verify-deployment` 通过：隔离安装 → `serve` → 指标 → agent → 告警 → 优雅退出。
-- [ ] `make ga-acceptance` 通过：告警生命周期、OpenAPI/文档一致性、rotation、monitoring、
-      deployment 五项 GA 门禁。
+- [ ] `make ga-acceptance` 通过：lint、security、告警生命周期、OpenAPI/文档一致性、rotation、
+      monitoring、deployment 七项 GA 门禁。post-GA 收尾记录见
+      [`docs/acceptance/p36-post-ga-hardening.md`](docs/acceptance/p36-post-ga-hardening.md)。
 - [ ] `make p8-acceptance` 通过：版本一致性、全链路 drill、告警投递、发布包校验和、staging 安装。
 - [ ] `make e2e-acceptance` 通过：一条命令完成安装 → 签发 → 续期 → 备份 → 恢复 → 独立校验，
       并生成 `e2e-report.json` / `e2e-report.md`（`ok: true`）。
@@ -314,8 +322,8 @@ restore: ______________________________
 ## 附：一键门禁速查
 
 ```bash
-# 代码质量 + CLI 体验
-make fmt-check vet test cli-ux-smoke
+# 代码质量 + 安全 + CLI 体验
+make fmt-check vet test lint security-scan cli-ux-smoke
 
 # 功能与发布验收
 make install-test product-drill recovery-drill p8-acceptance e2e-acceptance

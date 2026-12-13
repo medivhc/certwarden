@@ -10,6 +10,12 @@
 
 ### Added
 
+- post-GA 安全与 lint 收尾（p36）：新增 `make lint`（staticcheck v0.8.2）与
+  `make security-scan`（gosec v2.30.0 + govulncheck v1.11.0），两者与告警生命周期、
+  文档一致性一起并入 `make ga-acceptance` 和 CI。修复 staticcheck 发现的未使用包装函数、
+  nil context、弃用 API 与可简化分支；修复 gosec 的 TLS 会话恢复校验绕过风险和整数转换，
+  其余经复核的文件/命令/随机数调用均加上带规则 ID 与理由的 `#nosec` 抑制。验收记录见
+  [`docs/acceptance/p36-post-ga-hardening.md`](docs/acceptance/p36-post-ga-hardening.md)。
 - GA 发布说明（p35）：新增 [`docs/RELEASE-NOTES-GA.md`](docs/RELEASE-NOTES-GA.md)，
   汇总 GA 亮点、升级/回滚注意事项、p29–p34 变更索引、已知限制与验收命令，
   并为告警生命周期 ack / silence / recovery 提供可复制的值班用法示例；README、
@@ -136,6 +142,10 @@
 
 ### Changed
 
+- 构建基线升级到 Go 1.26（`go 1.26.0` / `toolchain go1.26.12`），同步升级
+  `golang.org/x/net`、`golang.org/x/crypto`、`golang.org/x/text`、`golang.org/x/sys`
+  与 `go-jose` 以清除 govulncheck 报告的标准库/依赖漏洞；`make security-scan` 现在要求
+  0 个可达漏洞。
 - 发布产物补齐 OpenAPI 契约：`deploy/release.sh` 现在复制 `docs/` 下所有文件（含
   `docs/openapi.yaml`），`deploy/verify-release.sh` 校验包内 `info.version` 与 `VERSION`
   一致；`deploy/pre-release-check.sh` 新增源码侧 `openapi-version` 检查，

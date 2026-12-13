@@ -68,12 +68,14 @@ deploy/verify-deployment.sh --renewals 3 --keep
 
 `make ga-acceptance` 必须全绿，等价于依次执行：
 
-1. `make alert-lifecycle-e2e`：真实 SQLite + HTTP webhook 的 ack/静默/升级/恢复/重复/清理；
-2. `make docs-consistency`：OpenAPI 路由/响应契约与 CLI、发布清单、告警文档一致；
-3. `make rotation-drill`：所有 worker `ok=true`，版本增量为 `renewals`，无明文私钥；
-4. `make monitoring-integration`：配置契约、三种严重度投递、Alertmanager v4 payload 均通过；
-5. `make verify-deployment`：安装、serve、指标、admin、agent、告警、优雅退出全部通过；
-6. 完整门禁 `make check`、`make race`、`make e2e-acceptance`、`make post-install-acceptance` 不回归。
+1. `make lint`：staticcheck 零告警（固定版本，安装到 `bin/tools`）；
+2. `make security-scan`：gosec 零告警（抑制项必须带规则 ID 与理由）+ govulncheck 零可达漏洞；
+3. `make alert-lifecycle-e2e`：真实 SQLite + HTTP webhook 的 ack/静默/升级/恢复/重复/清理；
+4. `make docs-consistency`：OpenAPI 路由/响应契约与 CLI、发布清单、告警文档一致；
+5. `make rotation-drill`：所有 worker `ok=true`，版本增量为 `renewals`，无明文私钥；
+6. `make monitoring-integration`：配置契约、三种严重度投递、Alertmanager v4 payload 均通过；
+7. `make verify-deployment`：安装、serve、指标、admin、agent、告警、优雅退出全部通过；
+8. 完整门禁 `make check`、`make race`、`make e2e-acceptance`、`make post-install-acceptance` 不回归。
 
 报告默认写入 `dist/rotation-<UTC>/` 与 `dist/deploy-<UTC>/`，CI 会作为 artifact 上传；
 GA 候选的告警生命周期与文档一致性复核记录见

@@ -21,15 +21,16 @@ type legoDNSProvider struct {
 }
 
 func (p *legoDNSProvider) Present(domain, token, keyAuth string) error {
-	fqdn, value := dns01.GetRecord(domain, keyAuth)
-	if err := p.provider.Present(p.ctx, fqdn, value); err != nil {
-		return fmt.Errorf("dns present %s: %w", fqdn, err)
+	info := dns01.GetChallengeInfo(domain, keyAuth)
+	if err := p.provider.Present(p.ctx, info.FQDN, info.Value); err != nil {
+		return fmt.Errorf("dns present %s: %w", info.FQDN, err)
 	}
 	return nil
 }
 
 func (p *legoDNSProvider) CleanUp(domain, token, keyAuth string) error {
-	fqdn, value := dns01.GetRecord(domain, keyAuth)
+	info := dns01.GetChallengeInfo(domain, keyAuth)
+	fqdn, value := info.FQDN, info.Value
 	// Cleanup must still run if issuance was canceled.
 	ctx := context.WithoutCancel(p.ctx)
 	if err := p.provider.CleanUp(ctx, fqdn, value); err != nil {

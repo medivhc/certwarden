@@ -47,6 +47,7 @@ func (s *SQLiteStore) ListAlerts(ctx context.Context, match alerts.Match) ([]ale
 	where, args := alertFilter(match)
 	query := `SELECT ` + alertColumns + ` FROM alert_state`
 	if where != "" {
+		// #nosec G202 -- fragment is built from internal constants and values are bound
 		query += ` WHERE ` + where
 	}
 	query += ` ORDER BY updated_at DESC, key`

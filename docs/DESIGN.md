@@ -33,7 +33,7 @@ certwarden 采用 **“中央签发 + 只读分发”** 的双进程架构（每
 | D6 | 私钥静态加密 **AES-256-GCM**；传输时再用 agent 的 **X25519 sealed box** 封装；TLS 1.3 是底线，不是唯一防线。 |
 | D7 | 到期看板输出 **无外部依赖的静态 HTML + status.json**，通过 `Publisher` 接口发布到 Nexus `page-dir`，本地目录/反向代理是等价 fallback。 |
 | D8 | agent 默认以 root 运行但启用 systemd 沙箱；重载钩子只接受 **argv 数组 + 白名单 + 超时**，默认不经过 shell；证书安装原子化、可回滚。 |
-| D9 | 项目 Go 基线提升为 **Go 1.25+**（CI/构建使用 go1.25.5）；lego 固定在 v4.35.x。待 Go 1.26 成为构建基线后再评估 lego v5。 |
+| D9 | 项目 Go 基线提升为 **Go 1.26+**（CI/构建使用 go1.26.12）；lego 固定在 v4.35.x，v5 迁移另行评估。 |
 
 ---
 
@@ -109,14 +109,14 @@ certwarden 采用 **“中央签发 + 只读分发”** 的双进程架构（每
 
 1. 本项目核心难点不是“发一个 HTTP 请求”，而是 **DNS-01 的多 provider 适配、传播等待、CNAME、通配符、失败重试、ARI**。lego 已经把这些做成稳定接口；用 x/crypto 等于把 lego 的 DNS 层和编排层重写一遍，收益低、风险高。
 2. D2 要求同时支持“手动 TXT”和“Cloudflare 等有 API 的场景”。lego 的 provider 模型可以直接适配手动 provider，也能按需引入 Cloudflare/RFC2136/acme-dns；x/crypto 没有这层抽象。
-3. lego v4.35 已有 ARI/profiles；v5 的新特性对本项目不是硬需求，而 v5 要求 Go 1.26，目标构建环境是 Go 1.25.5，暂不升级。
+3. lego v4.35 已有 ARI/profiles；v5 的新特性对本项目不是硬需求。本次已将 Go 基线升级到 1.26，但 lego v5 有 API breaking change，迁移单独评估。
 4. 依赖体积可通过“只 import 需要的 provider 包”控制；不引入 lego 的 CLI 主程序。
 
 #### 2.1.3 版本与升级策略
 
-- `go.mod`：`go 1.25.0`，`toolchain go1.25.5`（与目标构建环境一致）。
+- `go.mod`：`go 1.26.0`，`toolchain go1.26.12`（与目标构建环境一致）。
 - 固定 `github.com/go-acme/lego/v4 v4.35.2`；provider 子包随主模块版本。
-- 每季度复核一次 lego v4 安全更新；Go 1.26 成为 CI/基础镜像默认后，单独 issue 评估 lego v5（API 有 breaking change，需迁移）。
+- 每季度复核一次 lego v4 安全更新；lego v5 迁移因 API breaking change 单独 issue 评估。
 - 禁止在业务代码中直接调用 `x/crypto/acme`；如未来需要协议级补洞，只在 `internal/acme` 适配层内使用。
 
 ### 2.2 D2：DNS-01 与无 API 域名
@@ -171,7 +171,7 @@ G1 要求 `bewith.link` 全链路真实签发 + 分发。首次签发用 `manual
 
 | 编号 | 原决策 | 复核后 |
 |---|---|---|
-| D1 | Go；lego vs x/crypto/acme 待裁决 | **Go 1.25+；lego v4.35.x；x/crypto 仅作底层原语** |
+| D1 | Go；lego vs x/crypto/acme 待裁决 | **Go 1.26+；lego v4.35.x；x/crypto 仅作底层原语** |
 | D2 | DNS-01 需域名 API；bewith.link 无 API，支持手动 TXT + Cloudflare 等 | **确认；新增 acme-dns/RFC2136；明确手动模式不自动续期；G1 前需委派方案** |
 | D3 | 服务端 VPS，agent 全网分发 | **确认；管理面不公网暴露；Nexus 优先；备份/恢复/加固为门槛** |
 

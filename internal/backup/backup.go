@@ -170,6 +170,7 @@ type archiveEntry struct {
 }
 
 func fileSHA256(path string) (string, error) {
+	// #nosec G304 -- path is an operator-configured or server-managed location
 	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("backup: open %s: %w", path, err)
