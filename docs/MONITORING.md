@@ -2,7 +2,9 @@
 
 本文按“**发生了什么 → 看哪个信号 → 触发哪条告警 → 先查什么**”组织 certwarden
 的监控与告警场景。规则文件、抓取示例见
-[`deploy/prometheus/README.md`](../deploy/prometheus/README.md)，服务端 webhook
+[`deploy/prometheus/README.md`](../deploy/prometheus/README.md)，指标清单（类型、标签、
+生产者、接线状态与基数）见 [`TELEMETRY.md`](TELEMETRY.md)，看板字段对账见
+[`DASHBOARD.md`](DASHBOARD.md)，服务端 webhook
 告警配置见 [`DEPLOY.md`](DEPLOY.md#5-续期失败告警)。
 
 certwarden 有三条**互相独立**的告警通道，生产建议同时启用：

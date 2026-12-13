@@ -299,6 +299,9 @@ restore: ______________________________
       通过，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/acceptance/p48-next-agent-telemetry.md`：agent 生命周期遥测接线、真实
       SQLite 吊销场景与 `/metrics` 整族替换已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p49-telemetry-docs.md`：`internal/telemetry` catalog、`docs/TELEMETRY.md`、
+      `docs/DASHBOARD.md` 与 agent 生命周期基准已记录，`make bench-agent-lifecycle` 可复现，
+      并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

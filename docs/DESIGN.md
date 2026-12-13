@@ -569,6 +569,8 @@ func (p *manualProvider) Present(domain, token, keyAuth string) error {
   - `certwarden_agent_last_seen_seconds{agent}`
   - `certwarden_dns_present_seconds{provider,result}`
   - `certwarden_dashboard_publish_total{result}`
+  - family 的类型、HELP、标签、生产者、更新时机与接线状态以 `internal/telemetry/catalog.go`
+    为事实来源，运维清单见 `docs/TELEMETRY.md`，看板字段见 `docs/DASHBOARD.md`。
 - `/readyz` 检查：DB ping、master key 可解密、CA directory 可达（缓存 1m）、默认 DNS provider 配置存在。
 - 审计：登录/创建 agent/改 grant/签发/续期/吊销/下载 bundle/发布看板/备份。
 

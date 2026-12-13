@@ -10,6 +10,17 @@
 
 ### Added
 
+- telemetry 指标清单、看板文档与 agent 生命周期基准（p49-telemetry-docs）：新增
+  `internal/telemetry/catalog.go` 作为 `/metrics` family 的代码事实来源（名称、类型、
+  HELP、标签、生产者、更新时机、接线状态），`deploy/prometheus` 契约测试改为直接派生
+  schema 并校验实际 exposition 的 HELP/TYPE；新增 [`docs/TELEMETRY.md`](docs/TELEMETRY.md)
+  覆盖全部 family、标签取值、证书/agent 生命周期投影、告警映射、基数评估与新增指标
+  检查单，新增 [`docs/DASHBOARD.md`](docs/DASHBOARD.md) 记录看板数据流、配置、
+  `status.json` 字段、发布模式、与 `/metrics` 对账和排障。agent 生命周期新增
+  `BenchmarkAgentLifecycleProjection` 与 `BenchmarkAgentLifecycleExposition`
+  （100/1,000/10,000 agents）及 `make bench-agent-lifecycle`，数据记入
+  [`docs/benchmarks.md`](docs/benchmarks.md)。本项不改生产行为；验收记录见
+  [`docs/acceptance/p49-telemetry-docs.md`](docs/acceptance/p49-telemetry-docs.md)。
 - agent 生命周期遥测接线（p48-next）：`serve` 的 inventory 刷新现在同时从 SQLite 投影
   agent 生命周期，新增 `certwarden_agents_total{status="active|revoked"}`，并把此前仅在
   文档与规则中出现、生产路径未发出的 `certwarden_agent_last_seen_seconds{agent}` 真正接线。
