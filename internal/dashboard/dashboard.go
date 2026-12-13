@@ -27,12 +27,89 @@ const (
 	StateRevoked  = "revoked"
 )
 
+// States lists every derived state in summary order. The dashboard summary and
+// telemetry gauges both iterate this list so all states are always emitted,
+// including zero-valued ones.
+var States = []string{StateOK, StateWarning, StateCritical, StateExpired, StateRevoked}
+
 // Default thresholds and refresh cadence mirror the server.yaml defaults.
 const (
 	DefaultWarning  = 30 * 24 * time.Hour
 	DefaultCritical = 7 * 24 * time.Hour
 	DefaultRefresh  = 60 * time.Second
 )
+
+// Thresholds are the warning/critical windows used to classify a certificate.
+// The dashboard and the telemetry inventory share this type and Evaluate so a
+// certificate cannot be "warning" on the page but "critical" in /metrics.
+type Thresholds struct {
+	Warning  time.Duration
+	Critical time.Duration
+}
+
+// Normalize replaces non-positive values with the documented defaults and
+// clamps critical to warning. An empty Thresholds therefore means 30d/7d.
+func (t Thresholds) Normalize() Thresholds {
+	if t.Warning <= 0 {
+		t.Warning = DefaultWarning
+	}
+	if t.Critical <= 0 {
+		t.Critical = DefaultCritical
+	}
+	if t.Critical > t.Warning {
+		t.Critical = t.Warning
+	}
+	return t
+}
+
+// Evaluate derives the dashboard state and whole days left for one
+// certificate. revoked wins over expired; an active certificate whose NotAfter
+// is not after now is expired; otherwise the remaining whole days decide
+// critical/warning/ok. DaysLeft is clamped at zero for expired certificates.
+func Evaluate(status model.CertificateStatus, notAfter, now time.Time, thresholds Thresholds) (state string, daysLeft int) {
+	thresholds = thresholds.Normalize()
+	if status == model.CertificateRevoked {
+		return StateRevoked, DaysLeft(notAfter, now)
+	}
+	if status == model.CertificateExpired {
+		return StateExpired, DaysLeft(notAfter, now)
+	}
+	if !notAfter.IsZero() && !notAfter.After(now) {
+		return StateExpired, 0
+	}
+	left := DaysLeft(notAfter, now)
+	criticalDays := int(math.Ceil(thresholds.Critical.Hours() / 24))
+	warningDays := int(math.Ceil(thresholds.Warning.Hours() / 24))
+	switch {
+	case left <= criticalDays:
+		return StateCritical, left
+	case left <= warningDays:
+		return StateWarning, left
+	default:
+		return StateOK, left
+	}
+}
+
+// DaysLeft returns whole days remaining, rounded up and clamped at zero.
+func DaysLeft(notAfter, now time.Time) int {
+	if notAfter.IsZero() {
+		return 0
+	}
+	days := int(math.Ceil(notAfter.Sub(now).Hours() / 24))
+	if days < 0 {
+		return 0
+	}
+	return days
+}
+
+// SecondsLeft returns the exact seconds until NotAfter. It is negative once
+// the certificate has expired so Prometheus expiry rules can catch it.
+func SecondsLeft(notAfter, now time.Time) float64 {
+	if notAfter.IsZero() {
+		return 0
+	}
+	return notAfter.Sub(now).Seconds()
+}
 
 //go:embed assets/index.html assets/styles.css assets/app.js
 var assets embed.FS
@@ -59,19 +136,17 @@ type Publisher interface {
 
 // Service implements Builder against a DataSource.
 type Service struct {
-	data     DataSource
-	now      func() time.Time
-	warning  time.Duration
-	critical time.Duration
+	data       DataSource
+	now        func() time.Time
+	thresholds Thresholds
 }
 
 // NewService constructs a dashboard builder.
 func NewService(data DataSource) *Service {
 	return &Service{
-		data:     data,
-		now:      time.Now,
-		warning:  DefaultWarning,
-		critical: DefaultCritical,
+		data:       data,
+		now:        time.Now,
+		thresholds: Thresholds{Warning: DefaultWarning, Critical: DefaultCritical},
 	}
 }
 
@@ -83,17 +158,7 @@ func (s *Service) SetThresholds(warning, critical time.Duration) {
 	if s == nil {
 		return
 	}
-	if warning <= 0 {
-		warning = DefaultWarning
-	}
-	if critical <= 0 {
-		critical = DefaultCritical
-	}
-	if critical > warning {
-		critical = warning
-	}
-	s.warning = warning
-	s.critical = critical
+	s.thresholds = Thresholds{Warning: warning, Critical: critical}.Normalize()
 }
 
 // SetClock is primarily useful for deterministic tests.
@@ -175,14 +240,15 @@ func (s *Service) Build(ctx context.Context, now time.Time) (*protocol.Snapshot,
 		if err != nil {
 			return nil, fmt.Errorf("dashboard: list renewals for %s: %w", cert.ID, err)
 		}
+		state, days := Evaluate(cert.Status, cert.NotAfter, now, s.thresholds)
 		row := protocol.CertRow{
 			ID:             cert.ID,
 			PrimaryDomain:  cert.PrimaryDomain,
 			Names:          append([]string(nil), certNames...),
 			Issuer:         cert.Issuer,
 			NotAfter:       cert.NotAfter.UTC(),
-			DaysLeft:       daysLeft(cert.NotAfter, now),
-			State:          s.state(cert, now),
+			DaysLeft:       days,
+			State:          state,
 			CurrentVersion: cert.CurrentVersion,
 			LastRenewal:    lastRenewal(renewals),
 			Agents:         make([]protocol.AgentCertStatus, 0, len(reportsByCert[cert.ID])),
@@ -291,40 +357,6 @@ func (s *Service) Render(_ context.Context, snapshot *protocol.Snapshot) (map[st
 		files[name] = data
 	}
 	return files, nil
-}
-
-func (s *Service) state(cert *model.Certificate, now time.Time) string {
-	if cert.Status == model.CertificateRevoked {
-		return StateRevoked
-	}
-	if cert.Status == model.CertificateExpired {
-		return StateExpired
-	}
-	if !cert.NotAfter.IsZero() && !cert.NotAfter.After(now) {
-		return StateExpired
-	}
-	left := daysLeft(cert.NotAfter, now)
-	criticalDays := int(math.Ceil(s.critical.Hours() / 24))
-	warningDays := int(math.Ceil(s.warning.Hours() / 24))
-	switch {
-	case left <= criticalDays:
-		return StateCritical
-	case left <= warningDays:
-		return StateWarning
-	default:
-		return StateOK
-	}
-}
-
-func daysLeft(notAfter, now time.Time) int {
-	if notAfter.IsZero() {
-		return 0
-	}
-	days := int(math.Ceil(notAfter.Sub(now).Hours() / 24))
-	if days < 0 {
-		return 0
-	}
-	return days
 }
 
 func lastRenewal(renewals []*model.Renewal) *protocol.Renewal {

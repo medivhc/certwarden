@@ -1,0 +1,124 @@
+// Package inventory projects the certificate store into the telemetry gauges
+// that back the dashboard. The dashboard page and /metrics are generated from
+// the same evaluator, so an operator can reconcile the two without guessing
+// which threshold or expiry clock each one used.
+package inventory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/medivhc/certwarden/internal/dashboard"
+	"github.com/medivhc/certwarden/internal/model"
+)
+
+// Source is the read-only store projection used by the inventory refresh.
+type Source interface {
+	CertificateStatusCounts(ctx context.Context) (map[string]int, error)
+	ListCertificateExpiry(ctx context.Context) ([]*model.Certificate, error)
+	ListReports(ctx context.Context, certID string) ([]*model.AgentReport, error)
+}
+
+// Metrics is the telemetry surface written by the inventory refresh.
+type Metrics interface {
+	SetCertificateTotal(status string, total int)
+	SetCertificateExpiries(byDomain map[string]float64)
+	SetDashboardCertificateState(state string, total int)
+	SetDashboardDrift(total int)
+}
+
+// Summary is the projection computed in one refresh. It is returned for tests
+// and log lines; the gauges are already written when Refresh returns.
+type Summary struct {
+	Total    int
+	States   map[string]int
+	Drift    int
+	Expiries map[string]float64
+}
+
+// Refresh reads the storage projection once and replaces the dashboard-derived
+// gauges. Per-domain expiry series are replaced as a family so deleted
+// certificates do not leave stale alerting labels. Revoked certificates are
+// excluded from the expiry family: they are no longer expected to be renewed,
+// so an expiry alert on them is a false positive.
+func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, thresholds dashboard.Thresholds) (Summary, error) {
+	summary := Summary{States: make(map[string]int, len(dashboard.States))}
+	if src == nil {
+		return summary, errors.New("inventory: source is not configured")
+	}
+	if metrics == nil {
+		return summary, errors.New("inventory: metrics sink is not configured")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	thresholds = thresholds.Normalize()
+
+	statusCounts, err := src.CertificateStatusCounts(ctx)
+	if err != nil {
+		return summary, fmt.Errorf("inventory: count certificates: %w", err)
+	}
+	certs, err := src.ListCertificateExpiry(ctx)
+	if err != nil {
+		return summary, fmt.Errorf("inventory: list certificate expiry: %w", err)
+	}
+	reports, err := src.ListReports(ctx, "")
+	if err != nil {
+		return summary, fmt.Errorf("inventory: list agent reports: %w", err)
+	}
+
+	byID := make(map[string]*model.Certificate, len(certs))
+	expiries := make(map[string]float64, len(certs))
+	for _, state := range dashboard.States {
+		summary.States[state] = 0
+	}
+	for _, cert := range certs {
+		if cert == nil {
+			continue
+		}
+		byID[cert.ID] = cert
+		state, _ := dashboard.Evaluate(cert.Status, cert.NotAfter, now, thresholds)
+		summary.States[state]++
+		if cert.Status == model.CertificateRevoked {
+			continue
+		}
+		seconds := dashboard.SecondsLeft(cert.NotAfter, now)
+		if existing, ok := expiries[cert.PrimaryDomain]; !ok || seconds < existing {
+			// Duplicate primary domains are unusual, but if they happen the
+			// earliest expiry must win so an alert is never hidden.
+			expiries[cert.PrimaryDomain] = seconds
+		}
+	}
+	summary.Total = len(certs)
+	summary.Expiries = expiries
+
+	drift := make(map[string]struct{})
+	for _, report := range reports {
+		if report == nil {
+			continue
+		}
+		cert := byID[report.CertificateID]
+		if cert == nil {
+			continue
+		}
+		if report.Version != cert.CurrentVersion ||
+			(report.FingerprintSHA256 != "" && cert.FingerprintSHA256 != "" &&
+				report.FingerprintSHA256 != cert.FingerprintSHA256) {
+			drift[report.CertificateID] = struct{}{}
+		}
+	}
+	summary.Drift = len(drift)
+
+	for status, total := range statusCounts {
+		metrics.SetCertificateTotal(status, total)
+	}
+	metrics.SetCertificateExpiries(expiries)
+	for _, state := range dashboard.States {
+		metrics.SetDashboardCertificateState(state, summary.States[state])
+	}
+	metrics.SetDashboardDrift(summary.Drift)
+	return summary, nil
+}

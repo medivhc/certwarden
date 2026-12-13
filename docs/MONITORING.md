@@ -96,8 +96,11 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 阈值来自 p20 基准的容量建议：50k 以内单实例、100k 建议分片、Tick 超过扫描周期
 10%（默认 30s）需要优化。完整的复测命令、磁盘估算和分片处置见
 [`RUNBOOK.md`](RUNBOOK.md) §7。`certwarden_scheduler_tick_seconds` 由 `serve`
-的续期调度器在每次扫描后更新；`certwarden_certificates_total` 由 `serve` 每分钟
-从 SQLite 统计一次。
+的续期调度器在每次扫描后更新；`certwarden_certificates_total`、
+`certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total` 和
+`certwarden_dashboard_drift_total` 由 `serve` 按 `dashboard.refresh_interval`
+（默认 60s）从 SQLite 刷新。看板 `status.json` 与这些 gauge 使用同一个
+`dashboard.Evaluate`，可直接对账；已吊销证书不进入到期序列。
 
 指标与告警的字段契约由测试锁定：
 
@@ -144,6 +147,10 @@ increase(certwarden_health_checks_total{status="not_ready"}[10m])
 
 # 活跃证书规模与生命周期分布
 sum by (status) (certwarden_certificates_total)
+
+# 看板派生状态与页面 summary 对账
+sum by (state) (certwarden_dashboard_certificates_total)
+certwarden_dashboard_drift_total
 
 # 续期扫描最近一次耗时与 1 小时峰值
 certwarden_scheduler_tick_seconds
@@ -331,10 +338,12 @@ L1/L2/L3 矩阵与 `tier`/`severity` 映射；`deploy/tests/alert-selftest.sh` �
 
 ## 7. 已知限制
 
-- `serve` 已提供注册/分发/健康、证书总数（每分钟统计）与调度扫描耗时指标；订单、DNS、
-  看板等指标尚未全部由生产调度器产生，规则可以安全加载，待对应子系统接线后自动生效。
-- `certwarden_certificate_expiry_seconds` 仍主要来自 `drill`/续期相关路径，`serve` 尚未按
-  证书逐条刷新；到期告警的覆盖范围以实际暴露的 `domain` 序列为准。
+- `serve` 已提供注册/分发/健康、证书总数、逐证书到期秒数、看板派生状态/漂移与调度扫描
+  耗时指标；订单、DNS 等指标尚未全部由生产调度器产生，规则可以安全加载，待对应子系统
+  接线后自动生效。
+- `certwarden_certificate_expiry_seconds` 由 `serve` 按 `dashboard.refresh_interval`
+  从 SQLite 逐证书刷新，按主域名暴露；已吊销证书不产生序列，重复主域名取最早到期的一张。
+  多 SAN 证书其余域名不在该序列中，单域名视图以看板 `names` 为准。
 - `certwarden_http_request_duration_seconds` 是**最近一次**请求的 gauge，不是直方图；
   延迟分位数需要后续引入 histogram。
 - 服务端 webhook 覆盖证书到期与续期失败；备份年龄、恢复演练结果等运维信号目前依赖

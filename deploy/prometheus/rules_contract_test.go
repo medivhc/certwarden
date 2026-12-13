@@ -30,6 +30,8 @@ var metricLabelSchema = map[string][]string{
 	"certwarden_dns_present_total":             {"provider", "result"},
 	"certwarden_dns_present_seconds":           {"provider", "result"},
 	"certwarden_dashboard_publish_total":       {"result"},
+	"certwarden_dashboard_certificates_total":  {"state"},
+	"certwarden_dashboard_drift_total":         nil,
 	"certwarden_certificates_total":            {"status"},
 	"certwarden_agent_last_seen_seconds":       {"agent"},
 	"certwarden_health_checks_total":           {"status"},
@@ -50,6 +52,9 @@ func TestTelemetryMatchesRuleSchema(t *testing.T) {
 	m.ObserveDistributionRequest("500")
 	m.ObserveDNS("cloudflare", "error", time.Second)
 	m.ObserveDashboardPublish("failed")
+	m.SetCertificateExpiries(map[string]float64{"example.com": 3600})
+	m.SetDashboardCertificateState("ok", 10)
+	m.SetDashboardDrift(1)
 	m.SetCertificateTotal("active", 10)
 	m.SetAgentLastSeen("edge-1", time.Unix(1700000000, 0))
 	m.ObserveHealth("not_ready")

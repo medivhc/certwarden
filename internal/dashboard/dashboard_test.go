@@ -315,3 +315,43 @@ func TestRefresherRecordsPublishResults(t *testing.T) {
 		t.Fatalf("metrics = %v", metrics.results)
 	}
 }
+
+func TestEvaluateStatePrecedenceAndThresholdClamp(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name       string
+		status     model.CertificateStatus
+		notAfter   time.Time
+		thresholds Thresholds
+		wantState  string
+		wantDays   int
+	}{
+		{"revoked wins even when expired", model.CertificateRevoked, now.Add(-time.Hour), Thresholds{}, StateRevoked, 0},
+		{"stored expired keeps state", model.CertificateExpired, now.Add(90 * 24 * time.Hour), Thresholds{}, StateExpired, 90},
+		{"active past notAfter is expired", model.CertificateActive, now, Thresholds{}, StateExpired, 0},
+		{"critical boundary is inclusive", model.CertificateActive, now.Add(7 * 24 * time.Hour), Thresholds{}, StateCritical, 7},
+		{"warning boundary is inclusive", model.CertificateActive, now.Add(30 * 24 * time.Hour), Thresholds{}, StateWarning, 30},
+		{"just beyond warning is ok", model.CertificateActive, now.Add(30*24*time.Hour + time.Second), Thresholds{}, StateOK, 31},
+		{"critical above warning is clamped", model.CertificateActive, now.Add(10 * 24 * time.Hour), Thresholds{Warning: 30 * 24 * time.Hour, Critical: 60 * 24 * time.Hour}, StateCritical, 10},
+		{"zero notAfter never classifies ok", model.CertificateActive, time.Time{}, Thresholds{}, StateCritical, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state, days := Evaluate(tc.status, tc.notAfter, now, tc.thresholds)
+			if state != tc.wantState || days != tc.wantDays {
+				t.Fatalf("Evaluate = %s/%d, want %s/%d", state, days, tc.wantState, tc.wantDays)
+			}
+		})
+	}
+}
+
+func TestThresholdsNormalizeDefaults(t *testing.T) {
+	got := Thresholds{}.Normalize()
+	if got.Warning != DefaultWarning || got.Critical != DefaultCritical {
+		t.Fatalf("empty normalize = %+v", got)
+	}
+	got = Thresholds{Warning: 24 * time.Hour, Critical: 48 * time.Hour}.Normalize()
+	if got.Critical != 24*time.Hour {
+		t.Fatalf("critical clamp = %+v, want critical=warning", got)
+	}
+}

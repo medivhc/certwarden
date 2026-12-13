@@ -2,7 +2,7 @@
 
 > 一页式 on-call 速查与可复现故障演练。命令以当前仓库 CLI 为准；部署细节见 [`DEPLOY.md`](DEPLOY.md)，发布包与升级回滚见 [`RELEASE.md`](RELEASE.md)，完整 flag 见 [`CLI.md`](CLI.md)，监控信号见 [`MONITORING.md`](MONITORING.md)。
 >
-> `serve` 已实现 agent 注册/分发 API 与本地 admin socket；配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker。生产入口相关章节仍带 **staging/接线后** 标记。`drill`、`alert-test`、`verify`、`restore-drill`、`make pebble-integration` 和本文的测试命令现在就可以离线或在本机执行。
+> `serve` 已实现 agent 注册/分发 API 与本地 admin socket；配置 `acme.cas` 后会注册 ACME 账户并运行订单/续期 worker。生产入口相关章节仍带 **staging/接线后** 标记。`drill`、`dashboard`、`alert-test`、`verify`、`restore-drill`、`make pebble-integration` 和本文的测试命令现在就可以离线或在本机执行；`dashboard` 与 `/metrics` 的对账见 §4.1，每周生命周期演练见 §3.1。
 
 ## 0. 先确认版本与状态
 
@@ -86,8 +86,8 @@ sudo warden-server check --warn-days 30 --critical-days 7
 
 建议频率：
 
-- 每日：备份 timer 成功、`check` 无 FAIL、`doctor` 无 FAIL、磁盘余量；
-- 每周：`verify`、`/metrics` 关键序列、续期失败/到期告警、活跃证书规模与扫描耗时（§7）；
+- 每日：备份 timer 成功、`check` 无 FAIL、`doctor` 无 FAIL、磁盘余量；看板 `generated_at` 在 2×refresh_interval 内，summary 与 `certwarden_dashboard_certificates_total` 抽检一致；
+- 每周：`verify`、`/metrics` 关键序列、续期失败/到期告警、活跃证书规模与扫描耗时（§7）；`certwarden-drill.timer` 最近一次报告 `"ok": true`（§3.1）；
 - 每季度：真实备份的 `restore-drill`、发布包升级/回滚演练、容量基准复测（§7）。
 
 ## 3. 备份与恢复演练
@@ -123,6 +123,31 @@ sudo chown -R certwarden:certwarden /var/lib/certwarden
 sudo systemctl start certwarden-server
 ```
 
+### 3.1 每周生命周期演练（`certwarden-drill.timer`）
+
+`install.sh install` 会安装 `certwarden-drill.service` / `certwarden-drill.timer`，默认每周日
+05:37 UTC 用已安装二进制跑一次离线 `issue → renew → backup → restore → verify`。它使用
+临时本地 CA 和隔离目录，**不读取生产数据目录、不访问公网 ACME/DNS**，与 §3 的
+`restore-drill`（验证真实生产备份）互补。
+
+```bash
+systemctl list-timers certwarden-drill.timer
+systemctl status certwarden-drill.service --no-pager
+journalctl -u certwarden-drill.service -n 100 --no-pager
+
+# 最近一次报告（失败时保留现场，不回滚已生成的报告）
+ls -1t /var/lib/certwarden-drill/reports/drill-*.json | head -1 | xargs -r jq '{ok,domain,steps}'
+# 手工补跑（与 timer 使用同一脚本和 env）
+sudo systemctl start certwarden-drill.service
+```
+
+- env 文件为 `/etc/certwarden/drill.env`（模板 `deploy/examples/drill.env.example`）；
+  `DRILL_ROOT`、`REPORT_DIR`、`RETENTION_RUNS`（默认 8）、`WARDEN_SERVER_BIN`、`DRILL_DOMAIN`。
+- 成功条件：退出码 0 且报告 `"ok": true`；失败保留运行目录并以非零退出，可接 systemd
+  `OnFailure=` 或监控最新报告的 mtime/`ok`。
+- 只证明本机二进制和代码路径可用；真实 ACME/DNS staging 验收仍按
+  [`DEPLOY.md` §7](DEPLOY.md) 单独执行。产物说明见 [`drill.md` §10](drill.md)。
+
 ## 4. 证书、续期与监控
 
 ```bash
@@ -147,7 +172,61 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 make alert-selftest
 ```
 
-`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。`serve` 每分钟从 SQLite 刷新 `certwarden_certificates_total{status}`，续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`；配置 `dashboard.enabled` 后由 serve 周期性发布看板，`certwarden_dashboard_publish_total{result}` 记录成功/失败。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。容量信号与阈值见 §7。
+`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。`serve` 按 `dashboard.refresh_interval` 从 SQLite 刷新 `certwarden_certificates_total{status}`、`certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total{state}` 和 `certwarden_dashboard_drift_total`；续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`。配置 `dashboard.enabled` 后由 serve 周期性发布看板，`certwarden_dashboard_publish_total{result}` 记录成功/失败。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。容量信号与阈值见 §7。
+
+### 4.1 到期看板与 telemetry 对账
+
+看板 `status.json` 与 `/metrics` 必须讲同一件事：两者都使用 `dashboard.Evaluate` 和同一组
+`dashboard.thresholds`（默认 30d/7d），并在同一 `dashboard.refresh_interval` 内刷新。
+页面状态优先级为 `revoked > expired > critical > warning > ok`；`days_left` 向上取整，
+过期归零；已吊销证书不进入 `/metrics` 的到期序列。
+
+```bash
+DASHBOARD_DIR=${DASHBOARD_DIR:-/var/lib/certwarden/dashboard}
+
+# 页面 summary
+jq '.summary' "$DASHBOARD_DIR/status.json"
+
+# telemetry 同一时刻的派生状态与漂移
+curl -fsS http://127.0.0.1:8443/metrics \
+  | grep -E 'certwarden_dashboard_(certificates|drift)_total'
+
+# 逐证书：页面 days_left vs 指标秒数/86400（注意 day 向上取整）
+jq -r '.certificates[] | "\(.primary_domain)\t\(.state)\t\(.days_left)"' \
+  "$DASHBOARD_DIR/status.json"
+curl -fsS http://127.0.0.1:8443/metrics \
+  | awk '/^certwarden_certificate_expiry_seconds/ {
+      d=$0; sub(/^.*domain="/,"",d); sub(/".*$/,"",d);
+      printf "%s\t%.1f\n", d, $NF/86400
+    }'
+```
+
+判读：
+
+- `sum by (state) (certwarden_dashboard_certificates_total)` 应等于页面 summary 的
+  ok/warning/critical/expired/revoked；注意两次采集可能跨一个 refresh 周期。
+- 页面 `days_left = ceil(expiry_seconds/86400)`；小于 1 天的差异来自取整，不是漂移。
+- 已吊销证书只出现在页面的 revoked 计数中，不应出现在 `certwarden_certificate_expiry_seconds`。
+- 页面 `summary.drift` 应等于 `certwarden_dashboard_drift_total`；逐 agent 明细看
+  `certificates[].agents[].drift`。
+- 多 SAN 证书的到期序列只覆盖主域名，其余域名以页面 `names` 为准。
+- 持续不一致时先确认 `dashboard.enabled`、`dashboard.thresholds` 与两次采集时间；
+  代码路径由 `internal/inventory` 的对账测试锁定。
+
+发布面排查：
+
+```bash
+# 立即重建并返回本次 Snapshot
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/dashboard/publish | jq '.summary'
+
+journalctl -u certwarden-server -n 100 --no-pager | grep -i dashboard
+```
+
+`certwarden_dashboard_publish_total{result="error"}` 增长或 `status.json` 的 `generated_at`
+超过 2×`refresh_interval` 时，检查发布目录权限/磁盘、`nexus-page-dir` 的 `anchor` 与
+`commit_command` 超时；发布失败不影响发证。页面包含域名和 agent 名称（不含私钥），
+发布目录按 [`DEPLOY.md` §6.3](DEPLOY.md) 限制访问权限。
 
 ## 5. 故障速查
 
@@ -162,6 +241,9 @@ make alert-selftest
 | 时钟偏移 | `badNonce`、`JWS`、证书 NotBefore/NotAfter、`timedatectl` | 恢复 NTP，重试续期；见 §6.3 |
 | 续期风暴/CA 429 | `CertwardenRenewalFailureRepeated`、429、到期队列 | 停止手工重排，检查 jitter/backoff/限流；见 §6.4 |
 | agent 失联 | agent 日志、token、网络 | 节点出站 HTTPS、token 轮换、`/readyz` |
+| 看板未更新/发布失败 | `certwarden_dashboard_publish_total{result="error"}`、`status.json` mtime、serve 日志 | 检查发布目录权限/磁盘、`nexus-page-dir` anchor 与 `commit_command` 超时；见 §4.1 |
+| 看板与 `/metrics` 计数不一致 | 页面 `summary`、`certwarden_dashboard_certificates_total`、`certwarden_dashboard_drift_total` | 先跨一个 refresh_interval 复核；持续不一致时核对 `dashboard.thresholds` 与采集时间；见 §4.1 |
+| 到期指标缺失 | `certwarden_certificate_expiry_seconds` 序列、`dashboard.enabled` | 确认 serve 正常、证书非 revoked；多 SAN 只暴露主域名 |
 | 证书规模接近上限/扫描变慢 | `certwarden_certificates_total`、`certwarden_scheduler_tick_seconds` | 按 §7 复测扫描/磁盘；达到 100k 前分片 |
 | `doctor` FAIL | `[FAIL]` 行 | 逐项修复权限、配置、备份时效或磁盘 |
 | 收到到期/续期/服务告警 | 告警类型、severity/tier、证书或 `renewal_id` | 按 §5.1 决策树 ack/silence/升级/恢复 |
