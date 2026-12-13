@@ -10,6 +10,15 @@
 
 ### Added
 
+- 告警生命周期 API 基准复跑（p50-bench-iter）：在 `origin/main` @ `a405527` 上按
+  P33/P36/P38 同口径复跑 `BenchmarkAlertLifecycleSQLite`（50/500 并发 ×
+  create/ack/silence/resolve，`-count=5`，另对 500 并发 create/ack 做 7 轮定向复跑），
+  记录 p50/p95/吞吐中位数并与 P38 对比。被测基准文件与 P33/P36/P38 逐字节一致；
+  500 并发 create/silence/resolve 在 ±4% 内，ack 的 5 轮中位偏高被 7 轮复跑证伪，
+  尾部停顿仍来自共享盘 I/O 争用。数据与判读记入
+  [`docs/benchmarks.md`](docs/benchmarks.md)，验收记录见
+  [`docs/acceptance/p50-bench-iter.md`](docs/acceptance/p50-bench-iter.md)。本项不改
+  生产行为。
 - telemetry 接线契约与看板告警修正（p50-telemetry-wiring）：新增
   `deploy/tests/p50_telemetry_impl_contract_test.go`，把 catalog 的 `Wired` 标记变成可执行
   契约——每个标记为“生产”的 family 必须在 `internal/`/`cmd/` 的非测试代码里存在真实调用点，
