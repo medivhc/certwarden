@@ -44,6 +44,9 @@ func validateIssued(certPEM, chainPEM, privateKeyPEM []byte, requested []string,
 	if err != nil {
 		return nil, err
 	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, invalidCert(err)
+	}
 	privateKey, err := parsePrivateKey(privateKeyPEM)
 	if err != nil {
 		return nil, err

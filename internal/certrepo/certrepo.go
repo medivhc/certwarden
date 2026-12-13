@@ -14,7 +14,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -585,9 +584,15 @@ func validateKeyType(keyType protocol.KeyType, leaf *x509.Certificate) error {
 }
 
 func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x509.Certificate, []byte, error) {
+	if result == nil {
+		return nil, nil, errors.New("certrepo: issue result is required")
+	}
 	leaf, err := parseLeaf(result.CertPEM)
 	if err != nil {
 		return nil, nil, err
+	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	key, err := parsePrivateKey(result.PrivateKeyPEM)
 	if err != nil {
@@ -605,53 +610,62 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
 		return nil, nil, fmt.Errorf("certrepo: certificate not valid before %s", leaf.NotBefore.UTC())
 	}
-	if !allowsServerAuth(leaf.ExtKeyUsage) {
-		return nil, nil, fmt.Errorf("certrepo: certificate extended key usage %v does not allow server auth", leaf.ExtKeyUsage)
-	}
-	chainPEM := result.ChainPEM
-	if len(chainPEM) > 0 {
-		chainCerts, err := parseChain(chainPEM)
+	var chainCerts []*x509.Certificate
+	if len(result.ChainPEM) > 0 {
+		chainCerts, err = parseChain(result.ChainPEM)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := leaf.CheckSignatureFrom(chainCerts[0]); err != nil {
-			return nil, nil, fmt.Errorf("certrepo: leaf is not signed by chain issuer: %w", err)
+		if err := validateChain(leaf, chainCerts); err != nil {
+			return nil, nil, err
 		}
 	}
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
-		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
-	} else if err := matchFullchainLeaf(fullchain, leaf); err != nil {
-		return nil, nil, err
+		fullchain = append(append([]byte(nil), result.CertPEM...), result.ChainPEM...)
+	} else {
+		fcCerts, err := parseChain(fullchain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
+		}
+		if !bytes.Equal(fcCerts[0].Raw, leaf.Raw) {
+			return nil, nil, errors.New("certrepo: fullchain does not start with the issued leaf")
+		}
+		if len(fcCerts) != len(chainCerts)+1 {
+			return nil, nil, fmt.Errorf("certrepo: fullchain has %d certificates, want %d", len(fcCerts), len(chainCerts)+1)
+		}
+		for i, cert := range chainCerts {
+			if !bytes.Equal(fcCerts[i+1].Raw, cert.Raw) {
+				return nil, nil, fmt.Errorf("certrepo: fullchain certificate %d does not match chain", i+1)
+			}
+		}
 	}
 	return leaf, fullchain, nil
 }
 
-// allowsServerAuth reports whether the certificate may be used for TLS server
-// authentication. An absent EKU extension means "any usage" per RFC 5280.
-func allowsServerAuth(usages []x509.ExtKeyUsage) bool {
-	if len(usages) == 0 {
-		return true
+// validateChain rejects duplicated certificates, a chain that repeats the leaf,
+// and a chain whose order does not run leaf -> issuer -> ... -> root.
+func validateChain(leaf *x509.Certificate, chain []*x509.Certificate) error {
+	if len(chain) == 0 {
+		return errors.New("certrepo: chain contains no certificates")
 	}
-	for _, usage := range usages {
-		if usage == x509.ExtKeyUsageServerAuth {
-			return true
+	seen := make(map[string]struct{}, len(chain))
+	for i, cert := range chain {
+		if bytes.Equal(cert.Raw, leaf.Raw) {
+			return errors.New("certrepo: chain contains the leaf certificate")
 		}
+		if _, dup := seen[string(cert.Raw)]; dup {
+			return fmt.Errorf("certrepo: chain contains duplicate certificate %d", i)
+		}
+		seen[string(cert.Raw)] = struct{}{}
 	}
-	return false
-}
-
-// matchFullchainLeaf rejects a caller-supplied fullchain whose first block is
-// not the certificate being stored. Without this check a mixed-up bundle could
-// be persisted and later served to agents while the leaf's metadata and
-// fingerprint describe a different certificate.
-func matchFullchainLeaf(fullchainPEM []byte, leaf *x509.Certificate) error {
-	block, _ := pem.Decode(fullchainPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return errors.New("certrepo: fullchain does not start with a certificate")
+	if err := leaf.CheckSignatureFrom(chain[0]); err != nil {
+		return fmt.Errorf("certrepo: leaf is not signed by chain issuer: %w", err)
 	}
-	if !bytes.Equal(block.Bytes, leaf.Raw) {
-		return errors.New("certrepo: fullchain leaf does not match issued certificate")
+	for i := 0; i+1 < len(chain); i++ {
+		if err := chain[i].CheckSignatureFrom(chain[i+1]); err != nil {
+			return fmt.Errorf("certrepo: chain order invalid between certificates %d and %d: %w", i, i+1, err)
+		}
 	}
 	return nil
 }

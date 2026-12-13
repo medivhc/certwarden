@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 
@@ -25,6 +26,9 @@ const (
 	maxNameLength = 253
 	// maxLabelLength is the per-label limit (RFC 1035).
 	maxLabelLength = 63
+	// maxChainCertificates bounds the number of certificates accepted in one
+	// PEM chain. Real-world chains rarely exceed four certificates.
+	maxChainCertificates = 10
 )
 
 // ErrInvalid marks malformed DNS names or certificate material. Callers can
@@ -159,38 +163,28 @@ func ContainsName(names []string, want string) bool {
 	return false
 }
 
-// ParseLeaf decodes the first PEM block and parses it as an X.509 certificate.
+// ParseLeaf decodes exactly one PEM certificate block and parses it as an
+// X.509 certificate. Data before or after the block, additional blocks, and
+// non-certificate blocks are rejected so the bytes validated here are the same
+// bytes that get persisted as cert.pem.
 func ParseLeaf(certPEM []byte) (*x509.Certificate, error) {
-	block, _ := pem.Decode(certPEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return nil, invalidf("leaf is not a PEM certificate")
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
+	certs, err := decodeCertificatesPEM(certPEM)
 	if err != nil {
 		return nil, invalidf("parse leaf: %v", err)
 	}
-	return leaf, nil
+	if len(certs) != 1 {
+		return nil, invalidf("leaf must contain exactly one certificate, got %d", len(certs))
+	}
+	return certs[0], nil
 }
 
-// ParseChain decodes every CERTIFICATE block in chainPEM, ignoring other PEM
-// block types.
+// ParseChain decodes every CERTIFICATE block in chainPEM. Data outside PEM
+// blocks, non-certificate blocks, and chains longer than maxChainCertificates
+// are rejected.
 func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
-	var certs []*x509.Certificate
-	rest := chainPEM
-	for {
-		block, remaining := pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		rest = remaining
-		if block.Type != "CERTIFICATE" {
-			continue
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, invalidf("parse chain: %v", err)
-		}
-		certs = append(certs, cert)
+	certs, err := decodeCertificatesPEM(chainPEM)
+	if err != nil {
+		return nil, invalidf("parse chain: %v", err)
 	}
 	if len(certs) == 0 {
 		return nil, invalidf("chain contains no certificates")
@@ -198,12 +192,57 @@ func ParseChain(chainPEM []byte) ([]*x509.Certificate, error) {
 	return certs, nil
 }
 
+// decodeCertificatesPEM walks a PEM document strictly: every byte outside a
+// block must be whitespace, every block must be a CERTIFICATE, and the block
+// count is bounded.
+func decodeCertificatesPEM(data []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	rest := data
+	for {
+		trimmed := bytes.TrimLeft(rest, " \t\r\n")
+		if len(trimmed) == 0 {
+			return certs, nil
+		}
+		if !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
+			return nil, errors.New("unexpected data outside a PEM block")
+		}
+		block, remaining := pem.Decode(trimmed)
+		if block == nil {
+			return nil, errors.New("malformed PEM block")
+		}
+		rest = remaining
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("unexpected PEM block %q", block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		certs = append(certs, cert)
+		if len(certs) > maxChainCertificates {
+			return nil, fmt.Errorf("more than %d certificates", maxChainCertificates)
+		}
+	}
+}
+
 // ParsePrivateKey decodes a PEM-encoded PKCS#8, SEC1 EC, or PKCS#1 RSA private
-// key.
+// key. Only a single recognised private-key block is accepted.
 func ParsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
-	block, _ := pem.Decode(privateKeyPEM)
+	trimmed := bytes.TrimLeft(privateKeyPEM, " \t\r\n")
+	if len(trimmed) == 0 || !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
+		return nil, invalidf("private key is not PEM")
+	}
+	block, rest := pem.Decode(trimmed)
 	if block == nil {
 		return nil, invalidf("private key is not PEM")
+	}
+	if len(bytes.TrimSpace(rest)) != 0 {
+		return nil, invalidf("private key PEM contains trailing data")
+	}
+	switch block.Type {
+	case "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY":
+	default:
+		return nil, invalidf("unsupported private key PEM block %q", block.Type)
 	}
 	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
 		return key, nil
@@ -215,6 +254,44 @@ func ParsePrivateKey(privateKeyPEM []byte) (crypto.PrivateKey, error) {
 		return key, nil
 	}
 	return nil, invalidf("unsupported private key encoding")
+}
+
+// ValidateLeafProfile rejects certificate profiles that must never be stored
+// or served as a TLS end-entity certificate: CA certificates, signing-capable
+// keys, missing digitalSignature usage, non-serverAuth EKU, and non-DNS SANs.
+// The checks are deliberately independent of chain verification so they also
+// apply when the issuer returns no chain.
+func ValidateLeafProfile(leaf *x509.Certificate) error {
+	if leaf == nil {
+		return invalidf("certificate is nil")
+	}
+	if leaf.IsCA {
+		return invalidf("certificate is a CA certificate, not an end-entity leaf")
+	}
+	if leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
+		return invalidf("leaf certificate has keyCertSign usage")
+	}
+	if leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return invalidf("leaf certificate lacks digitalSignature key usage")
+	}
+	if len(leaf.UnknownExtKeyUsage) > 0 {
+		return invalidf("leaf certificate has unknown extended key usage")
+	}
+	if len(leaf.ExtKeyUsage) > 0 {
+		serverAuth := false
+		for _, usage := range leaf.ExtKeyUsage {
+			if usage == x509.ExtKeyUsageServerAuth || usage == x509.ExtKeyUsageAny {
+				serverAuth = true
+			}
+		}
+		if !serverAuth {
+			return invalidf("leaf certificate lacks serverAuth extended key usage")
+		}
+	}
+	if len(leaf.IPAddresses) > 0 || len(leaf.EmailAddresses) > 0 || len(leaf.URIs) > 0 {
+		return invalidf("leaf certificate contains SANs other than DNS names")
+	}
+	return nil
 }
 
 // MatchPrivateKey verifies that privateKey is a crypto.Signer whose public
@@ -263,7 +340,9 @@ func MatchNames(leaf *x509.Certificate, requested []string, opts MatchOptions) e
 	}
 	sort.Strings(want)
 	sort.Strings(got)
-	if strings.Join(want, "\x00") != strings.Join(got, "\x00") {
+	// Compare element-wise instead of joining with a separator: a NUL byte
+	// inside a SAN must not let two different name sets collide.
+	if !slices.Equal(want, got) {
 		return invalidf("SAN mismatch: requested %v, got %v", want, got)
 	}
 	return nil
