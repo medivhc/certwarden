@@ -47,6 +47,8 @@ make prometheus-verify    # 指标/规则契约测试 + promtool 语法校验（
 make clean-install-smoke  # 发布包在 env -i 干净环境中的安装冒烟
 make post-install-acceptance # 安装后验收：签发 -> 续期 -> 备份 -> 恢复 -> 校验 + 报告
 make rotation-drill       # 并发证书轮换演练（workers x renewals）+ JSON/Markdown 报告
+make ops-drill            # 告警链路 + 轮换风暴 + 基准 smoke 一键演练
+scripts/ops-drill-walkthrough.sh # 可重复的 ops drill 桌面走查 + 执行记录
 make monitoring-integration # Prometheus/Alertmanager 配置契约 + 真实告警投递
 make verify-deployment    # 部署一键验证：安装 -> serve -> 指标 -> agent -> 告警
 make ga-acceptance        # GA 门禁：lint + security + alert-lifecycle-e2e + docs + rotation + monitoring + deployment

@@ -10,6 +10,13 @@
 
 ### Added
 
+- ops drill 桌面走查脚本化（p30）：新增 `scripts/ops-drill-walkthrough.sh`（`make
+  ops-drill-walkthrough`），把 RUNBOOK §6.7 原先人工复跑的 quick、`--skip-bench`、
+  bench-only 与失败路径固定成可重复矩阵，校验 `ops-drill.json` 的 `ok`/`skipped`/失败
+  保留语义、文档与 `--help` 入口；执行记录写入
+  [`docs/acceptance/p30-ops-drill-walkthrough.md`](docs/acceptance/p30-ops-drill-walkthrough.md)。
+  RUNBOOK 同时补充 bench-smoke 只接受 200/16、500/32、500/64、1000/64 组合，其他组合
+  会以 `produced no metrics` 失败而不是数据面回归。
 - 告警生命周期场景矩阵与 on-call 决策树（p38）：`make alert-lifecycle-e2e` 在原有基线链路外新增
   4 个独立场景（ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），每个场景都使用
   真实 SQLite、模板渲染与 HTTP webhook；on-call 升级决策树落地为

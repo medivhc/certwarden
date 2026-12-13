@@ -778,7 +778,17 @@ make ops-drill OPS_DRILL_PROFILE=full
 # 只跑其中一段、保留/指定报告目录、机器可读输出
 deploy/ops-drill.sh --skip-bench --report-dir /tmp/cw-ops
 deploy/ops-drill.sh --skip-alert --skip-rotation --json
+
+# 桌面走查矩阵：quick / --skip-bench / bench-only / 失败路径 + 文档契约，
+# 结果写入 docs/acceptance/p30-ops-drill-walkthrough.md
+scripts/ops-drill-walkthrough.sh
 ```
+
+`scripts/ops-drill-walkthrough.sh` 把本节原先需要人工复跑的检查固定成可重复脚本：
+默认使用缩小参数（2 worker、1 轮、200 张/16 worker bench smoke）验证报告语义、
+`--skip-*` 的 `skipped` 状态、成功/失败现场的保留规则，并校验 §6.5–§6.7、
+`drill.md`、`deploy/README.md`、Makefile 与 `--help` 的入口是否仍一致。
+它不替代 `make ops-drill` 的正式 quick/full 演练，也不用于容量结论。
 
 `deploy/ops-drill.sh` 只使用隔离临时目录和本地 CA，不需要 root、systemd、DNS、公网
 ACME 或网络访问；不会读写生产数据目录。默认三个步骤：
@@ -798,7 +808,10 @@ ACME 或网络访问；不会读写生产数据目录。默认三个步骤：
 
 > `--workers`/`--renewals`/`--ca-pool`/`--fail-ca-round` 只作用于 rotation-storm；
 > `--bench-certs`/`--bench-workers` 只作用于 bench-smoke。alert-chain 固定使用 3 CA、
-> 2 轮、第 2 轮主 CA 故障，便于跨环境对比失败/成功证据。
+> 2 轮、第 2 轮主 CA 故障，便于跨环境对比失败/成功证据。bench-smoke 的
+> `--bench-certs/--bench-workers` 必须匹配 `BenchmarkRotationStorm` 的四个子用例
+> （200/16、500/32、500/64、1000/64）；其他组合会以 `produced no metrics` 失败，
+> 这不是数据面回归。
 
 产物默认写入 `dist/ops-drill-<UTC>/`：
 
