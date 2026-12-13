@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-alerts bench-issue bench-multica bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -123,6 +123,11 @@ BENCH_MULTICA_COUNT ?= 3
 # (50 or 500 workers × 10 operations), so 1x is intentional.
 BENCH_ALERT_TIME ?= 1x
 BENCH_ALERT_COUNT ?= 3
+# Alert expiry reconciliation (scheduler tick): one pass per iteration over
+# 100/500/1000 firing certificates. steady is read-only; kept/left write two
+# or three rows per certificate. Seeding is excluded from the timer.
+BENCH_RECONCILE_TIME ?= 1x
+BENCH_RECONCILE_COUNT ?= 3
 
 bench:
 	$(GO) test ./internal/store    -run '^$$' -bench . -benchtime=$(BENCH_STORE_TIME) -count=$(BENCH_COUNT)
@@ -161,6 +166,13 @@ bench-multica:
 # backed by the production SQLite StateStore. Reports p50/p95 per operation.
 bench-alerts:
 	$(GO) test ./internal/store -run '^$$' -bench 'BenchmarkAlertLifecycleSQLite' -benchtime=$(BENCH_ALERT_TIME) -count=$(BENCH_ALERT_COUNT)
+
+# Alert expiry reconciliation at 100/500/1000 firing certificates. steady is a
+# read-only tick; kept (tier moved to 7d) resolves two rows per certificate and
+# left (certificate out of the window, recovery) resolves three. kept/left are
+# SQLite-write bound, so compare medians on an idle machine.
+bench-reconcile:
+	$(GO) test ./internal/store -run '^$$' -bench 'BenchmarkAlertReconcileExpiry' -benchtime=$(BENCH_RECONCILE_TIME) -count=$(BENCH_RECONCILE_COUNT)
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.

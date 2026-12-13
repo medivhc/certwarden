@@ -10,6 +10,11 @@
 
 ### Added
 
+- 到期告警对账基准（p39）：新增 `BenchmarkAlertReconcileExpiry` 与 `make bench-reconcile`，
+  在真实 SQLite 上覆盖 `steady`（只读 tick）、`kept`（跨档补账，2 写/证书）和 `left`
+  （离场恢复，3 写/证书）的 100/500/1000 张证书对账。结论：只读对账约 10 µs/证书，
+  写路径每次约 0.4–0.5 ms（共享盘，`fsync` 中位 7.5 ms），1,000 张补账约 1.0–1.5 s；
+  tmpfs 对照把单写成本压到约 65 µs。记录见 [`docs/benchmarks.md`](docs/benchmarks.md)。
 - 告警生命周期场景矩阵与 on-call 决策树（p38）：`make alert-lifecycle-e2e` 在原有基线链路外新增
   4 个独立场景（ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），每个场景都使用
   真实 SQLite、模板渲染与 HTTP webhook；on-call 升级决策树落地为
