@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -120,6 +121,30 @@ func TestAdminAuditQueryAndValidation(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%s status = %d, want 400 body=%s", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestAdminAuditEmptyResultReturnsArray(t *testing.T) {
+	st := openAdminTestStore(t)
+	a := NewAdminAPI(st)
+
+	rec := httptest.NewRecorder()
+	a.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/admin/audit", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("audit status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"entries":null`) {
+		t.Fatalf("empty audit response emitted null entries: %s", rec.Body.String())
+	}
+	var resp struct {
+		Entries []*model.AuditEntry `json:"entries"`
+		Count   int                 `json:"count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode audit response: %v\n%s", err, rec.Body.String())
+	}
+	if resp.Count != 0 || resp.Entries == nil || len(resp.Entries) != 0 {
+		t.Fatalf("empty audit response = %+v, want count=0 entries=[]", resp)
 	}
 }
 

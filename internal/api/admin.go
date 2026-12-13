@@ -188,6 +188,11 @@ func (a *AdminAPI) ListAudit(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
+	if entries == nil {
+		// AuditList.entries is an array in docs/openapi.yaml; a nil slice would
+		// serialize as null and break clients that expect a stable JSON shape.
+		entries = []*model.AuditEntry{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "count": len(entries)})
 }
 

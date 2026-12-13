@@ -80,6 +80,11 @@ func runAuditUI(ui *cliui.UI, args []string) error {
 	if err != nil {
 		return withHint(err, "the database may be from an older schema; run migrate to upgrade it")
 	}
+	if entries == nil {
+		// Keep the JSON/OpenAPI `entries` contract as an array even when the
+		// store returns no rows.
+		entries = []*model.AuditEntry{}
+	}
 	if *jsonOut {
 		return writeJSON(ui.Out, auditReport{
 			Database: path,

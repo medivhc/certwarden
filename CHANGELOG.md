@@ -177,6 +177,9 @@
 
 ### Fixed
 
+- 修复 `audit --json` 与 `GET /v1/admin/audit` 在无匹配记录时把 `entries` 返回为
+  `null` 的问题，现返回 `[]`，与 OpenAPI `AuditList.entries` 数组契约一致；新增空结果
+  回归测试和[管理员审计产品验收报告](docs/ACCEPTANCE-AUDIT.md)。
 - P32 发布迭代收敛 OpenAPI 响应契约：`POST /v1/admin/orders`、`/orders/{id}/continue` 和
   `/certificates/{id}/renew` 的 handler 把所有服务错误映射为 `400`/`409`，不会经过
   `writeServiceError`，因此删除文档和 `TestOpenAPIResponseContract` 中不可达的 `500`，
