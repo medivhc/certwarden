@@ -154,3 +154,70 @@ func TestAdminRenewCertificate(t *testing.T) {
 		t.Fatalf("schedule = %+v", manager)
 	}
 }
+
+type fakeEnrollIssuer struct{}
+
+func (fakeEnrollIssuer) NewOpaqueToken(_, _, _ string, _ time.Duration) (string, []byte, error) {
+	return "enroll-token", []byte("enroll-hash"), nil
+}
+
+// TestAdminResponsesUseEmptyArraysForMissingGrants guards the OpenAPI array
+// contract: agents with no grants must serialize `grants: []`, never null.
+func TestAdminResponsesUseEmptyArraysForMissingGrants(t *testing.T) {
+	st := openAdminTestStore(t)
+	seedAdminAgent(t, st)
+	a := NewAdminAPI(st)
+	a.SetTokens(fakeEnrollIssuer{}, time.Hour)
+
+	rec := httptest.NewRecorder()
+	a.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/admin/agents", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list agents status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Agents []struct {
+			Grants []string `json:"grants"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode agents: %v\n%s", err, rec.Body.String())
+	}
+	if len(list.Agents) == 0 {
+		t.Fatal("list agents returned no agents")
+	}
+	for _, agent := range list.Agents {
+		if agent.Grants == nil {
+			t.Fatalf("agent grants serialized as null: %s", rec.Body.String())
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	a.Routes().ServeHTTP(rec, adminRequest(http.MethodPost, "/v1/admin/agents", `{"name":"no-grants"}`))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create agent status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Grants []string `json:"grants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created agent: %v\n%s", err, rec.Body.String())
+	}
+	if created.Grants == nil {
+		t.Fatalf("created agent grants serialized as null: %s", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	a.Routes().ServeHTTP(rec, adminRequest(http.MethodPost, "/v1/admin/agents/agt_audit/grants", `{"grants":[]}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear grants status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var cleared struct {
+		Grants []string `json:"grants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cleared); err != nil {
+		t.Fatalf("decode cleared grants: %v\n%s", err, rec.Body.String())
+	}
+	if cleared.Grants == nil {
+		t.Fatalf("cleared grants serialized as null: %s", rec.Body.String())
+	}
+}

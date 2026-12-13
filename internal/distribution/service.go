@@ -362,7 +362,7 @@ func certificateMeta(cert *model.Certificate, names []string) protocol.Certifica
 	return protocol.CertificateMeta{
 		ID:                cert.ID,
 		PrimaryDomain:     cert.PrimaryDomain,
-		Names:             append([]string(nil), names...),
+		Names:             append([]string{}, names...),
 		Issuer:            cert.Issuer,
 		NotBefore:         cert.NotBefore.UTC(),
 		NotAfter:          cert.NotAfter.UTC(),

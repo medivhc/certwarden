@@ -97,13 +97,13 @@ paths:
           description: Inclusive lower bound (RFC3339 or YYYY-MM-DD).
           schema:
             type: string
-            format: date-time
+            examples: ["2026-12-13T00:00:00Z", "2026-12-13"]
         - name: until
           in: query
           description: Exclusive upper bound (RFC3339 or YYYY-MM-DD).
           schema:
             type: string
-            format: date-time
+            examples: ["2026-12-13T00:00:00Z", "2026-12-13"]
         - name: actor
           in: query
           schema: { type: string }
@@ -370,6 +370,7 @@ paths:
       summary: List certificates granted to the authenticated agent.
       security:
         - agentBearer: []
+          agentHeader: []
       parameters:
         - name: domain
           in: query
@@ -397,6 +398,7 @@ paths:
       summary: Fetch metadata for one authorized certificate.
       security:
         - agentBearer: []
+          agentHeader: []
       parameters:
         - $ref: "#/components/parameters/CertID"
       responses:
@@ -423,6 +425,7 @@ paths:
       summary: Fetch the certificate bundle, optionally conditioned on ETag.
       security:
         - agentBearer: []
+          agentHeader: []
       parameters:
         - $ref: "#/components/parameters/CertID"
         - name: If-None-Match
@@ -462,6 +465,7 @@ paths:
       summary: Record an install/reload result for a certificate version.
       security:
         - agentBearer: []
+          agentHeader: []
       requestBody:
         required: true
         content:
@@ -492,6 +496,7 @@ paths:
       summary: Request an early renewal for an authorized certificate.
       security:
         - agentBearer: []
+          agentHeader: []
       parameters:
         - $ref: "#/components/parameters/CertID"
       requestBody:
@@ -572,7 +577,12 @@ components:
       type: http
       scheme: bearer
       bearerFormat: opaque
-      description: Access token returned by enroll/refresh; send `X-CW-Agent` with the agent id.
+      description: Access token returned by enroll/refresh.
+    agentHeader:
+      type: apiKey
+      in: header
+      name: X-CW-Agent
+      description: Agent id matching the access token subject; required on every agent-authenticated endpoint.
   parameters:
     AdminID:
       name: id
@@ -901,7 +911,9 @@ components:
         version: { type: integer }
         fingerprint_sha256: { type: string }
         installed_at: { type: string, format: date-time }
-        reload_status: { type: string }
+        reload_status:
+          type: string
+          enum: [ok, failed, skipped, pending]
         reload_error: { type: string }
     RenewRequest:
       type: object

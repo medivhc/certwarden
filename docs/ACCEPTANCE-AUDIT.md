@@ -129,8 +129,9 @@ $ warden-server audit --data-dir <empty> --since all --json
   真正的身份边界是 Unix socket ACL。
 - **R5 发射测试缺口**：`agent.create`、`order.continue`、`order.cancel`、
   `certificate.revoke` 已由源码检查确认走统一 `a.audit`，但尚无专项发射测试。
-- **R6 时间格式描述**：CLI 还接受 `YYYY-MM-DD`，OpenAPI 仅声明 `date-time`；
-  属于宽松输入，不影响现有客户端。
+- **R6（p37 已修复）时间格式描述**：CLI 还接受 `YYYY-MM-DD`，原 OpenAPI 仅声明
+  `date-time`；p37 已去掉该 `format` 并在参数描述/示例中明确两种格式，见
+  [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。
 
 ## 8. 复现命令
 

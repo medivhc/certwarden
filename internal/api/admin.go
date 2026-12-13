@@ -143,7 +143,7 @@ func (a *AdminAPI) ListAgents(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:           agent.CreatedAt.UTC(),
 			LastSeenAt:          agent.LastSeenAt,
 			EncryptionPublicKey: agent.EncryptionPublicKey,
-			Grants:              grants,
+			Grants:              nonNilStrings(grants),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
@@ -323,7 +323,7 @@ func (a *AdminAPI) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		Name:            agent.Name,
 		EnrollToken:     plain,
 		EnrollExpiresAt: expires,
-		Grants:          grants,
+		Grants:          nonNilStrings(grants),
 	})
 }
 
@@ -353,7 +353,7 @@ func (a *AdminAPI) ReplaceGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "agent.grants", agentID, map[string]any{"grants": grants})
-	writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "grants": grants})
+	writeJSON(w, http.StatusOK, map[string]any{"agent_id": agentID, "grants": nonNilStrings(grants)})
 }
 
 // RevokeAgent implements POST /v1/admin/agents/{id}/revoke.
@@ -454,7 +454,7 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"order_id":       order.ID,
 		"status":         order.Status,
-		"names":          order.Domains,
+		"names":          nonNilStrings(order.Domains),
 		"challenge_type": order.ChallengeType,
 		"trigger":        order.Trigger,
 	})
@@ -594,6 +594,16 @@ func cleanPatterns(patterns []string) []string {
 		out = append(out, pattern)
 	}
 	return out
+}
+
+// nonNilStrings keeps OpenAPI array fields serialized as [] instead of null when
+// the backing store has no rows. Strict clients deserialize the contract's
+// `type: array` fields without accepting null.
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
 }
 
 func adminID(prefix string) string {

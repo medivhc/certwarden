@@ -417,7 +417,8 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
   升级前先备份；回滚二进制不会回退 schema，若需回到旧版本必须按第 6.2 节恢复升级前备份。
 - **告警生命周期**：确认、静默和 resolved 记录都在 SQLite 中，`serve` 与 `warden-server alerts`
   共享同一份状态；升级不会丢失值班确认或静默窗口。发布验收必须包含
-  `make alert-lifecycle-e2e` 与 `docs/acceptance/p33-ga-rc.md` 记录。
+  `make alert-lifecycle-e2e` 与 `docs/acceptance/p33-ga-rc.md` 记录；最终 GA 回归与 OpenAPI
+  契约修正见 `docs/acceptance/p37-ga-polish.md`。
 - **master key**：不在发布包和备份包内，必须离线双份保管；丢失后所有私钥不可用。
 - **代理/镜像**：交叉编译使用 `CGO_ENABLED=0`，不依赖目标机 libc；`modernc.org/sqlite` 为纯 Go 实现。
 - **制品签名**：当前产物提供 SHA-256 校验；对外发布时建议在制品库层再加签名（cosign/minisign）并保留 `MANIFEST.json`。
@@ -433,7 +434,8 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `make lint` 与 `make security-scan` 通过（staticcheck、gosec、govulncheck 零告警）；
 - [ ] `make alert-scenarios`、`make alert-selftest` 通过；
 - [ ] `make alert-lifecycle-e2e` 与 `make docs-consistency` 通过，验收记录写入
-      [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md)；
+      [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md) 与
+      [`docs/acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；
 - [ ] `make install-test`、`make product-drill`、`make recovery-drill`、`make rotation-drill` 通过；
 - [ ] `make monitoring-integration`、`make verify-deployment`、`make ga-acceptance` 通过；
 - [ ] `make p8-acceptance`、`make e2e-acceptance`、`make post-install-acceptance` 通过；
