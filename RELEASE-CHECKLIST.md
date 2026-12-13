@@ -305,6 +305,9 @@ restore: ______________________________
 - [ ] `docs/acceptance/p50-telemetry-wiring.md`：catalog `Wired` 标记与生产调用点契约、
       看板发布结果值域修正已记录，`go test ./deploy/tests ./deploy/prometheus` 通过，并与
       本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p51-release-iter.md`：p50 遥测接线的发布回归（build/vet/test 全绿、
+      看板发布 `ok`/`error` 枚举与规则/文档一致）已记录，p48-next 至 p50 的 CHANGELOG
+      条目齐全，并与本清单一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

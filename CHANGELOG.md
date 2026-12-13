@@ -19,15 +19,11 @@
   [`docs/benchmarks.md`](docs/benchmarks.md)，验收记录见
   [`docs/acceptance/p50-bench-iter.md`](docs/acceptance/p50-bench-iter.md)。本项不改
   生产行为。
-- telemetry 接线契约与看板告警修正（p50-telemetry-wiring）：新增
+- telemetry 接线契约（p50-telemetry-wiring）：新增
   `deploy/tests/p50_telemetry_impl_contract_test.go`，把 catalog 的 `Wired` 标记变成可执行
   契约——每个标记为“生产”的 family 必须在 `internal/`/`cmd/` 的非测试代码里存在真实调用点，
   预留 family 则不得存在，避免 p49 验收报告提到的“文档/规则已上线、生产从未写入”漂移。
-  同时修正 P49 引入的看板告警值域错误：`CertwardenDashboardPublishFailed` 与
-  `MONITORING.md`/`TELEMETRY.md` 曾使用 `result=~"error|failed"`，但刷新器只发出
-  `ok`/`error`，`failed` 永远不会命中；新增 `TestDashboardPublishResultValuesMatchEmitter`
-  从 `internal/dashboard/runner.go` 的真实调用点校验规则值域。并澄清证书状态计数每次刷新
-  都会覆盖全部已知 `status`/`state`（含零值）。本项不改生产行为；验收记录见
+  本项不改生产行为；验收记录见
   [`docs/acceptance/p50-telemetry-wiring.md`](docs/acceptance/p50-telemetry-wiring.md)。
 - telemetry 指标清单、看板文档与 agent 生命周期基准（p49-telemetry-docs）：新增
   `internal/telemetry/catalog.go` 作为 `/metrics` family 的代码事实来源（名称、类型、
@@ -296,6 +292,12 @@
 
 ### Changed
 
+- 发布回归与迭代记录核对（p51-release-iter）：在 `origin/main` @ `663e117` 上复跑
+  `gofmt -l .`、`go build ./...`、`go vet ./...`、`go test ./... -count=1` 与
+  `make docs-consistency`，全部通过；定向复核 p50 遥测接线契约与看板发布值域，
+  `internal/dashboard/runner.go` 只发出 `ok`/`error`，规则与运维文档只选择
+  `result="error"`。核对 `[Unreleased]` 中 p48-next 至 p50 的迭代条目与验收链接，无遗漏。
+  本项不改生产行为；验收记录见 `docs/acceptance/p51-release-iter.md`。
 - 构建基线升级到 Go 1.26（`go 1.26.0` / `toolchain go1.26.12`），同步升级
   `golang.org/x/net`、`golang.org/x/crypto`、`golang.org/x/text`、`golang.org/x/sys`
   与 `go-jose` 以清除 govulncheck 报告的标准库/依赖漏洞；`make security-scan` 现在要求
@@ -350,6 +352,14 @@
 
 ### Fixed
 
+- 看板发布告警选择永不命中的 `failed` 结果（p50-telemetry-wiring）：
+  `CertwardenDashboardPublishFailed` 与 `MONITORING.md`/`TELEMETRY.md` 曾写
+  `result=~"error|failed"`，但 `internal/dashboard/runner.go` 只发出 `ok`/`error`；
+  规则与文档已收敛为 `result="error"`，新增
+  `TestDashboardPublishResultValuesMatchEmitter` 从真实调用点校验规则值域。同时澄清证书
+  状态计数每次刷新覆盖全部已知 `status`/`state`（含零值），与到期/agent last-seen 的
+  整族替换语义区分开；发布回归见
+  [`docs/acceptance/p51-release-iter.md`](docs/acceptance/p51-release-iter.md)。
 - P40 告警升级文档桌面走查拆分 webhook 与 Prometheus 阈值：不再用一张合并表把
   “单次续期失败”固定为 L2，也不再把 webhook 的 ≤7d L3 边界套到 Prometheus 的 <3d 规则上。
   `RUNBOOK.md` §5.1、`runbook-alert-escalation.md`、`alerting.md` §2.5 和 `MONITORING.md`
