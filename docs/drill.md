@@ -272,7 +272,8 @@ MAILTO=root
 
 17 4 1 * * root . /etc/certwarden/backup-corruption.env; \
   /usr/local/sbin/certwarden-backup-corruption-drill.sh \
-  >>/var/log/certwarden-backup-corruption.log 2>&1
+  >>/var/log/certwarden-backup-corruption.log 2>&1 || \
+  echo "certwarden-backup-corruption-drill failed; see /var/log/certwarden-backup-corruption.log" >&2
 ```
 
 包装脚本提供：
