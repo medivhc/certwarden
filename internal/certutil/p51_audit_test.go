@@ -27,7 +27,7 @@ func auditLeaf(now time.Time) *x509.Certificate {
 	}
 }
 
-func TestNormalizeNamesRejectsUnsafeInputs(t *testing.T) {
+func TestNormalizeNamesRejectsUnsafeInputsAudit(t *testing.T) {
 	tooMany := make([]string, MaxNames+1)
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf("host%03d.example.com", i)
@@ -120,7 +120,7 @@ func TestParseChainRejectsOversizedOrTrailingData(t *testing.T) {
 	}
 }
 
-func TestValidateLeafProfile(t *testing.T) {
+func TestValidateLeafRejectsUnsafeCertificates(t *testing.T) {
 	now := time.Now().UTC()
 	weakRSA := &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 1023)}
 	rsa2048 := &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 2047)}

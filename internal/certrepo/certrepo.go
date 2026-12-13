@@ -596,17 +596,20 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := certutil.ValidateLeafProfile(leaf); err != nil {
+		return nil, nil, fmt.Errorf("certrepo: %w", err)
+	}
 	if leaf.IsCA {
-		return nil, nil, errors.New("certrepo: leaf certificate is a CA certificate")
+		return nil, nil, fmt.Errorf("certrepo: leaf certificate is a CA certificate: %w", certutil.ErrInvalid)
 	}
 	if len(leaf.ExtKeyUsage) > 0 && !hasServerAuth(leaf.ExtKeyUsage) {
-		return nil, nil, errors.New("certrepo: leaf certificate is not valid for server authentication")
+		return nil, nil, fmt.Errorf("certrepo: leaf certificate is not valid for server authentication: %w", certutil.ErrInvalid)
 	}
 	if !leaf.NotAfter.After(leaf.NotBefore) {
-		return nil, nil, fmt.Errorf("certrepo: certificate validity window is empty or inverted (%s to %s)", leaf.NotBefore.UTC(), leaf.NotAfter.UTC())
+		return nil, nil, fmt.Errorf("certrepo: certificate validity window is empty or inverted (%s to %s): %w", leaf.NotBefore.UTC(), leaf.NotAfter.UTC(), certutil.ErrInvalid)
 	}
 	if leaf.NotAfter.Sub(leaf.NotBefore) > certutil.MaxCertificateLifetime {
-		return nil, nil, fmt.Errorf("certrepo: certificate lifetime %s exceeds %s", leaf.NotAfter.Sub(leaf.NotBefore), certutil.MaxCertificateLifetime)
+		return nil, nil, fmt.Errorf("certrepo: certificate lifetime %s exceeds %s: %w", leaf.NotAfter.Sub(leaf.NotBefore), certutil.MaxCertificateLifetime, certutil.ErrInvalid)
 	}
 	key, err := parsePrivateKey(result.PrivateKeyPEM)
 	if err != nil {
@@ -614,9 +617,6 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	}
 	if err := matchPrivateKey(key, leaf); err != nil {
 		return nil, nil, err
-	}
-	if err := certutil.ValidateLeaf(leaf); err != nil {
-		return nil, nil, fmt.Errorf("certrepo: %w", err)
 	}
 	if err := matchNames(leaf, names); err != nil {
 		return nil, nil, err
@@ -659,11 +659,11 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 			return nil, nil, fmt.Errorf("certrepo: fullchain: %w", err)
 		}
 		if len(fullchainCerts) != 1+len(chainCerts) || !bytes.Equal(fullchainCerts[0].Raw, leaf.Raw) {
-			return nil, nil, errors.New("certrepo: fullchain does not match the validated leaf and chain")
+			return nil, nil, fmt.Errorf("certrepo: fullchain leaf mismatch: does not match the validated leaf and chain: %w", certutil.ErrInvalid)
 		}
 		for i, cert := range chainCerts {
 			if !bytes.Equal(fullchainCerts[i+1].Raw, cert.Raw) {
-				return nil, nil, fmt.Errorf("certrepo: fullchain entry %d does not match chain.pem", i+1)
+				return nil, nil, fmt.Errorf("certrepo: fullchain entry %d does not match chain.pem: %w", i+1, certutil.ErrInvalid)
 			}
 		}
 	}
@@ -689,14 +689,14 @@ func validateFullchain(leaf *x509.Certificate, chainCerts []*x509.Certificate, f
 		return fmt.Errorf("certrepo: fullchain: %w", err)
 	}
 	if !bytes.Equal(certs[0].Raw, leaf.Raw) {
-		return errors.New("certrepo: fullchain does not start with the leaf certificate")
+		return fmt.Errorf("certrepo: fullchain does not start with the leaf certificate: %w", certutil.ErrInvalid)
 	}
 	if len(certs) < len(chainCerts)+1 {
-		return errors.New("certrepo: fullchain is missing certificates from chain.pem")
+		return fmt.Errorf("certrepo: fullchain is missing certificates from chain.pem: %w", certutil.ErrInvalid)
 	}
 	for i, chainCert := range chainCerts {
 		if !bytes.Equal(certs[i+1].Raw, chainCert.Raw) {
-			return errors.New("certrepo: fullchain does not match chain.pem")
+			return fmt.Errorf("certrepo: fullchain does not match chain.pem: %w", certutil.ErrInvalid)
 		}
 	}
 	return nil

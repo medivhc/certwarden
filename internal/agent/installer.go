@@ -103,9 +103,6 @@ func (i *InstallerService) Validate(ctx context.Context, b *protocol.Bundle) (*I
 	if err := certutil.MatchNames(leaf, b.Names, certutil.MatchOptions{NormalizeLeafNames: true}); err != nil {
 		return nil, fmt.Errorf("agent: bundle names: %w", err)
 	}
-	if err := certutil.ValidateLeafProfile(leaf); err != nil {
-		return nil, fmt.Errorf("agent: bundle profile: %w", err)
-	}
 	now := i.now().UTC()
 	if err := certutil.ValidateLeaf(leaf, now, 5*time.Minute); err != nil {
 		return nil, fmt.Errorf("agent: %w", err)
