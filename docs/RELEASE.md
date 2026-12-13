@@ -24,7 +24,7 @@
 - `VERSION`、`CHANGELOG.md`、`RELEASE-CHECKLIST.md` 已按 `v1.0.0` 对齐；`go test ./deploy/tests` 会锁定版本/发布段一致。
 - 1.0 发布必须通过 `deploy/pre-release-check.sh`、`make lint`、`make security-scan`、
   `make alert-lifecycle-e2e`、`make docs-consistency`、`make e2e-acceptance`、`make post-install-acceptance`、
-  `make rotation-drill`、`make monitoring-integration`、`make verify-deployment`、
+  `make rotation-drill`、`make backup-corruption-drill`、`make monitoring-integration`、`make verify-deployment`、
   `make prometheus-verify`、`make clean-install-smoke` 和完整发布清单。
 - 发布包、`SHA256SUMS`、`MANIFEST.json`、release notes 与验收报告应一起归档。
 - GA 发布说明见 [`RELEASE-NOTES-GA.md`](RELEASE-NOTES-GA.md)：汇总亮点、升级/回滚、
@@ -369,6 +369,7 @@ make install-test            # 安装器 staging 端到端
 make product-drill           # 安装 + 签发/续期/备份/恢复全链路
 make recovery-drill          # 一条命令重演备份 -> 恢复 -> 校验
 make rotation-drill          # 并发证书轮换演练 + JSON/Markdown 报告
+make backup-corruption-drill # 截断/位翻转/超限归档被拒，坏备份不破坏现有库
 make monitoring-integration  # Prometheus/Alertmanager 配置 + 真实告警投递
 make verify-deployment       # 安装 -> serve -> 指标 -> agent -> 告警 + 报告
 make ga-acceptance           # GA 门禁：lint + security + 告警生命周期 + 文档 + rotation + monitoring + deployment
@@ -444,7 +445,8 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `make alert-lifecycle-e2e` 与 `make docs-consistency` 通过，验收记录写入
       [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md) 与
       [`docs/acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；
-- [ ] `make install-test`、`make product-drill`、`make recovery-drill`、`make rotation-drill` 通过；
+- [ ] `make install-test`、`make product-drill`、`make recovery-drill`、`make rotation-drill`、
+      `make backup-corruption-drill` 通过；
 - [ ] `make monitoring-integration`、`make verify-deployment`、`make ga-acceptance` 通过；
 - [ ] `make p8-acceptance`、`make e2e-acceptance`、`make post-install-acceptance` 通过；
 - [ ] `make prometheus-verify` 与 `make clean-install-smoke` 通过；

@@ -165,6 +165,13 @@ run_expected_failure() {
 		failures=$((failures + 1))
 		return 0
 	fi
+	if [ "$status" -ne 1 ]; then
+		# Operational CLI errors exit 1; 2 means a usage error and 128+ means a
+		# signal or panic. Those must not be mistaken for a safe rejection.
+		record "$name" fail "expected exit 1 for a rejected archive, got $status"
+		failures=$((failures + 1))
+		return 0
+	fi
 	if [ -n "$fragment" ] && ! grep -Fq -- "$fragment" "$out" "$err"; then
 		record "$name" fail "exit $status, but output does not contain \"$fragment\""
 		failures=$((failures + 1))
@@ -184,12 +191,16 @@ assert_no_live_db() {
 }
 
 say "scenario 1/6: intact backup restores and verifies"
+set +e
 "$binary" restore-drill --backup "$backup" --work-dir "$run/restore-ok" \
-	--master-key "$master_key" --json >"$run/restore-ok.json"
-if assert_ok_json "$run/restore-ok.json"; then
+	--master-key "$master_key" --json >"$run/restore-ok.json" 2>"$run/restore-ok.err"
+status=$?
+set -e
+printf '%s\n' "$status" >"$run/restore-ok.exit"
+if [ "$status" -eq 0 ] && assert_ok_json "$run/restore-ok.json"; then
 	record "intact-restore" pass "restore-drill report ok"
 else
-	record "intact-restore" fail "restore-drill report is not ok"
+	record "intact-restore" fail "restore-drill exit $status; report is not ok"
 	failures=$((failures + 1))
 fi
 
@@ -234,11 +245,16 @@ else
 fi
 
 say "scenario 6/6: intact backup replaces the live database and preserves the old copy"
-if "$binary" restore --backup "$backup" --data-dir "$run/live" \
-	--master-key "$master_key" --force --json >"$run/restore-force-ok.json"; then
+set +e
+"$binary" restore --backup "$backup" --data-dir "$run/live" \
+	--master-key "$master_key" --force --json >"$run/restore-force-ok.json" 2>"$run/restore-force-ok.err"
+status=$?
+set -e
+printf '%s\n' "$status" >"$run/restore-force-ok.exit"
+if [ "$status" -eq 0 ] && assert_ok_json "$run/restore-force-ok.json"; then
 	record "force-intact" pass "restore --force report ok"
 else
-	record "force-intact" fail "restore --force failed for the intact archive"
+	record "force-intact" fail "restore --force exit $status; report is not ok"
 	failures=$((failures + 1))
 fi
 if compgen -G "$run/live/certwarden.db.pre-restore-*" >/dev/null; then

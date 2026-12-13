@@ -124,6 +124,7 @@ make install-test
 make product-drill
 make recovery-drill
 make rotation-drill
+make backup-corruption-drill
 make monitoring-integration
 make verify-deployment
 make ga-acceptance
@@ -144,6 +145,9 @@ make clean-install-smoke
 - [ ] `make product-drill` 通过：安装 → 本地 CA 签发 → 续期 → 备份 → 恢复 → 校验全链路。
 - [ ] `make recovery-drill` 通过：真实备份 → 第二目录恢复 → 独立 `verify`。
 - [ ] `make rotation-drill` 通过：并行 worker 轮换、版本递增、加密私钥与到期模拟断言。
+- [ ] `make backup-corruption-drill` 通过：截断/位翻转/解压超限归档被拒绝，坏归档不破坏现有库，
+      完好备份仍可 `restore --force` 并保留 `.pre-restore-*`；见
+      [`docs/runbook-backup-corruption.md`](docs/runbook-backup-corruption.md)。
 - [ ] `make monitoring-integration` 通过：Prometheus/Alertmanager 配置契约与三档真实投递。
 - [ ] `make verify-deployment` 通过：隔离安装 → `serve` → 指标 → agent → 告警 → 优雅退出。
 - [ ] `make ga-acceptance` 通过：lint、security、告警生命周期、OpenAPI/文档一致性、rotation、
@@ -181,6 +185,7 @@ install-test: ______________________________
 product-drill: ______________________________
 recovery-drill: ______________________________
 rotation-drill report: ______________________________
+backup-corruption-drill report: ______________________________
 monitoring-integration: ______________________________
 verify-deployment report: ______________________________
 ga-acceptance: ______________________________
@@ -339,8 +344,8 @@ restore: ______________________________
 make fmt-check vet test lint security-scan cli-ux-smoke
 
 # 功能与发布验收
-make install-test product-drill recovery-drill p8-acceptance e2e-acceptance
-make post-install-acceptance prometheus-verify clean-install-smoke
+make install-test product-drill recovery-drill rotation-drill backup-corruption-drill
+make p8-acceptance e2e-acceptance post-install-acceptance prometheus-verify clean-install-smoke
 
 # 构建并校验发布包
 make release
