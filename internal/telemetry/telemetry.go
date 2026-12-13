@@ -157,6 +157,18 @@ func (m *Metrics) set(name, help string, kind metricType, labels map[string]stri
 	m.mu.Unlock()
 }
 
+// replace swaps the whole value set of a family. It is used for projections
+// whose label sets shrink when certificates disappear.
+func (m *Metrics) replace(name, help string, kind metricType, values map[string]float64) {
+	fam := m.family(name, help, kind)
+	if fam == nil {
+		return
+	}
+	m.mu.Lock()
+	fam.values = values
+	m.mu.Unlock()
+}
+
 // ObserveCertificateExpiry records certwarden_certificate_expiry_seconds.
 // domain is the certificate's primary domain.
 func (m *Metrics) ObserveCertificateExpiry(domain string, seconds float64) {
@@ -234,6 +246,37 @@ func (m *Metrics) SetAgentLastSeen(agent string, at time.Time) {
 	}
 	m.set("certwarden_agent_last_seen_seconds", "Unix timestamp of the last agent report.",
 		metricGauge, map[string]string{"agent": agent}, seconds)
+}
+
+// SetCertificateExpiries replaces certwarden_certificate_expiry_seconds with
+// the current per-domain projection. Replacing the family (rather than setting
+// individual domains) removes series for certificates that were deleted, so
+// /metrics never keeps alerting on a stale domain.
+func (m *Metrics) SetCertificateExpiries(byDomain map[string]float64) {
+	values := make(map[string]float64, len(byDomain))
+	for domain, seconds := range byDomain {
+		values[labelKey(map[string]string{"domain": domain})] = seconds
+	}
+	m.replace("certwarden_certificate_expiry_seconds",
+		"Seconds until the currently issued certificate expires.",
+		metricGauge, values)
+}
+
+// SetDashboardCertificateState records one derived dashboard state count
+// (ok/warning/critical/expired/revoked). It mirrors the dashboard summary so
+// operators can compare the page with /metrics directly.
+func (m *Metrics) SetDashboardCertificateState(state string, total int) {
+	m.set("certwarden_dashboard_certificates_total",
+		"Certificates by derived dashboard state.",
+		metricGauge, map[string]string{"state": state}, float64(total))
+}
+
+// SetDashboardDrift records the number of certificates with at least one
+// drifting agent, matching the dashboard summary's drift counter.
+func (m *Metrics) SetDashboardDrift(total int) {
+	m.set("certwarden_dashboard_drift_total",
+		"Certificates with at least one agent reporting a different version or fingerprint.",
+		metricGauge, nil, float64(total))
 }
 
 // ObserveHealth records a readiness aggregate result.

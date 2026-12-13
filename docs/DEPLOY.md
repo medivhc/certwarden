@@ -958,9 +958,14 @@ curl -fsS https://warden.example.com/readyz
 - 手工重建同样可用 `warden-server dashboard --out DIR`，或通过本地 admin socket
   `POST /v1/admin/dashboard/publish`；发布失败只记录 warning 并增加
   `certwarden_dashboard_publish_total{result="error"}`，不影响发证；
-- `warning` / `critical` 阈值默认 30d / 7d，同时用于看板状态和到期告警；
+- `warning` / `critical` 阈值默认 30d / 7d，仅用于看板与 telemetry 的派生状态；webhook/check
+  的到期分级仍由 `alerts.rules_file`（或 `check --warn-days/--critical-days`）决定；
+- `serve` 按同一 `dashboard.refresh_interval` 与同一 `dashboard.Evaluate` 刷新
+  `certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total{state}`、
+  `certwarden_dashboard_drift_total` 和 `certwarden_certificates_total{status}`；页面
+  `status.json` 的 `summary` 可直接与 `/metrics` 对账，已吊销证书不进入到期序列；
 - 看板不是唯一告警通道；仍以 Prometheus 指标 + Alertmanager 为准；
-- 关键指标：证书剩余天数、续期失败次数、ACME 错误率、agent 离线数、备份年龄、最近一次恢复演练结果。
+- 关键指标：证书剩余天数、看板派生状态/漂移、续期失败次数、ACME 错误率、agent 离线数、备份年龄、最近一次恢复演练结果。
 
 `/metrics` 使用 Prometheus 文本格式。仓库提供可直接加载的告警规则与抓取示例：
 

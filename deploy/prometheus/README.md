@@ -60,7 +60,7 @@ curl -fsS http://127.0.0.1:8443/metrics | head
 
 | 指标 | 类型 | 标签 | 含义 | 当前是否自动产生 |
 |---|---|---|---|---|
-| `certwarden_certificate_expiry_seconds` | gauge | `domain` | 当前证书剩余秒数 | 待 `serve` 刷新 |
+| `certwarden_certificate_expiry_seconds` | gauge | `domain` | 当前证书剩余秒数 | 是（`serve` 按 `dashboard.refresh_interval` 刷新；已吊销证书不产生序列） |
 | `certwarden_renewals_total` | counter | `result` | 续期尝试次数（`succeeded` / `failed`） | 是（续期调度器） |
 | `certwarden_scheduler_tick_seconds` | gauge | — | 最近一次续期扫描耗时（秒） | 是（续期调度器） |
 | `certwarden_orders_total` | counter | `status`、`challenge` | ACME 订单状态 | 待订单 worker 接线 |
@@ -69,12 +69,22 @@ curl -fsS http://127.0.0.1:8443/metrics | head
 | `certwarden_distribution_requests_total` | counter | `code` | agent 分发 API 响应码 | 待分发 API 接线 |
 | `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 present 结果 | 待 DNS 接线 |
 | `certwarden_dns_present_seconds` | gauge | `provider`、`result` | 最近一次 DNS-01 耗时 | 待 DNS 接线 |
-| `certwarden_dashboard_publish_total` | counter | `result` | 看板发布结果 | 待看板接线 |
-| `certwarden_certificates_total` | gauge | `status` | 按生命周期统计的证书数 | 是（`serve` 每分钟统计） |
+| `certwarden_dashboard_publish_total` | counter | `result` | 看板发布结果 | 是（dashboard 发布器） |
+| `certwarden_dashboard_certificates_total` | gauge | `state` | 看板派生状态计数（`ok`/`warning`/`critical`/`expired`/`revoked`） | 是（`serve` 按 refresh_interval 刷新） |
+| `certwarden_dashboard_drift_total` | gauge | — | 至少一个 agent 版本/指纹漂移的证书数 | 是（`serve` 按 refresh_interval 刷新） |
+| `certwarden_certificates_total` | gauge | `status` | 按生命周期统计的证书数 | 是（`serve` 按 refresh_interval 统计） |
 | `certwarden_agent_last_seen_seconds` | gauge | `agent` | agent 最后上报 Unix 时间 | 待分发 API 接线 |
 | `certwarden_health_checks_total` | counter | `status` | `/readyz` 聚合结果 | 待 `serve` 接线 |
 | `certwarden_http_requests_total` | counter | `method`、`code` | HTTP 请求数 | 是（API 中间件） |
 | `certwarden_http_request_duration_seconds` | gauge | `method`、`code` | 最近一次请求耗时 | 是（API 中间件） |
+
+`certwarden_dashboard_certificates_total` 与看板 `status.json` 的 `summary` 使用同一套
+`dashboard.Evaluate`（同一组 `dashboard.thresholds`、同一时钟），因此可以直接对账：
+`sum by (state) (certwarden_dashboard_certificates_total)` 应等于页面上的
+ok/warning/critical/expired/revoked 计数。`certwarden_certificate_expiry_seconds`
+按主域名暴露，已吊销证书不产生序列，避免已吊销证书继续触发到期告警；重复主域名取
+最早到期的一张。刷新周期统一为 `dashboard.refresh_interval`（默认 60s），删除的证书
+会随整族替换从 `/metrics` 消失。
 
 `warden-server drill` 会实际渲染 `/metrics` 文本并校验续期与到期序列存在，可作为监控接线的冒烟检查：
 

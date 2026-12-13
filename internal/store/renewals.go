@@ -161,6 +161,38 @@ func (s *SQLiteStore) ListCertificates(ctx context.Context) ([]*model.Certificat
 	return collectRows(rows, scanCertificate)
 }
 
+// ListCertificateExpiry returns the minimal projection used by the dashboard
+// and telemetry inventory: identity, primary domain, expiry, lifecycle status,
+// current version, and fingerprint. It avoids loading certificate PEM, issuer,
+// and timestamps that the gauges do not need.
+func (s *SQLiteStore) ListCertificateExpiry(ctx context.Context) ([]*model.Certificate, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, primary_domain, not_after, status, current_version, fingerprint_sha256
+		 FROM certificates ORDER BY not_after ASC, id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list certificate expiry: %w", err)
+	}
+	defer rows.Close()
+	var out []*model.Certificate
+	for rows.Next() {
+		var c model.Certificate
+		var notAfter, status string
+		if err := rows.Scan(&c.ID, &c.PrimaryDomain, &notAfter, &status,
+			&c.CurrentVersion, &c.FingerprintSHA256); err != nil {
+			return nil, fmt.Errorf("store: scan certificate expiry: %w", err)
+		}
+		c.Status = model.CertificateStatus(status)
+		if c.NotAfter, err = parseTime(notAfter); err != nil {
+			return nil, err
+		}
+		out = append(out, &c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list certificate expiry: %w", err)
+	}
+	return out, nil
+}
+
 // CertificateStatusCounts returns logical certificate counts by lifecycle
 // status. Unlike ListCertificates it does not load certificate rows, so serve
 // can refresh the inventory gauge cheaply even at 100k certificates.

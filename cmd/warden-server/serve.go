@@ -24,6 +24,7 @@ import (
 	"github.com/medivhc/certwarden/internal/dashboard"
 	"github.com/medivhc/certwarden/internal/distribution"
 	"github.com/medivhc/certwarden/internal/health"
+	"github.com/medivhc/certwarden/internal/inventory"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/internal/telemetry"
 )
@@ -115,7 +116,20 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	startCertificateInventory(ctx, st, metrics, logger)
+	warning, err := config.ParseDuration(cfg.Dashboard.Thresholds.Warning, "dashboard.thresholds.warning")
+	if err != nil {
+		return err
+	}
+	critical, err := config.ParseDuration(cfg.Dashboard.Thresholds.Critical, "dashboard.thresholds.critical")
+	if err != nil {
+		return err
+	}
+	thresholds := dashboard.Thresholds{Warning: warning, Critical: critical}
+	refreshInterval, err := config.ParseDuration(cfg.Dashboard.RefreshInterval, "dashboard.refresh_interval")
+	if err != nil {
+		return err
+	}
+	startCertificateInventory(ctx, st, metrics, logger, refreshInterval, thresholds)
 
 	acmeRuntime, err := buildACMERuntime(ctx, cfg, st, repo, master, logger, metrics, alertNotifier)
 	if err != nil {
@@ -153,19 +167,8 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 			return err
 		}
 		service := dashboard.NewService(st)
-		warning, err := config.ParseDuration(cfg.Dashboard.Thresholds.Warning, "dashboard.thresholds.warning")
-		if err != nil {
-			return err
-		}
-		critical, err := config.ParseDuration(cfg.Dashboard.Thresholds.Critical, "dashboard.thresholds.critical")
-		if err != nil {
-			return err
-		}
-		service.SetThresholds(warning, critical)
-		interval, err := config.ParseDuration(cfg.Dashboard.RefreshInterval, "dashboard.refresh_interval")
-		if err != nil {
-			return err
-		}
+		service.SetThresholds(thresholds.Warning, thresholds.Critical)
+		interval := refreshInterval
 		refresher := dashboard.NewRefresher(service, publisher)
 		refresher.Metrics = metrics
 		refresher.Logger = logger
@@ -257,25 +260,33 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 	return nil
 }
 
-// startCertificateInventory publishes certwarden_certificates_total without
-// loading certificate rows. The count is refreshed once at startup and then
-// every minute; the query is indexed by status and cheap even at 100k certs.
-func startCertificateInventory(ctx context.Context, st *store.SQLiteStore, metrics *telemetry.Metrics, logger *slog.Logger) {
+// startCertificateInventory refreshes the certificate lifecycle counters and
+// the dashboard-derived telemetry gauges. Both the dashboard page and /metrics
+// use dashboard.Evaluate, so the same certificate is classified identically in
+// both surfaces; the refresh interval follows dashboard.refresh_interval.
+func startCertificateInventory(ctx context.Context, st *store.SQLiteStore, metrics *telemetry.Metrics, logger *slog.Logger, interval time.Duration, thresholds dashboard.Thresholds) {
+	if interval <= 0 {
+		interval = time.Minute
+	}
 	refresh := func() {
 		queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		counts, err := st.CertificateStatusCounts(queryCtx)
+		summary, err := inventory.Refresh(queryCtx, st, metrics, time.Now().UTC(), thresholds)
 		if err != nil {
 			logger.Warn("metrics: refresh certificate inventory failed", "error", err)
 			return
 		}
-		for status, total := range counts {
-			metrics.SetCertificateTotal(status, total)
-		}
+		logger.Debug("metrics: certificate inventory refreshed",
+			"total", summary.Total,
+			"expired", summary.States[dashboard.StateExpired],
+			"drift", summary.Drift,
+			"expiry_series", len(summary.Expiries),
+			"interval", interval,
+		)
 	}
 	refresh()
 	go func() {
-		ticker := time.NewTicker(time.Minute)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {

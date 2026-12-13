@@ -591,3 +591,33 @@ func TestSnapshot(t *testing.T) {
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
+
+func TestListCertificateExpiryProjection(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	const certID = "cert_0123456789abcdefghij"
+	input := certVersionInput(certID, 2, "fp-expiry", []string{"expiry.example.com"})
+	input.Certificate.PrimaryDomain = "expiry.example.com"
+	input.Certificate.NotAfter = time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	if _, err := s.SaveCertificateVersion(ctx, input); err != nil {
+		t.Fatalf("save certificate: %v", err)
+	}
+
+	rows, err := s.ListCertificateExpiry(ctx)
+	if err != nil {
+		t.Fatalf("ListCertificateExpiry: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	got := rows[0]
+	if got.ID != certID || got.PrimaryDomain != "expiry.example.com" {
+		t.Fatalf("identity = %s/%s", got.ID, got.PrimaryDomain)
+	}
+	if !got.NotAfter.Equal(input.Certificate.NotAfter) {
+		t.Fatalf("not_after = %s, want %s", got.NotAfter, input.Certificate.NotAfter)
+	}
+	if got.Status != model.CertificateActive || got.CurrentVersion != 2 || got.FingerprintSHA256 != "fp-expiry" {
+		t.Fatalf("projection = %+v", got)
+	}
+}

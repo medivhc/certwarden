@@ -10,6 +10,14 @@
 
 ### Added
 
+- 看板与 telemetry 对账（p42）：新增 `internal/inventory`，由 `serve` 按
+  `dashboard.refresh_interval` 从 SQLite 投影证书到期、派生状态与 agent 漂移；
+  `certwarden_certificate_expiry_seconds` 现在由生产 `serve` 逐证书刷新（已吊销证书不产生
+  序列），并新增 `certwarden_dashboard_certificates_total{state}` 与
+  `certwarden_dashboard_drift_total`。看板 `status.json` 与这些 gauge 共用
+  `dashboard.Evaluate`/`dashboard.thresholds`，可直接对账；删除的证书会随整族替换从
+  `/metrics` 消失。`docs/RUNBOOK.md` 新增 §3.1 每周生命周期演练与 §4.1 看板/telemetry
+  对账，`docs/MONITORING.md`、`deploy/prometheus/README.md`、`docs/DEPLOY.md` §6.3 同步。
 - 到期看板接线（p41）：`internal/dashboard` 完成 SQLite → `protocol.Snapshot` 构建、内嵌
   `index.html`/`styles.css`/`app.js` 渲染与原子发布；新增 `warden-server dashboard --out DIR
   [--json] [--warning/--critical]`，`serve` 在 `dashboard.enabled: true` 时按

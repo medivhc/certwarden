@@ -616,6 +616,20 @@ curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
 `commit_command`）。页面只读，不包含私钥，但包含域名和 agent 名称；发布目录按部署文档
 限制访问权限。
 
+`serve` 还用同一 `dashboard.Evaluate` 与 `dashboard.thresholds` 刷新
+`certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total{state}` 和
+`certwarden_dashboard_drift_total`，因此 `--json` 输出的 `summary` 可直接与 `/metrics`
+对账（已吊销证书不进入到期序列）：
+
+```bash
+sudo warden-server dashboard --data-dir /var/lib/certwarden --json \
+  | jq '.summary'
+curl -fsS http://127.0.0.1:8443/metrics \
+  | grep 'certwarden_dashboard_certificates_total'
+```
+
+完整对账步骤见 [`RUNBOOK.md` §4.1](RUNBOOK.md#41-到期看板与-telemetry-对账)。
+
 ## 12. 服务端分发与节点 agent
 
 `warden-server serve` 启动两个监听：
