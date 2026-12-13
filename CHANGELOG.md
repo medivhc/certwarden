@@ -10,9 +10,18 @@
 
 ### Added
 
+- GA 候选（p33）验收收尾：新增 `internal/alerts/e2e_test.go`，用真实 SQLite、通知模板和
+  HTTP webhook 覆盖 firing → 去重 → ack → 升级 → 静默 → 恢复 → 续期恢复 → 重复/清理；
+  新增 `make alert-lifecycle-e2e`、`make docs-consistency` 并接入 `make ga-acceptance` 与 CI。
+  `RELEASE-CHECKLIST.md` 增加告警生命周期、OpenAPI/文档一致性与
+  [`docs/acceptance/p33-ga-rc.md`](docs/acceptance/p33-ga-rc.md) 验收报告要求。
+- 文档一致性复核：`docs/RELEASE.md`/`docs/QUICKSTART.md` 的数据库 schema 更新为 v2，
+  `docs/alerting.md` 明确跨档位只静默关闭旧档位、不发恢复通知；新增
+  `deploy/tests/ga_rc_contract_test.go` 锁定门禁接线、e2e 覆盖、验收报告与 schema 文档。
 - 告警恢复闭环：新增 `alerts.Lifecycle` 与 SQLite `alert_state`/`alert_silences`（schema v2），
-  实现告警确认（ack）、静默（silence）、跨档位/续期成功后的恢复通知
-  （`certificate.recovered`/`renewal.recovered`）、去重、重复提醒、通知预算节流与 resolved 记录保留；
+  实现告警确认（ack）、静默（silence）、离开到期窗口/续期成功后的恢复通知
+  （`certificate.recovered`/`renewal.recovered`；跨档位只静默关闭旧档位）、去重、重复提醒、
+  通知预算节流与 resolved 记录保留；
   状态持久化后重启仍有效。新增 `warden-server alerts list|ack|silence|silences|unsilence|resolve`，
   可直接操作运行中 `serve` 的告警队列。配置新增 `repeat_interval`、`throttle_interval`、
   `max_per_interval`、`retention`、`title_template`、`message_template`。

@@ -40,6 +40,10 @@ jobs:
         run: make alert-scenarios
       - name: Alert self-test
         run: make alert-selftest
+      - name: Alert lifecycle end-to-end
+        run: make alert-lifecycle-e2e
+      - name: OpenAPI and docs consistency
+        run: make docs-consistency
       - name: P8 acceptance
         run: make p8-acceptance
       - name: Prometheus metrics and alert rules
