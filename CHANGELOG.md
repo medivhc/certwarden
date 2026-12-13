@@ -10,6 +10,16 @@
 
 ### Added
 
+- OpenAPI 响应枚举校验与契约快照复核（p52-contract）：枚举期望不再手写字面量，而是从
+  `model`（order/renewal/agent 状态与触发者）、`protocol`（reload 状态）、
+  `dashboard.States`、`health`（readiness 与检查结果）派生；新增
+  `TestOpenAPIResponseEnumCoverage` 遍历所有响应（成功与错误、直接与嵌套），要求每个
+  响应枚举都能追溯到 Go 常量，响应里出现未登记枚举即失败。补齐
+  `AgentCertStatus.reload_status` 枚举，并在描述中说明 `AgentRow.last_reload_status`
+  在 agent 首次上报前为空；同步更新快照指纹（`7bca769a…` → `ba41065c…`）与
+  `docs/contract-audit.md` D9。生产代码只做行为等价重构（challenge/trigger 解析共用
+  枚举表、`protocol.ValidReloadStatus`、health 结果常量），不改响应值域。验收记录见
+  [`docs/acceptance/p52-contract.md`](docs/acceptance/p52-contract.md)。
 - 告警生命周期 API 基准复跑（p50-bench-iter）：在 `origin/main` @ `a405527` 上按
   P33/P36/P38 同口径复跑 `BenchmarkAlertLifecycleSQLite`（50/500 并发 ×
   create/ack/silence/resolve，`-count=5`，另对 500 并发 create/ack 做 7 轮定向复跑），

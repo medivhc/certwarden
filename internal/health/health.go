@@ -24,6 +24,18 @@ const (
 	StatusNotReady Status = "not_ready"
 )
 
+// Result statuses reported for one dependency check.
+const (
+	ResultOK    = "ok"
+	ResultError = "error"
+)
+
+// ResultStatuses lists the closed set of HealthCheckResult.status values.
+var ResultStatuses = []string{ResultOK, ResultError}
+
+// Statuses lists the aggregate readiness states.
+var Statuses = []Status{StatusReady, StatusNotReady}
+
 // Result is one dependency check result.
 type Result struct {
 	Name       string `json:"name"`
@@ -131,7 +143,7 @@ func (c *Checker) Check(ctx context.Context) Response {
 	}
 	for _, check := range checks {
 		result := runCheck(ctx, check, timeout)
-		if check.Critical && result.Status != "ok" {
+		if check.Critical && result.Status != ResultOK {
 			resp.Status = StatusNotReady
 		}
 		resp.Checks = append(resp.Checks, result)
@@ -140,9 +152,9 @@ func (c *Checker) Check(ctx context.Context) Response {
 }
 
 func runCheck(ctx context.Context, check Check, timeout time.Duration) (result Result) {
-	result = Result{Name: check.Name, Status: "ok", Critical: check.Critical}
+	result = Result{Name: check.Name, Status: ResultOK, Critical: check.Critical}
 	if check.Check == nil {
-		result.Status = "error"
+		result.Status = ResultError
 		result.Error = "check is not configured"
 		return result
 	}
@@ -152,17 +164,17 @@ func runCheck(ctx context.Context, check Check, timeout time.Duration) (result R
 	defer func() {
 		result.DurationMS = time.Since(start).Milliseconds()
 		if recovered := recover(); recovered != nil {
-			result.Status = "error"
+			result.Status = ResultError
 			result.Error = fmt.Sprintf("check panicked: %v", recovered)
 		}
 	}()
 	if err := check.Check(checkCtx); err != nil {
 		if checkCtx.Err() != nil && checkCtx.Err() != context.Canceled {
-			result.Status = "error"
+			result.Status = ResultError
 			result.Error = "check timed out"
 			return result
 		}
-		result.Status = "error"
+		result.Status = ResultError
 		result.Error = err.Error()
 	}
 	return result

@@ -223,7 +223,7 @@ func (r *Runner) syncCertificate(ctx context.Context, state *State, cert protoco
 			Version:           bundle.Version,
 			FingerprintSHA256: bundle.FingerprintSHA256,
 			InstalledAt:       now,
-			ReloadStatus:      "failed",
+			ReloadStatus:      protocol.ReloadFailed,
 			ReloadError:       clip(err.Error(), 500),
 		})
 		return err
@@ -236,7 +236,7 @@ func (r *Runner) syncCertificate(ctx context.Context, state *State, cert protoco
 			eventType = "changed"
 		}
 	}
-	reloadStatus := "ok"
+	reloadStatus := protocol.ReloadOK
 	reloadError := ""
 	if r.hooks != nil {
 		event := protocol.HookEvent{
@@ -251,7 +251,7 @@ func (r *Runner) syncCertificate(ctx context.Context, state *State, cert protoco
 			NotAfter:      bundle.NotAfter.UTC(),
 		}
 		if err := r.hooks.Run(ctx, event); err != nil {
-			reloadStatus = "failed"
+			reloadStatus = protocol.ReloadFailed
 			reloadError = clip(err.Error(), 500)
 			r.logger.Error("reload hook failed", "certificate_id", cert.ID, "error", err)
 		}
@@ -270,14 +270,14 @@ func (r *Runner) syncCertificate(ctx context.Context, state *State, cert protoco
 		Fingerprint: bundle.FingerprintSHA256,
 		BundleETag:  etag,
 		InstalledAt: now,
-		ReloadOK:    reloadStatus == "ok",
+		ReloadOK:    reloadStatus == protocol.ReloadOK,
 	}
 	if saveErr := r.state.Save(state); saveErr != nil {
 		r.logger.Error("save agent state", "error", saveErr)
 	}
 	r.requestRenewalIfNeeded(ctx, bundle)
 	var errs []error
-	if reloadStatus != "ok" {
+	if reloadStatus != protocol.ReloadOK {
 		errs = append(errs, fmt.Errorf("reload hook: %s", reloadError))
 	}
 	if reportErr != nil {

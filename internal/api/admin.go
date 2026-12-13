@@ -405,6 +405,43 @@ func (a *AdminAPI) AddDomain(w http.ResponseWriter, r *http.Request) {
 	writeNotImplemented(w, r)
 }
 
+// challengeTypes are the challenge types the admin API accepts and publishes.
+// tls-alpn-01 exists in the agent protocol but is not created through this API.
+var challengeTypes = []protocol.ChallengeType{
+	protocol.ChallengeDNS01,
+	protocol.ChallengeHTTP01,
+}
+
+// parseChallengeType validates an operator-provided challenge name. The empty
+// string keeps the historical dns-01 default.
+func parseChallengeType(raw string) (protocol.ChallengeType, bool) {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
+		return protocol.ChallengeDNS01, true
+	}
+	for _, candidate := range challengeTypes {
+		if raw == string(candidate) {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+// parseOrderTrigger validates an operator-provided trigger. The empty string
+// keeps the historical manual default.
+func parseOrderTrigger(raw string) (model.OrderTrigger, bool) {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
+		return model.OrderTriggerManual, true
+	}
+	for _, candidate := range model.OrderTriggers {
+		if raw == string(candidate) {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
 type createOrderRequest struct {
 	Names          []string `json:"names"`
 	Domains        []string `json:"domains"`
@@ -438,27 +475,13 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	if len(names) == 0 {
 		names = req.Domains
 	}
-	var challenge protocol.ChallengeType
-	switch strings.ToLower(strings.TrimSpace(req.Challenge)) {
-	case "", "dns-01":
-		challenge = protocol.ChallengeDNS01
-	case "http-01":
-		challenge = protocol.ChallengeHTTP01
-	default:
+	challenge, ok := parseChallengeType(req.Challenge)
+	if !ok {
 		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "challenge must be dns-01 or http-01")
 		return
 	}
-	var trigger model.OrderTrigger
-	switch strings.ToLower(strings.TrimSpace(req.Trigger)) {
-	case "", "manual":
-		trigger = model.OrderTriggerManual
-	case "scheduler":
-		trigger = model.OrderTriggerScheduler
-	case "agent":
-		trigger = model.OrderTriggerAgent
-	case "ari":
-		trigger = model.OrderTriggerARI
-	default:
+	trigger, ok := parseOrderTrigger(req.Trigger)
+	if !ok {
 		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "unsupported trigger")
 		return
 	}

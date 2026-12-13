@@ -54,7 +54,7 @@ func TestContractAuditCoversEveryOpenAPIOperation(t *testing.T) {
 			t.Errorf("docs/contract-audit.md does not mention schema %q", name)
 		}
 	}
-	for i := 1; i <= 8; i++ {
+	for i := 1; i <= 9; i++ {
 		if want := fmt.Sprintf("D%d（已修复）", i); !strings.Contains(report, want) {
 			t.Errorf("docs/contract-audit.md is missing finding %q", want)
 		}

@@ -1,6 +1,6 @@
 {
   "comment": "Generated from docs/openapi.yaml by TestOpenAPIContractSnapshot -update. Do not edit by hand.",
-  "sha256": "7bca769a939c41646dd511e0f4e08ade96cea63ef990a31715542924b9a0959b",
+  "sha256": "ba41065c0823401b4ae6f30d014be9b2bfb4f02f1c446134218b67e7d473f911",
   "document": {
     "components": {
       "parameters": {
@@ -260,6 +260,12 @@
               "type": "string"
             },
             "reload_status": {
+              "enum": [
+                "ok",
+                "failed",
+                "skipped",
+                "pending"
+              ],
               "type": "string"
             }
           },
@@ -336,6 +342,7 @@
               "type": "integer"
             },
             "last_reload_status": {
+              "description": "Empty until the agent files its first report; otherwise ok, failed, skipped, or pending.",
               "type": "string"
             },
             "last_seen": {

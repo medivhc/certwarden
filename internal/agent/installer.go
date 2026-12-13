@@ -173,7 +173,7 @@ func (i *InstallerService) Apply(ctx context.Context, b *protocol.Bundle, p *Ins
 	if err := i.prune(p); err != nil {
 		return InstallResult{}, err
 	}
-	return InstallResult{Version: b.Version, Fingerprint: b.FingerprintSHA256, ReloadStatus: "pending"}, nil
+	return InstallResult{Version: b.Version, Fingerprint: b.FingerprintSHA256, ReloadStatus: protocol.ReloadPending}, nil
 }
 
 func (i *InstallerService) writeStaging(b *protocol.Bundle, p *InstallPlan, keyPEM []byte) error {
