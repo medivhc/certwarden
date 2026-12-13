@@ -14,6 +14,7 @@ import (
 
 	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/certrepo"
+	"github.com/medivhc/certwarden/internal/certutil"
 	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
@@ -462,22 +463,14 @@ func newOrderID() string {
 	return "ord_" + hex.EncodeToString(raw[:])
 }
 
+// normalizeNames applies the shared DNS-name validation used at every
+// issuance boundary. The order API must not accept names that the issuer or
+// certificate repository would later reject: doing so burns ACME rate limits
+// and retry attempts on input that can never succeed.
 func normalizeNames(names []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(names))
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		name = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(name, ".")))
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%w: at least one domain is required", ErrInvalidOrder)
+	out, err := certutil.NormalizeNames(names)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidOrder, err)
 	}
 	return out, nil
 }

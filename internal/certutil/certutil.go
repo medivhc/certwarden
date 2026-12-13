@@ -13,10 +13,18 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 
 	"golang.org/x/net/idna"
+)
+
+const (
+	// maxNameLength is the DNS presentation-format limit (RFC 1035/5280).
+	maxNameLength = 253
+	// maxLabelLength is the per-label limit (RFC 1035).
+	maxLabelLength = 63
 )
 
 // ErrInvalid marks malformed DNS names or certificate material. Callers can
@@ -55,20 +63,20 @@ func NormalizeNames(names []string) ([]string, error) {
 		if name == "" {
 			return nil, invalidf("empty domain name")
 		}
-		if strings.Contains(name, "..") || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
-			return nil, invalidf("invalid domain %q", raw)
-		}
-		if strings.Contains(name, "*") {
-			if !strings.HasPrefix(name, "*.") || strings.Count(name, "*") != 1 || strings.TrimPrefix(name, "*.") == "" {
-				return nil, invalidf("invalid wildcard %q", raw)
-			}
-		}
 		if !IsASCII(name) {
 			ascii, err := idna.ToASCII(name)
 			if err != nil {
 				return nil, invalidf("invalid domain %q: %v", raw, err)
 			}
 			name = NormalizeName(ascii)
+			if name == "" {
+				return nil, invalidf("empty domain name")
+			}
+		}
+		// Validate after IDNA conversion: a Unicode input can map to an ASCII
+		// name with empty or over-long labels that the raw bytes would hide.
+		if err := validateNameSyntax(name); err != nil {
+			return nil, invalidf("invalid domain %q: %v", raw, err)
 		}
 		if _, ok := seen[name]; ok {
 			continue
@@ -80,6 +88,55 @@ func NormalizeNames(names []string) ([]string, error) {
 		return nil, invalidf("no domain names requested")
 	}
 	return out, nil
+}
+
+// validateNameSyntax enforces the LDH (letters, digits, hyphen) rules that a
+// dNSName SAN must satisfy, plus wildcard placement. name is already lower-cased
+// and has no trailing dot.
+func validateNameSyntax(name string) error {
+	if len(name) > maxNameLength {
+		return fmt.Errorf("name exceeds %d characters", maxNameLength)
+	}
+	host := name
+	if strings.HasPrefix(host, "*.") {
+		host = host[len("*."):]
+	} else if strings.Contains(host, "*") {
+		return errors.New("wildcard is only allowed as a leading label")
+	}
+	if host == "" || strings.Contains(host, "*") {
+		return errors.New("wildcard is only allowed as a leading label")
+	}
+	// An IP literal belongs in the IPAddresses SAN; treating it as a DNS name
+	// silently issues a certificate that no TLS client will match.
+	if net.ParseIP(name) != nil || net.ParseIP(host) != nil {
+		return errors.New("IP address must be requested as an IP SAN, not a DNS name")
+	}
+	for _, label := range strings.Split(host, ".") {
+		if err := validateLabel(label); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateLabel(label string) error {
+	if label == "" {
+		return errors.New("empty label")
+	}
+	if len(label) > maxLabelLength {
+		return fmt.Errorf("label %q exceeds %d characters", label, maxLabelLength)
+	}
+	if label[0] == '-' || label[len(label)-1] == '-' {
+		return fmt.Errorf("label %q starts or ends with a hyphen", label)
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			continue
+		}
+		return fmt.Errorf("label %q contains invalid character %q", label, c)
+	}
+	return nil
 }
 
 // IsASCII reports whether s contains only 7-bit bytes.

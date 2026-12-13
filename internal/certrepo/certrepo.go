@@ -3,6 +3,7 @@
 package certrepo
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -13,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -603,6 +605,9 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	if leaf.NotBefore.After(now.Add(nameValidationSkew)) {
 		return nil, nil, fmt.Errorf("certrepo: certificate not valid before %s", leaf.NotBefore.UTC())
 	}
+	if !allowsServerAuth(leaf.ExtKeyUsage) {
+		return nil, nil, fmt.Errorf("certrepo: certificate extended key usage %v does not allow server auth", leaf.ExtKeyUsage)
+	}
 	chainPEM := result.ChainPEM
 	if len(chainPEM) > 0 {
 		chainCerts, err := parseChain(chainPEM)
@@ -616,8 +621,39 @@ func validateIssued(result *acme.IssueResult, names []string, now time.Time) (*x
 	fullchain := result.FullchainPEM
 	if len(fullchain) == 0 {
 		fullchain = append(append([]byte(nil), result.CertPEM...), chainPEM...)
+	} else if err := matchFullchainLeaf(fullchain, leaf); err != nil {
+		return nil, nil, err
 	}
 	return leaf, fullchain, nil
+}
+
+// allowsServerAuth reports whether the certificate may be used for TLS server
+// authentication. An absent EKU extension means "any usage" per RFC 5280.
+func allowsServerAuth(usages []x509.ExtKeyUsage) bool {
+	if len(usages) == 0 {
+		return true
+	}
+	for _, usage := range usages {
+		if usage == x509.ExtKeyUsageServerAuth {
+			return true
+		}
+	}
+	return false
+}
+
+// matchFullchainLeaf rejects a caller-supplied fullchain whose first block is
+// not the certificate being stored. Without this check a mixed-up bundle could
+// be persisted and later served to agents while the leaf's metadata and
+// fingerprint describe a different certificate.
+func matchFullchainLeaf(fullchainPEM []byte, leaf *x509.Certificate) error {
+	block, _ := pem.Decode(fullchainPEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return errors.New("certrepo: fullchain does not start with a certificate")
+	}
+	if !bytes.Equal(block.Bytes, leaf.Raw) {
+		return errors.New("certrepo: fullchain leaf does not match issued certificate")
+	}
+	return nil
 }
 
 func parseLeaf(certPEM []byte) (*x509.Certificate, error) {
