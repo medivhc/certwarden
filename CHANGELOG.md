@@ -35,6 +35,14 @@
 
 ### Added
 
+- 签发与批量续期基准复跑（p53-bench-iter）：在 `origin/main` @ `13b7a4f` 上按 P25 同口径
+  运行 `make bench-issue BENCH_ISSUE_COUNT=5`，100 并发签发中位 **164.0 ms /
+  609.8 certs/s**、100 张批量续期中位 **0.773 s / 129.3 renewals/s**；相对 P25 分别
+  +0.1% / -0.0% 与 -0.4% / +0.2%，相对 P26 的 7 轮基线也没有回归。同期 4 KiB fsync
+  中位 7.10 ms、P95 7.70 ms；5 轮内各一次 1.4 s / 6.0 s 共享盘停顿按离群处理。被测
+  基准函数未改，数据与判读记入 [`docs/benchmarks.md`](docs/benchmarks.md)，验收记录见
+  [`docs/acceptance/p53-bench-iter.md`](docs/acceptance/p53-bench-iter.md)。本项不改
+  生产行为。
 - GA 后运维回归入口（p52-ops-iter）：新增 `deploy/tests/post-ga-ops-regression.sh` 与
   `make ops-regression`，一条命令串联告警生命周期、telemetry/文档契约与
   `deploy/ops-drill.sh` 的告警/轮换链演练，输出 `ops-regression.json` / `.md`，记录每步
