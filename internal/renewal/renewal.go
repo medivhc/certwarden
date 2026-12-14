@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -683,6 +684,16 @@ func (s *Scheduler) Execute(ctx context.Context, renewalID string) (err error) {
 	if r.ScheduledAt.After(now) {
 		return nil
 	}
+	// Count every attempt from here on, including early failures such as a
+	// corrupt certificate row. Skipped renewals opt out explicitly below. The
+	// named return lets the deferred observer see the final outcome.
+	attemptStarted := time.Now()
+	countAttempt := true
+	defer func() {
+		if countAttempt {
+			s.observeRenewalAttempt(ctx, err, time.Since(attemptStarted))
+		}
+	}()
 	cert, err := s.store.GetCertificate(ctx, r.CertificateID)
 	if err != nil {
 		return s.fail(ctx, r, now, fmt.Errorf("load certificate: %w", err))
@@ -694,6 +705,7 @@ func (s *Scheduler) Execute(ctx context.Context, renewalID string) (err error) {
 		if updateErr := s.store.UpdateRenewal(ctx, r); updateErr != nil {
 			return fmt.Errorf("renewal: mark skipped: %w", updateErr)
 		}
+		countAttempt = false
 		return nil
 	}
 	names, err := s.store.ListCertificateNames(ctx, r.CertificateID)
@@ -758,9 +770,6 @@ func (s *Scheduler) Execute(ctx context.Context, renewalID string) (err error) {
 	if err := s.store.UpdateRenewal(ctx, r); err != nil {
 		return fmt.Errorf("renewal: mark succeeded: %w", err)
 	}
-	if s.metrics != nil {
-		s.metrics.ObserveRenewal(string(model.RenewalSucceeded))
-	}
 	if s.gc != nil {
 		if gcErr := s.gc.GC(ctx, cert.ID, 3); gcErr != nil {
 			s.logger.Warn("renewal: version GC failed", "cert_id", cert.ID, "error", gcErr)
@@ -778,6 +787,44 @@ func (s *Scheduler) Execute(ctx context.Context, renewalID string) (err error) {
 		}
 	}
 	return nil
+}
+
+// observeRenewalAttempt emits the result counter and duration gauge for one
+// attempt. An interruption (parent context cancelled or past deadline) is not a
+// certificate outcome, so it deliberately produces no sample; that preserves
+// the historical "shutdown is not a failure" semantics.
+func (s *Scheduler) observeRenewalAttempt(ctx context.Context, err error, elapsed time.Duration) {
+	if s == nil || s.metrics == nil {
+		return
+	}
+	result := renewalOutcome(ctx, err)
+	if result == "" {
+		return
+	}
+	s.metrics.ObserveRenewal(result)
+	if observer, ok := s.metrics.(interface {
+		ObserveRenewalDuration(result string, d time.Duration)
+	}); ok {
+		observer.ObserveRenewalDuration(result, elapsed)
+	}
+}
+
+// renewalOutcome classifies one attempt. An empty result means "do not count".
+func renewalOutcome(ctx context.Context, err error) string {
+	if ctx != nil && ctx.Err() != nil {
+		return ""
+	}
+	if err == nil {
+		return string(model.RenewalSucceeded)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "timeout"
+	}
+	return string(model.RenewalFailed)
 }
 
 func (s *Scheduler) fail(ctx context.Context, r *model.Renewal, now time.Time, cause error) error {
@@ -808,9 +855,6 @@ func (s *Scheduler) fail(ctx context.Context, r *model.Renewal, now time.Time, c
 	alertCause := cause
 	if persistErr != nil {
 		alertCause = fmt.Errorf("%v (persist failure: %w)", cause, persistErr)
-	}
-	if s.metrics != nil {
-		s.metrics.ObserveRenewal(string(model.RenewalFailed))
 	}
 	tracing.EmitError(ctx, "renewal.execute.error", alertCause,
 		tracing.Str("cert_id", r.CertificateID),

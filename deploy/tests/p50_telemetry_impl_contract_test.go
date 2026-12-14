@@ -19,6 +19,8 @@ var productionWiring = map[string]string{
 	"certwarden_acme_fallbacks_total":          "ObserveACMFallback(",
 	"certwarden_agent_last_seen_seconds":       "SetAgentLastSeenSeries(",
 	"certwarden_agents_total":                  "SetAgentTotal(",
+	"certwarden_alert_silences_total":          "SetAlertSilences(",
+	"certwarden_alerts_total":                  "SetAlertTotal(",
 	"certwarden_certificate_expiry_seconds":    "SetCertificateExpiries(",
 	"certwarden_certificates_total":            "SetCertificateTotal(",
 	"certwarden_dashboard_certificates_total":  "SetDashboardCertificateState(",
@@ -31,6 +33,7 @@ var productionWiring = map[string]string{
 	"certwarden_http_request_duration_seconds": "metrics.Middleware(",
 	"certwarden_http_requests_total":           "metrics.Middleware(",
 	"certwarden_orders_total":                  "ObserveOrder(",
+	"certwarden_renewal_duration_seconds":      "ObserveRenewalDuration(",
 	"certwarden_renewals_total":                "ObserveRenewal(",
 	"certwarden_scheduler_tick_seconds":        "ObserveSchedulerTick(",
 }

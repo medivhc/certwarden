@@ -35,6 +35,16 @@
 
 ### Added
 
+- 运维容量与可观测性深化（p55-ops-capacity）：接通三处此前只有文档、没有样本的观察点。
+  `/readyz` 的每次探针现在产生 `certwarden_health_checks_total{status="ready|not_ready"}`
+  （`health.Checker.SetObserver` + `AgentAPI.SetMonitoring`），状态码与 JSON 不变。inventory
+  刷新新增告警投影，输出 `certwarden_alerts_total{status="firing|acknowledged|resolved"}`
+  与 `certwarden_alert_silences_total`，与证书/agent gauge 同一 `dashboard.refresh_interval`
+  节奏，只读 SQLite，不改告警状态机。续期新增 `certwarden_renewal_duration_seconds{result}`
+  并把 `context.DeadlineExceeded` / `net.Error.Timeout()` 从 `failed` 中分离为 `timeout`；
+  进程关闭导致的取消仍不计入结果。目标与非目标见 [`docs/ops-capacity.md`](docs/ops-capacity.md)，
+  验收记录见 [`docs/acceptance/p55-ops-capacity.md`](docs/acceptance/p55-ops-capacity.md)。
+  本项不改任务状态机、`pkg/protocol.Snapshot`、加密层或生产配置。
 - 告警生命周期与 drill 自动化补全（p54-ops-iter）：新增
   `TestAlertsLifecycleSurvivesReopen`，用 `alerts ack → silence → silences →
   resolve → list` 的真实 CLI 调用覆盖进程重启边界（每个子命令自行打开/关闭 SQLite），

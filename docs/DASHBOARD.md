@@ -227,6 +227,10 @@ curl -fsS http://127.0.0.1:8443/metrics \
 对账代码路径由 `internal/inventory` 与 `internal/integration` 的测试锁定；看板 summary 与
 inventory gauge 必须来自同一 `dashboard.Evaluate`。
 
+告警记录**不进入** `status.json`：该快照是对外协议契约，p55 不扩展其字段。告警状态通过
+`certwarden_alerts_total{status}` 与 `certwarden_alert_silences_total` 暴露，供值班看板和
+告警规则使用；需要查看具体告警时用 `warden-server alerts list`。
+
 ## 6. 发布与安全
 
 - 目录模式使用“临时文件 + `fsync` + rename”，并按 `index.html`/`styles.css`/`app.js`

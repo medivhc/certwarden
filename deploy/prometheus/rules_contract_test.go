@@ -49,6 +49,9 @@ func TestTelemetryMatchesRuleSchema(t *testing.T) {
 	m.SetAgentLastSeen("edge-1", time.Unix(1700000000, 0))
 	m.SetAgentLastSeenSeries(map[string]time.Time{"edge-1": time.Unix(1700000000, 0)})
 	m.ObserveHealth("not_ready")
+	m.ObserveRenewalDuration("timeout", time.Second)
+	m.SetAlertTotal("firing", 1)
+	m.SetAlertSilences(1)
 	m.ObserveHTTP("GET", 503, 10*time.Millisecond)
 
 	rendered := m.Render()

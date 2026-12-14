@@ -63,11 +63,12 @@ type Check struct {
 
 // Checker runs readiness checks with a per-check timeout.
 type Checker struct {
-	mu      sync.RWMutex
-	checks  []Check
-	timeout time.Duration
-	now     func() time.Time
-	started time.Time
+	mu       sync.RWMutex
+	checks   []Check
+	timeout  time.Duration
+	now      func() time.Time
+	started  time.Time
+	observer func(Status)
 }
 
 // NewChecker constructs a checker. Zero checks means the process is ready as
@@ -116,6 +117,19 @@ func (c *Checker) SetClock(now func() time.Time) {
 	c.mu.Unlock()
 }
 
+// SetObserver installs a callback for the aggregate status of every Check.
+// serve uses it to emit certwarden_health_checks_total without parsing the
+// readiness JSON. Passing nil removes the observer. A panicking observer is
+// recovered so a metrics sink cannot break readiness.
+func (c *Checker) SetObserver(observer func(Status)) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.observer = observer
+	c.mu.Unlock()
+}
+
 // Check runs every probe and returns the aggregate response. It never panics.
 func (c *Checker) Check(ctx context.Context) Response {
 	if ctx == nil {
@@ -126,6 +140,7 @@ func (c *Checker) Check(ctx context.Context) Response {
 	timeout := c.timeout
 	nowFn := c.now
 	started := c.started
+	observer := c.observer
 	c.mu.RUnlock()
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -148,7 +163,16 @@ func (c *Checker) Check(ctx context.Context) Response {
 		}
 		resp.Checks = append(resp.Checks, result)
 	}
+	if observer != nil {
+		notifyObserver(observer, resp.Status)
+	}
 	return resp
+}
+
+// notifyObserver isolates readiness from a faulty metrics sink.
+func notifyObserver(observer func(Status), status Status) {
+	defer func() { _ = recover() }()
+	observer(status)
 }
 
 func runCheck(ctx context.Context, check Check, timeout time.Duration) (result Result) {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/dashboard"
 	"github.com/medivhc/certwarden/internal/model"
 )
@@ -44,6 +45,20 @@ func (f *fakeSource) ListReports(context.Context, string) ([]*model.AgentReport,
 		return nil, f.err
 	}
 	return f.reports, nil
+}
+
+func (f *fakeSource) ListAlerts(context.Context, alerts.Match) ([]alerts.Alert, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return nil, nil
+}
+
+func (f *fakeSource) ListSilences(context.Context, time.Time) ([]alerts.Silence, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return nil, nil
 }
 
 type fakeMetrics struct {
@@ -87,6 +102,10 @@ func (m *fakeMetrics) SetAgentTotal(status string, total int) {
 func (m *fakeMetrics) SetAgentLastSeenSeries(byAgent map[string]time.Time) {
 	m.agentSeen = byAgent
 }
+
+func (m *fakeMetrics) SetAlertTotal(string, int) {}
+
+func (m *fakeMetrics) SetAlertSilences(int) {}
 
 func fixture(now time.Time) *fakeSource {
 	seenA := now.Add(-5 * time.Minute)

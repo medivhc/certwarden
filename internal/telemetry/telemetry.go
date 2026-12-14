@@ -183,6 +183,26 @@ func (m *Metrics) ObserveRenewal(result string) {
 		metricCounter, map[string]string{"result": result}, 1)
 }
 
+// ObserveRenewalDuration records how long the last renewal attempt took. The
+// label carries succeeded/failed/timeout so a slow CA round trip is visible
+// separately from a hard failure.
+func (m *Metrics) ObserveRenewalDuration(result string, d time.Duration) {
+	m.set("certwarden_renewal_duration_seconds", "Duration of the last renewal attempt in seconds.",
+		metricGauge, map[string]string{"result": result}, d.Seconds())
+}
+
+// SetAlertTotal records durable alert records in one lifecycle status.
+func (m *Metrics) SetAlertTotal(status string, total int) {
+	m.set("certwarden_alerts_total", "Durable alert records by lifecycle status.",
+		metricGauge, map[string]string{"status": status}, float64(total))
+}
+
+// SetAlertSilences records the number of currently active silences.
+func (m *Metrics) SetAlertSilences(total int) {
+	m.set("certwarden_alert_silences_total", "Active alert silences.",
+		metricGauge, nil, float64(total))
+}
+
 // ObserveSchedulerTick records how long the renewal scheduler's scan phase
 // took. It is a gauge because the alert only cares about the latest scan; the
 // p20 capacity guidance uses a 30s threshold (10% of the default 5m cadence).

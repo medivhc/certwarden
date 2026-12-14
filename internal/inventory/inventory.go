@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/alerts"
 	"github.com/medivhc/certwarden/internal/dashboard"
 	"github.com/medivhc/certwarden/internal/model"
 )
@@ -20,6 +21,8 @@ type Source interface {
 	ListCertificateExpiry(ctx context.Context) ([]*model.Certificate, error)
 	ListAgents(ctx context.Context) ([]*model.Agent, error)
 	ListReports(ctx context.Context, certID string) ([]*model.AgentReport, error)
+	ListAlerts(ctx context.Context, match alerts.Match) ([]alerts.Alert, error)
+	ListSilences(ctx context.Context, now time.Time) ([]alerts.Silence, error)
 }
 
 // Metrics is the telemetry surface written by the inventory refresh.
@@ -30,7 +33,14 @@ type Metrics interface {
 	SetDashboardDrift(total int)
 	SetAgentTotal(status string, total int)
 	SetAgentLastSeenSeries(byAgent map[string]time.Time)
+	SetAlertTotal(status string, total int)
+	SetAlertSilences(total int)
 }
+
+// AlertStatuses lists every durable lifecycle state. The projection always
+// emits all three, including zero values, so a resolved backlog dropping to
+// zero is visible instead of leaving a stale series behind.
+var AlertStatuses = []string{alerts.StatusFiring, alerts.StatusAcknowledged, alerts.StatusResolved}
 
 // Summary is the projection computed in one refresh. It is returned for tests
 // and log lines; the gauges are already written when Refresh returns.
@@ -41,6 +51,8 @@ type Summary struct {
 	Expiries    map[string]float64
 	Agents      map[string]int
 	AgentSeries int
+	Alerts      map[string]int
+	Silences    int
 }
 
 // Refresh reads the storage projection once and replaces the dashboard-derived
@@ -55,6 +67,10 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 			string(model.AgentActive):  0,
 			string(model.AgentRevoked): 0,
 		},
+		Alerts: make(map[string]int, len(AlertStatuses)),
+	}
+	for _, status := range AlertStatuses {
+		summary.Alerts[status] = 0
 	}
 	if src == nil {
 		return summary, errors.New("inventory: source is not configured")
@@ -83,6 +99,14 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 	agents, err := src.ListAgents(ctx)
 	if err != nil {
 		return summary, fmt.Errorf("inventory: list agents: %w", err)
+	}
+	alertRows, err := src.ListAlerts(ctx, alerts.Match{})
+	if err != nil {
+		return summary, fmt.Errorf("inventory: list alerts: %w", err)
+	}
+	silences, err := src.ListSilences(ctx, now)
+	if err != nil {
+		return summary, fmt.Errorf("inventory: list alert silences: %w", err)
 	}
 
 	byID := make(map[string]*model.Certificate, len(certs))
@@ -166,6 +190,13 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 	}
 	summary.AgentSeries = len(lastSeen)
 
+	for _, alert := range alertRows {
+		if _, known := summary.Alerts[alert.Status]; known {
+			summary.Alerts[alert.Status]++
+		}
+	}
+	summary.Silences = len(silences)
+
 	for status, total := range statusCounts {
 		metrics.SetCertificateTotal(status, total)
 	}
@@ -178,6 +209,10 @@ func Refresh(ctx context.Context, src Source, metrics Metrics, now time.Time, th
 		metrics.SetAgentTotal(status, total)
 	}
 	metrics.SetAgentLastSeenSeries(lastSeen)
+	for _, status := range AlertStatuses {
+		metrics.SetAlertTotal(status, summary.Alerts[status])
+	}
+	metrics.SetAlertSilences(summary.Silences)
 	return summary, nil
 }
 

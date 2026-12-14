@@ -260,7 +260,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 make alert-selftest
 ```
 
-`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。`serve` 按 `dashboard.refresh_interval` 从 SQLite 刷新 `certwarden_certificates_total{status}`、`certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total{state}` 和 `certwarden_dashboard_drift_total`；续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`。配置 `dashboard.enabled` 后由 serve 周期性发布看板，`certwarden_dashboard_publish_total{result}` 记录成功/失败。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。容量信号与阈值见 §7。
+`/metrics` 抓取与告警规则见 [`../deploy/prometheus/README.md`](../deploy/prometheus/README.md)。配置 `acme.cas` 后，订单/ACME/DNS/续期指标由真实 worker 产生；未配置时只有分发/健康指标。`serve` 按 `dashboard.refresh_interval` 从 SQLite 刷新 `certwarden_certificates_total{status}`、`certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total{state}`、`certwarden_dashboard_drift_total`、`certwarden_alerts_total{status}` 和 `certwarden_alert_silences_total`；续期调度器每次扫描后更新 `certwarden_scheduler_tick_seconds`，每次续期后更新 `certwarden_renewals_total{result}` 与 `certwarden_renewal_duration_seconds{result}`（`result` 含 `timeout`）。每次 `/readyz` 探针计入 `certwarden_health_checks_total{status}`。配置 `dashboard.enabled` 后由 serve 周期性发布看板，`certwarden_dashboard_publish_total{result}` 记录成功/失败。续期调度器的 `certwarden_renewals_total` 和 drill 的到期序列已验证。容量信号与阈值见 §7。
 
 ### 4.1 到期看板与 telemetry 对账
 

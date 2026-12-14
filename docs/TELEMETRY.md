@@ -44,6 +44,8 @@
 | `certwarden_acme_fallbacks_total` | counter | `from`、`to` | ACME issuer | 每次 CA 回退 | ✅ 生产 |
 | `certwarden_agent_last_seen_seconds` | gauge | `agent` | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
 | `certwarden_agents_total` | gauge | `status` | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
+| `certwarden_alert_silences_total` | gauge | — | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
+| `certwarden_alerts_total` | gauge | `status` | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
 | `certwarden_certificate_expiry_seconds` | gauge | `domain` | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
 | `certwarden_certificates_total` | gauge | `status` | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
 | `certwarden_dashboard_certificates_total` | gauge | `state` | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
@@ -52,10 +54,11 @@
 | `certwarden_distribution_requests_total` | counter | `code` | distribution API | 每次请求 | ⏳ 预留 |
 | `certwarden_dns_present_seconds` | gauge | `provider`、`result` | DNS-01 solver | 每次 challenge | ⏳ 预留 |
 | `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 solver | 每次 challenge | ⏳ 预留 |
-| `certwarden_health_checks_total` | counter | `status` | readiness endpoint | 每次探针 | ⏳ 预留 |
+| `certwarden_health_checks_total` | counter | `status` | readiness endpoint | 每次探针 | ✅ 生产 |
 | `certwarden_http_request_duration_seconds` | gauge | `code`、`method` | HTTP middleware | 每次请求 | ✅ 生产 |
 | `certwarden_http_requests_total` | counter | `code`、`method` | HTTP middleware | 每次请求 | ✅ 生产 |
 | `certwarden_orders_total` | counter | `challenge`、`status` | ACME order worker | 每次订单状态变化 | ✅ 生产 |
+| `certwarden_renewal_duration_seconds` | gauge | `result` | renewal scheduler | 每次续期尝试 | ✅ 生产 |
 | `certwarden_renewals_total` | counter | `result` | renewal scheduler | 每次续期尝试 | ✅ 生产 |
 | `certwarden_scheduler_tick_seconds` | gauge | — | renewal scheduler | 每次调度扫描 | ✅ 生产 |
 
@@ -63,7 +66,9 @@
 
 | 指标 | 常见标签值 |
 | --- | --- |
-| `certwarden_renewals_total` | `succeeded`、`failed` |
+| `certwarden_renewals_total` | `succeeded`、`failed`、`timeout` |
+| `certwarden_renewal_duration_seconds` | `succeeded`、`failed`、`timeout` |
+| `certwarden_alerts_total` | `firing`、`acknowledged`、`resolved` |
 | `certwarden_certificates_total` | `active`、`expired`、`revoked` |
 | `certwarden_agents_total` | `active`、`revoked` |
 | `certwarden_dashboard_certificates_total` | `ok`、`warning`、`critical`、`expired`、`revoked` |
@@ -109,7 +114,45 @@ agent 生命周期与证书在同一次 inventory 刷新中投影：
 
 `agent` 标签使用 agent 名称；名称为空时回退到 agent ID。名称重复时取更晚的上报时间。
 
-### 3.3 看板对账
+### 3.3 告警生命周期
+
+告警持久化状态与证书/agent 在同一次 inventory 刷新中投影：
+
+- `certwarden_alerts_total{status}`：`firing`、`acknowledged`、`resolved` 三种状态始终输出，
+  空库时为 0。ack/silence/resolve 通过 CLI 写入 SQLite 后，下一次刷新即可在 `/metrics`
+  看到变化。
+- `certwarden_alert_silences_total`：当前生效的 silence 数（`until > now`）。过期的 silence
+  不计入。
+
+这些是**告警记录状态**，不是 webhook 投递结果；投递失败仍以 serve 日志和
+`tracekit` 事件为准。常用查询：
+
+```promql
+sum by (status) (certwarden_alerts_total)
+certwarden_alerts_total{status="firing"}
+certwarden_alert_silences_total
+```
+
+### 3.4 续期耗时与超时
+
+`certwarden_renewal_duration_seconds{result}` 记录最近一次续期尝试的整段墙钟耗时（签发 +
+落库 + 失败记账），与 `certwarden_renewals_total{result}` 使用同一组 `result`：
+
+- `succeeded`：成功；
+- `failed`：普通失败；
+- `timeout`：可判定为超时，即错误链包含 `context.DeadlineExceeded`，或实现
+  `net.Error.Timeout()`。客户端/CA 超时不再混入 `failed`，便于单独观察慢签发。
+
+进程关闭（父 context 已取消或已过 deadline）不计入任何结果，保持既有“关机不算证书失败”
+语义。该指标只用于观测，调度器不会因为耗时阈值主动取消续期。常用查询：
+
+```promql
+max by (result) (certwarden_renewal_duration_seconds)
+sum by (result) (increase(certwarden_renewals_total[1h]))
+sum(increase(certwarden_renewals_total{result="timeout"}[1h]))
+```
+
+### 3.5 看板对账
 
 | 看板字段 | 对应指标 |
 | --- | --- |
@@ -207,7 +250,6 @@ P49 在 12th Gen Intel i7-12700、共享 Linux 主机上的中位数（`-count=3
 - `certwarden_distribution_requests_total`
 - `certwarden_dns_present_total`
 - `certwarden_dns_present_seconds`
-- `certwarden_health_checks_total`
 
 在接线前，依赖这些指标的告警可能永远不触发；值班排障应以 HTTP 状态码、服务日志和现有
 `certwarden_http_*` 指标为准。

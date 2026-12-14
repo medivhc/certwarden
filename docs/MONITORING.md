@@ -109,6 +109,11 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 因此 `CertwardenAgentStale` 不会对主动下线的节点误报。删除或吊销后的 agent 标签会随整族
 替换从 `/metrics` 消失。
 
+告警记录与续期耗时也用于容量/值班观察：`certwarden_alerts_total{status}` 与
+`certwarden_alert_silences_total` 由同一次 inventory 刷新从 SQLite 投影；
+`certwarden_renewal_duration_seconds{result}` 与 `certwarden_renewals_total{result="timeout"}`
+用于定位慢签发和客户端超时。它们目前不单独设告警规则，避免与续期失败/停摆主线重复升级。
+
 指标与告警的字段契约由测试锁定：
 
 - `TestTelemetryMatchesRuleSchema`：`/metrics` 实际暴露的指标名、标签必须与规则契约一致；
@@ -124,6 +129,16 @@ topk(10, certwarden_certificate_expiry_seconds / 86400)
 
 # 最近 1 小时续期结果
 sum by (result) (increase(certwarden_renewals_total[1h]))
+
+# 续期耗时（最近一次，按结果）
+max by (result) (certwarden_renewal_duration_seconds)
+
+# 续期超时是否出现
+sum(increase(certwarden_renewals_total{result="timeout"}[1h]))
+
+# 告警状态与生效 silence
+sum by (status) (certwarden_alerts_total)
+certwarden_alert_silences_total
 
 # 续期是否停摆：临期证书数 + 24h 内续期尝试数
 count(certwarden_certificate_expiry_seconds < 7 * 24 * 3600)
@@ -173,7 +188,9 @@ max_over_time(certwarden_scheduler_tick_seconds[10m]) > 30
 注意：`certwarden_renewals_total` 只按 `result` 分标签，**不包含证书 ID**。
 定位具体证书要看服务日志或服务端 webhook payload 中的 `certificate_id` /
 `primary_domain` / `renewal_id`。若需要按证书聚合，应在后续版本增加
-`certificate` 标签，而不是在 PromQL 里猜测。
+`certificate` 标签，而不是在 PromQL 里猜测。`result` 取值为 `succeeded`、`failed`、
+`timeout`；`timeout` 来自 `context.DeadlineExceeded` 或 `net.Error.Timeout()`，
+判定细节见 [`TELEMETRY.md` §3.4](TELEMETRY.md)。
 
 ## 3. 服务端 webhook 告警语义
 

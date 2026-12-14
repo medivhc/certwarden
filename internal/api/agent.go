@@ -71,6 +71,14 @@ func (a *AgentAPI) SetMonitoring(checker *health.Checker, metrics *telemetry.Met
 	}
 	a.Health = checker
 	a.Metrics = metrics
+	if checker != nil && metrics != nil {
+		// Every /readyz probe feeds certwarden_health_checks_total. The
+		// observer is attached to the checker so programmatic Ready calls used
+		// by tests and health probes are counted the same way.
+		checker.SetObserver(func(status health.Status) {
+			metrics.ObserveHealth(string(status))
+		})
+	}
 }
 
 // SetAgents wires the agent directory used by the PoP middleware.

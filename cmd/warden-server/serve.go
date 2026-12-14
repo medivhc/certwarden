@@ -285,6 +285,8 @@ func startCertificateInventory(ctx context.Context, st *store.SQLiteStore, metri
 			"agents_active", summary.Agents[string(model.AgentActive)],
 			"agents_revoked", summary.Agents[string(model.AgentRevoked)],
 			"agent_series", summary.AgentSeries,
+			"alerts_firing", summary.Alerts[alerts.StatusFiring],
+			"alert_silences", summary.Silences,
 			"interval", interval,
 		)
 	}

@@ -50,6 +50,17 @@ var metricCatalog = []MetricDoc{
 		Producer: "serve inventory", Cadence: "dashboard.refresh_interval", Wired: true,
 	},
 	{
+		Name: "certwarden_alert_silences_total", Type: "gauge",
+		Help:     "Active alert silences.",
+		Producer: "serve inventory", Cadence: "dashboard.refresh_interval", Wired: true,
+	},
+	{
+		Name: "certwarden_alerts_total", Type: "gauge",
+		Help:     "Durable alert records by lifecycle status.",
+		Labels:   []string{"status"},
+		Producer: "serve inventory", Cadence: "dashboard.refresh_interval", Wired: true,
+	},
+	{
 		Name: "certwarden_certificate_expiry_seconds", Type: "gauge",
 		Help:     "Seconds until the currently issued certificate expires.",
 		Labels:   []string{"domain"},
@@ -100,7 +111,7 @@ var metricCatalog = []MetricDoc{
 		Name: "certwarden_health_checks_total", Type: "counter",
 		Help:     "Readiness checks by aggregate status.",
 		Labels:   []string{"status"},
-		Producer: "readiness endpoint", Cadence: "per readiness probe", Wired: false,
+		Producer: "readiness endpoint", Cadence: "per readiness probe", Wired: true,
 	},
 	{
 		Name: "certwarden_http_request_duration_seconds", Type: "gauge",
@@ -119,6 +130,12 @@ var metricCatalog = []MetricDoc{
 		Help:     "ACME orders by status and challenge type.",
 		Labels:   []string{"challenge", "status"},
 		Producer: "ACME order worker", Cadence: "per order transition", Wired: true,
+	},
+	{
+		Name: "certwarden_renewal_duration_seconds", Type: "gauge",
+		Help:     "Duration of the last renewal attempt in seconds.",
+		Labels:   []string{"result"},
+		Producer: "renewal scheduler", Cadence: "per renewal attempt", Wired: true,
 	},
 	{
 		Name: "certwarden_renewals_total", Type: "counter",
