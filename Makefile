@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest all bench bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration ops-drill p8-acceptance pebble-integration post-install-acceptance pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest all backup-corruption-drill backup-corruption-drill-cron bench bench-agent-lifecycle bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough ops-regression p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -128,6 +128,11 @@ BENCH_ALERT_COUNT ?= 3
 # or three rows per certificate. Seeding is excluded from the timer.
 BENCH_RECONCILE_TIME ?= 1x
 BENCH_RECONCILE_COUNT ?= 3
+# Agent lifecycle telemetry: 100/1000/10000 agents, in-memory projection plus
+# Prometheus text rendering. 50 iterations per size keeps the run short while
+# still exercising whole-family replacement and label sorting.
+BENCH_AGENT_TIME ?= 50x
+BENCH_AGENT_COUNT ?= 3
 
 bench:
 	$(GO) test ./internal/store    -run '^$$' -bench . -benchtime=$(BENCH_STORE_TIME) -count=$(BENCH_COUNT)
@@ -173,6 +178,14 @@ bench-alerts:
 # SQLite-write bound, so compare medians on an idle machine.
 bench-reconcile:
 	$(GO) test ./internal/store -run '^$$' -bench 'BenchmarkAlertReconcileExpiry' -benchtime=$(BENCH_RECONCILE_TIME) -count=$(BENCH_RECONCILE_COUNT)
+
+# Agent lifecycle telemetry: serve's inventory projection (agent status and
+# last-seen gauges) and the /metrics text exposition at 100/1000/10000 agents.
+# In-memory CPU work, so unlike renewal/storage benchmarks this is stable on a
+# loaded host; compare medians and allocs/op across sizes.
+bench-agent-lifecycle:
+	$(GO) test ./internal/inventory -run '^$$' -bench 'BenchmarkAgentLifecycleProjection' -benchtime=$(BENCH_AGENT_TIME) -count=$(BENCH_AGENT_COUNT) -benchmem
+	$(GO) test ./internal/telemetry -run '^$$' -bench 'BenchmarkAgentLifecycleExposition' -benchtime=$(BENCH_AGENT_TIME) -count=$(BENCH_AGENT_COUNT) -benchmem
 
 # CLI UX smoke: help text, suggestions, actionable hints, exit codes, quiet,
 # color, and stdout/JSON separation. Builds both binaries in a temp directory.

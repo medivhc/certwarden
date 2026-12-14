@@ -1055,6 +1055,195 @@ tmpfs 控制组（同代码，`TMPDIR` 指向内存盘，`-count=5`）：
 - **不改变生产代码。** 本轮只新增基准、Makefile 入口和文档；`ReconcileExpiry`
   的实现与 P38 一致。
 
+## agent 生命周期遥测基准（p49）
+
+本节测量 p48 接线的 agent 生命周期投影与 `/metrics` 暴露成本：`serve` 每个
+`dashboard.refresh_interval`（默认 60s）从 SQLite 读取 agent 与安装报告，重建
+`certwarden_agents_total{status}` 与整族替换的
+`certwarden_agent_last_seen_seconds{agent}`；Prometheus 每次抓取再渲染文本 exposition。
+
+基准代码：
+
+- `internal/inventory/benchmark_test.go`：`BenchmarkAgentLifecycleProjection` 覆盖
+  100/1,000/10,000 个 active agent 的 `Refresh`，证书数据为空，仅衡量 agent 投影
+  （状态计数、last-seen 计算、标签构造与整族替换）。
+- `internal/telemetry/benchmark_test.go`：`BenchmarkAgentLifecycleExposition` 覆盖同规模
+  的 `SetAgentLastSeenSeries` + `Render`，即一次 scrape 的成本。
+
+复现：
+
+```bash
+make bench-agent-lifecycle
+# 等价
+go test ./internal/inventory -run '^$' -bench 'BenchmarkAgentLifecycleProjection' \
+  -benchtime=50x -count=3 -benchmem
+go test ./internal/telemetry -run '^$' -bench 'BenchmarkAgentLifecycleExposition' \
+  -benchtime=50x -count=3 -benchmem
+```
+
+测试环境：12th Gen Intel Core i7-12700、共 20 个逻辑线程、Linux、共享主机，
+Go 1.26.12；磁盘使用率约 98%，但本节为纯内存 CPU 工作，受磁盘影响很小。
+取 `-count=3` 的中位数：
+
+| agent 数 | `Refresh` 中位 | 分配 | 一次 scrape 中位 | 分配 |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 35.9 µs | 25.9 KB / 344 allocs | 82.8 µs | 50.4 KB / 729 allocs |
+| 1,000 | 324.5 µs | 401 KB / 3,060 allocs | 542 µs | 476 KB / 7,038 allocs |
+| 10,000 | 3.76 ms | 3.35 MB / 30.2k allocs | 7.03 ms | 5.93 MB / 70.1k allocs |
+
+判读：
+
+- 投影近似线性，约 0.38 µs/agent；10k agent 每 60s 刷新一次，平均 CPU 占用远低于
+  0.01%，不是调度或 API 的瓶颈。
+- scrape 约 0.70 µs/序列；10k agent 约 7 ms，远低于默认 10s scrape timeout。
+- 主要成本是 `map[string]time.Time` 与标签字符串的分配；若 fleet 继续增长到数十万，
+  应先降低基数（按域名/租户分片）或延长刷新周期，而不是缩短 scrape timeout。
+- 与 p48 的 `TestAgentTelemetryFollowsRevocation` 配合：吊销后的 agent 不进入
+  last-seen 序列，所以稳态序列数等于 active agent 数，不会因历史吊销持续增长。
+
+指标含义、告警映射与新增指标检查单见 [`TELEMETRY.md`](TELEMETRY.md) §6。
+
+## P50 告警生命周期 API 复跑（50/500）
+
+本轮同样不修改被测代码，只复跑 P33/P36/P38 的 `BenchmarkAlertLifecycleSQLite`，
+确认 p49 遥测目录与 p50 遥测接线（均为文档、契约测试与测试辅助代码）没有扰动告警
+生命周期路径，并在磁盘条件明显好于 P38 的窗口补一次对照。
+
+代码一致性：`HEAD` 与 P36/P38 的 `internal/store/alert_lifecycle_benchmark_test.go`
+逐字节一致（sha256 `2cd7a801…36aa413`）。P38 之后 `internal/alerts` /
+`internal/store` 的差异只有报名 token 的 agent 名校验、`ListCertificateExpiry`
+只读投影、`EvaluateExpiry` 的剩余天数下限，以及新增的到期对账基准；均不在
+`Notify`/`Acknowledge`/`Silence`/`Resolve` 的热路径上。
+
+命令形式不变：
+
+```bash
+make bench-alerts BENCH_ALERT_COUNT=5
+# 等价
+go test ./internal/store -run '^$' -bench 'BenchmarkAlertLifecycleSQLite' \
+  -benchtime=1x -count=5
+```
+
+正式采样于 2026-12-13（UTC 19:49–19:52）在 `origin/main` @ `a405527` 上进行，
+取 5 轮中位数。同期 load average 约 3.7–9.5；根分区使用率 99%、可用约 4.0 GiB；
+4 KiB `fsync` 中位 **7.55 ms**、P95 **7.80 ms**，接近历史低延迟窗口
+（P25 的 7.47/7.70 ms），明显好于 P38 的 13.85/28.10 ms。
+
+| 操作 | 并发 | p50 中位 | p95 中位 | p95 最大 | 吞吐中位 | 吞吐区间 |
+|---|---:|---:|---:|---:|---:|---:|
+| create | 50 | 4.83 ms | 57 ms | 61 ms | 3,236/s | 2,915–3,580/s |
+| ack | 50 | 4.08 ms | 58 ms | 60 ms | 2,118/s | 2,045–2,157/s |
+| silence | 50 | 0.72 ms | 51 ms | 60 ms | 8,056/s | 7,045–8,642/s |
+| resolve | 50 | 4.24 ms | 61 ms | 1,612 ms | 1,940/s | 254–2,250/s |
+| create | 500 | 160.54 ms | 422 ms | 1,945 ms | 2,405/s | 1,324–2,539/s |
+| ack | 500 | 192.80 ms | 610 ms | 2,102 ms | 1,765/s | 1,065–2,207/s |
+| silence | 500 | 58.59 ms | 261 ms | 276 ms | 4,797/s | 4,632–5,143/s |
+| resolve | 500 | 186.49 ms | 598 ms | 2,066 ms | 1,831/s | 1,066–2,174/s |
+
+与 P38 对比（p50 / 吞吐中位）：
+
+| 操作 | 并发 | P38 p50 | P50 p50 | Δ p50 | P38 吞吐 | P50 吞吐 | Δ 吞吐 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| create | 50 | 5.00 ms | 4.83 ms | -3.5% | 3,225/s | 3,236/s | +0.3% |
+| ack | 50 | 5.44 ms | 4.08 ms | -25.0% | 1,929/s | 2,118/s | +9.8% |
+| silence | 50 | 0.85 ms | 0.72 ms | -15.8% | 4,301/s | 8,056/s | +87.3% |
+| resolve | 50 | 4.39 ms | 4.24 ms | -3.4% | 2,037/s | 1,940/s | -4.8% |
+| create | 500 | 155.94 ms | 160.54 ms | +2.9% | 2,451/s | 2,405/s | -1.9% |
+| ack | 500 | 171.04 ms | 192.80 ms | +12.7% | 2,020/s | 1,765/s | -12.6% |
+| silence | 500 | 58.61 ms | 58.59 ms | -0.0% | 4,833/s | 4,797/s | -0.7% |
+| resolve | 500 | 193.15 ms | 186.49 ms | -3.4% | 1,765/s | 1,831/s | +3.7% |
+
+**500 并发 create/ack 的 7 轮复跑。** 上表 ack/500 的 +12.7% 由两轮约 2.0 s 的
+p95 停顿拉高；同窗口把这两个子项单独跑 7 轮（UTC 19:50–19:52，load 9.5）：
+
+| 操作 | 并发 | p50 中位 | p95 中位 | p95 最大 | 吞吐中位 | 吞吐区间 |
+|---|---:|---:|---:|---:|---:|---:|
+| create | 500 | 171.4 ms | 398 ms | 1,927 ms | 2,379/s | 1,310–2,583/s |
+| ack | 500 | 153.1 ms | 481 ms | 1,930 ms | 2,192/s | 1,211–2,246/s |
+
+对应 P38：create 155.94 ms / 2,451/s（+9.9% / -2.9%），ack 171.04 ms / 2,020/s
+（-10.5% / +8.5%）。ack 的 5 轮中位因此判定为共享盘停顿造成的假回归；create 的
+7 轮中位吞吐仍在 ±3% 内，p50 略高但 7 轮呈 140–186 ms 的双峰分布。
+
+分析：
+
+- **50 并发与 P38 持平或更好。** create/ack/resolve 的 p50 为 4.1–4.8 ms，吞吐
+  1.9k–3.2k/s；silence 0.72 ms / 8,056 ops/s，P38 的 4,301/s 被一轮 1.22 s 停顿
+  压低，本轮 5 轮均无该级停顿。
+- **500 并发没有代码退化。** create/silence/resolve 的 p50 与吞吐均在 ±4% 内；
+  ack 在 5 轮混跑中偏高，但 7 轮定向复跑为 153.1 ms / 2,192 ops/s，低于 P38。
+  同一窗口的另一次 5 轮全量跑（UTC 19:45，load 3.7）也出现 create/500 与 ack/500
+  的排名互换（193.0 ms vs 192.5 ms），说明 500 并发的中位在 ±15% 内随盘抖动，
+  不足以判定单项回归。
+- **p50 由排队而非 fsync 决定。** 本轮 fsync 中位从 13.85 ms 降到 7.55 ms，
+  但 500 并发 p50 仍在 150–190 ms：每个 worker 的 10 次操作排在单写者后面，
+  p50 反映批内中段排队，真正的 fsync 改善体现在 50 并发与低分位吞吐上。
+- **尾部仍由共享盘停顿主导。** 500 并发 p95 中位 0.26–0.61 s，5 轮中有 1–2 轮
+  出现 1.6–2.1 s 的单次停顿，吞吐区间呈约 2 倍的双峰（例如 create 1.3k–2.5k/s）。
+  这是宿主 I/O 争用，不是 API 路径变化；同期宿主上还有其他租户的 `bench.test`
+  在用满单核并持续读写。
+- **容量建议不变。** 对延迟敏感的批量 ack/resolve 仍建议按 100–200 路分批，
+  并避开续期落盘窗口；500 路突发可以完成，但 p95 会被共享盘放大。
+
+## P53 签发与批量续期复跑（100 并发 / 100 张）
+
+本轮不修改基准代码，复跑 P22/P23 引入、P25/P26 使用的签发与批量续期口径，确认
+P51 安全加固（证书名称/SAN、PEM 边界、密钥与 profile 校验）以及 p52 契约/运维合并
+没有让本地控制面热路径回退。测量项仍是：
+
+- `BenchmarkConcurrentIssuance100`：100 个 goroutine 同时签发新证书，覆盖密钥/证书
+  生成、校验、私钥封装、5 个文件与目录 `fsync`、SQLite 写入；不含 ACME 网络。
+- `BenchmarkBatchRenewal100`：100 张到期证书经生产 `ProcessDue`（默认 8 并发）完成
+  调度、签发、落盘、版本切换与 renewal 历史。
+
+命令与 P25 一致：
+
+```bash
+make bench-issue BENCH_ISSUE_COUNT=5
+# 等价
+go test ./internal/certrepo -run '^$' -bench 'BenchmarkConcurrentIssuance100' \
+  -benchtime=1x -count=5
+go test ./internal/renewal  -run '^$' -bench 'BenchmarkBatchRenewal100' \
+  -benchtime=1x -count=5
+```
+
+正式采样于 2026-12-13（UTC 23:21:07–23:21:24）在 `origin/main` @ `13b7a4f` 上进行，
+取 5 轮中位数。同期 load average 1.6–2.7；根分区使用率 99%、可用约 3.2 GiB；
+4 KiB `fsync` 中位 **7.10 ms**、P95 **7.70 ms**，与 P25 的低延迟窗口
+（7.47/7.70 ms）相当。`TMPDIR`/`GOTMPDIR` 均指向 `/tmp`。
+
+| 场景 | 中位批次耗时 | 单证书 | 吞吐中位 | 采样区间（不含离群） | 分配/批 |
+|---|---:|---:|---:|---:|---:|
+| 100 并发签发 | 164.0 ms | 1.64 ms | 609.8 certs/s | 144.4–249.6 ms（400.6–692.4/s） | 6.0–6.2 MB / 93.1–94.2 k allocs |
+| 100 张批量续期 | 0.773 s | 7.73 ms | 129.3 renewals/s | 730.3–775.1 ms（129.0–136.9/s） | 7.8 MB / 141.3–141.7 k allocs |
+
+5 轮中各有一次共享盘停顿：签发 1.442 s（69.4 certs/s），续期 5.951 s
+（16.8 renewals/s）；表内中位数已排除其影响，离群值与 P26 记录的 1.85 s / 4.37 s
+同源，不是稳定吞吐。
+
+与上两轮基线对比：
+
+| 场景 | P25（`-count=5`） | P26（`-count=7`） | P53（`-count=5`） | Δ vs P25 |
+|---|---:|---:|---:|---:|
+| 100 并发签发 | 163.9 ms / 610 certs/s | 158 ms / ~633 certs/s | 164.0 ms / 609.8 certs/s | +0.1% / -0.0% |
+| 100 张批量续期 | 0.776 s / 129 renewals/s | 934 ms / ~107 renewals/s | 0.773 s / 129.3 renewals/s | -0.4% / +0.2% |
+
+分析：
+
+- **与同口径 P25 基本重合。** 签发中位相差 0.1%，批量续期相差 0.4%，单证书
+  1.64 ms / 7.73 ms 与 P25 的 1.64 ms / 7.76 ms 一致；P51/P52 的改动没有改变
+  本地控制面的量级。
+- **相对 P26 的 7 轮基线也没有回归。** P26 的续期中位 934 ms 是更差磁盘窗口下的
+  结果，本轮 773 ms 反而更好；签发的 164 ms 落在 P26 151–164 ms 区间端点上。
+  绝对差异来自共享盘 fsync，而不是算法变化。
+- **p23 的落盘调优仍然有效。** 相对 P22 串行基线（签发 279.9 ms / 357 certs/s，
+  批量续期 5.51 s / 18.2 renewals/s），本轮签发约 **1.7×**、批量续期约 **7.1×**，
+  与 P25/P26 的结论一致。
+- **批内分配没有放大。** 签发约 93–94 k allocs / 6 MB，续期约 141 k allocs /
+  7.8 MB（约 78 KB/张），与 P25/P26 同量级；加并发只重叠 fsync 等待。
+- **尾延迟仍由共享盘决定。** 本轮 fsync 中位虽低，5 轮内仍各撞上一次 1.4 s / 6.0 s
+  停顿；容量评估继续使用中位数和区间，不用单次最好成绩。
+
 ## 容量建议
 
 以 90 天证书、30 天续期窗口估算：稳态每日续期量 ≈ `证书数 / 90`。
