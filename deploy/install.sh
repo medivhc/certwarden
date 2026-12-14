@@ -30,6 +30,8 @@ agent_config=${AGENT_CONFIG:-$config_dir/agent.yaml}
 backup_dir=${BACKUP_DIR:-/var/backups/certwarden}
 staging_dir=${STAGING_DIR:-/var/backups/certwarden-staging}
 systemd_dir=${SYSTEMD_DIR:-/etc/systemd/system}
+ops_drill_dir=${OPS_DRILL_DIR:-/var/lib/certwarden-ops-drill}
+ops_drill_env="$config_dir/ops-drill.env"
 caddyfile=${CADDYFILE:-/etc/caddy/Caddyfile}
 caddy_snippet=${CADDY_SNIPPET:-/etc/caddy/certwarden.caddy}
 
@@ -46,6 +48,7 @@ opt_keep=3
 opt_to=""
 opt_health_url=""
 opt_skip_service_check=0
+opt_ops_drill_timer=0
 
 say() { printf '%s: %s\n' "$prog" "$*"; }
 warn() { printf '%s: warning: %s\n' "$prog" "$*" >&2; }
@@ -99,6 +102,8 @@ options:
   --email ADDRESS        optional ACME account e-mail for the Caddy snippet
   --no-caddy             do not write the Caddy snippet
   --no-systemd           do not install units or touch systemd
+  --with-ops-drill-timer install and enable the monthly alert/rotation drill timer
+                         (requires a source checkout at REPO_DIR in ops-drill.env)
   --no-start             enable units but do not start services
   --force                overwrite an existing server.yaml / agent.yaml
   --keep N               number of old binary versions to retain (default 3)
@@ -123,6 +128,7 @@ parse_flags() {
 		--email) opt_email=${2:?}; shift 2 ;;
 		--no-caddy) opt_caddy=0; shift ;;
 		--no-systemd) opt_systemd=0; shift ;;
+		--with-ops-drill-timer) opt_ops_drill_timer=1; shift ;;
 		--no-start) opt_start=0; shift ;;
 		--force) opt_force=1; shift ;;
 		--keep) opt_keep=${2:?}; shift 2 ;;
@@ -409,6 +415,22 @@ install_env_files() {
 	else
 		say "keeping existing $corruption_env"
 	fi
+	if [ "$opt_ops_drill_timer" = 1 ]; then
+		if [ ! -f "$(p "$ops_drill_env")" ]; then
+			{
+				printf 'REPO_DIR=%s\n' "$repo_dir"
+				printf 'REPORT_DIR=%s/reports\n' "$ops_drill_dir"
+				printf 'RETENTION_RUNS=8\n'
+				printf 'PROFILE=quick\n'
+				printf 'SKIP_BENCH=1\n'
+				printf 'WARDEN_SERVER_BIN=%s/warden-server\n' "$bin_dir"
+				printf 'GO=go\n'
+				printf 'LOCK_FILE=/run/lock/certwarden-ops-drill.lock\n'
+			} | write_file "$ops_drill_env" 0600 root:root
+		else
+			say "keeping existing $ops_drill_env"
+		fi
+	fi
 }
 
 install_scripts() {
@@ -417,6 +439,9 @@ install_scripts() {
 	install_file "$repo_dir/deploy/scripts/certwarden-drill.sh" "$sbin_dir/certwarden-drill.sh" 0750 root:root
 	install_file "$repo_dir/scripts/drill-backup-corruption.sh" "$sbin_dir/certwarden-backup-corruption.sh" 0750 root:root
 	install_file "$repo_dir/deploy/scripts/certwarden-backup-corruption-drill.sh" "$sbin_dir/certwarden-backup-corruption-drill.sh" 0750 root:root
+	if [ "$opt_ops_drill_timer" = 1 ]; then
+		install_file "$repo_dir/deploy/scripts/certwarden-ops-drill.sh" "$sbin_dir/certwarden-ops-drill.sh" 0750 root:root
+	fi
 }
 
 install_unit() {
@@ -443,6 +468,10 @@ install_units() {
 	install_unit certwarden-restore-drill.timer
 	install_unit certwarden-drill.service
 	install_unit certwarden-drill.timer
+	if [ "$opt_ops_drill_timer" = 1 ]; then
+		install_unit certwarden-ops-drill.service
+		install_unit certwarden-ops-drill.timer
+	fi
 	if [ -n "$opt_agent_binary" ]; then
 		install_unit certwarden-agent.service
 	fi
@@ -459,6 +488,9 @@ enable_units() {
 	fi
 	have systemctl || { warn "systemctl not found; units were installed but not enabled"; return 0; }
 	local units=(certwarden-server.service certwarden-backup.timer certwarden-restore-drill.timer certwarden-drill.timer)
+	if [ "$opt_ops_drill_timer" = 1 ]; then
+		units+=(certwarden-ops-drill.timer)
+	fi
 	if [ -n "$opt_agent_binary" ]; then
 		units+=(certwarden-agent.service)
 	fi
@@ -831,6 +863,20 @@ cmd_doctor() {
 			fail_check "unit missing: $systemd_dir/$unit"
 		fi
 	done
+	if [ "$opt_ops_drill_timer" = 1 ]; then
+		for unit in certwarden-ops-drill.service certwarden-ops-drill.timer; do
+			if [ -f "$(p "$systemd_dir/$unit")" ]; then
+				pass "unit $unit"
+			else
+				fail_check "unit missing: $systemd_dir/$unit"
+			fi
+		done
+		if [ -x "$(p "$sbin_dir/certwarden-ops-drill.sh")" ]; then
+			pass "script $sbin_dir/certwarden-ops-drill.sh"
+		else
+			fail_check "script missing or not executable: $sbin_dir/certwarden-ops-drill.sh"
+		fi
+	fi
 
 	local script
 	for script in "$sbin_dir/certwarden-backup.sh" "$sbin_dir/certwarden-restore-drill.sh" \

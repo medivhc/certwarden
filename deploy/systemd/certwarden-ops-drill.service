@@ -1,0 +1,22 @@
+[Unit]
+Description=Monthly certwarden alert/rotation drill
+Documentation=file:///usr/share/doc/certwarden/RUNBOOK.md
+After=local-fs.target
+ConditionPathExists=/etc/certwarden/ops-drill.env
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+EnvironmentFile=/etc/certwarden/ops-drill.env
+ExecStart=/usr/local/sbin/certwarden-ops-drill.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/certwarden-ops-drill /run/lock
