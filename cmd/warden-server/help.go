@@ -301,16 +301,23 @@ var serverCommandSpecs = map[string]commandSpec{
 		notes: []string{"--header may be repeated; use --dry-run to validate the payload first."},
 	},
 	"audit": {
-		summary: "inspect the append-only admin audit log",
+		summary: "inspect, export, or prune the append-only admin audit log",
 		usage: []string{
 			"warden-server audit [--data-dir DIR] [--db PATH]",
 			"                    [--since DURATION|TIME] [--until DURATION|TIME]",
 			"                    [--action A] [--actor A] [--target T] [--limit N] [--json]",
+			"warden-server audit export --out FILE [--data-dir DIR] [--db PATH]",
+			"                    [--since DURATION|TIME] [--until DURATION|TIME]",
+			"                    [--action A] [--actor A] [--target T] [--json]",
+			"warden-server audit prune --older-than DURATION|TIME [--apply]",
+			"                    [--data-dir DIR] [--db PATH] [--json]",
 		},
 		description: []string{
 			"Read administrative actions recorded by the serve admin API directly from",
 			"SQLite. No running serve process is required, so the log remains available",
 			"on stopped or freshly restored hosts.",
+			"export writes every matching entry as JSON Lines in chronological order with",
+			"a SHA-256 checksum; prune defaults to a dry-run and only deletes with --apply.",
 		},
 		examples: []cliui.Example{
 			{Comment: "show the last day of admin activity", Command: "warden-server audit --since 24h"},
@@ -318,10 +325,20 @@ var serverCommandSpecs = map[string]commandSpec{
 				Comment: "inspect agent changes for one target as JSON",
 				Command: "warden-server audit --since 7d --action agent.revoke --target agt_... --json",
 			},
+			{
+				Comment: "archive matching entries before retention cleanup",
+				Command: "warden-server audit export --out /var/backups/certwarden/audit.jsonl --since all --json",
+			},
+			{
+				Comment: "preview and apply retention older than 90 days",
+				Command: "warden-server audit prune --older-than 90d --apply --json",
+			},
 		},
 		notes: []string{
 			"Durations are relative to now and accept a day suffix (24h, 7d); 'all' removes the lower bound.",
 			"Times use RFC3339; --since is inclusive and --until is exclusive.",
+			"export ignores the list limit and writes oldest entries first; prune keeps entries at the cutoff.",
+			"prune --older-than requires a positive duration or past RFC3339 timestamp and is dry-run without --apply.",
 		},
 	},
 	"alerts": {

@@ -75,6 +75,9 @@ type Store interface {
 	// Audit
 	RecordAudit(ctx context.Context, e *model.AuditEntry) error
 	ListAudit(ctx context.Context, filter AuditFilter) ([]*model.AuditEntry, error)
+	ExportAudit(ctx context.Context, filter AuditFilter, fn func(*model.AuditEntry) error) error
+	CountAuditBefore(ctx context.Context, cutoff time.Time) (int, error)
+	PruneAudit(ctx context.Context, cutoff time.Time) (int, error)
 
 	// Alert lifecycle
 	GetAlert(ctx context.Context, key string) (*alerts.Alert, error)

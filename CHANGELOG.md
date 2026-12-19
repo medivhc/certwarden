@@ -35,6 +35,14 @@
 
 ### Added
 
+- 管理审计归档导出与保留清理（p58-audit-retention）：在 append-only 管理审计日志上补齐
+  `docs/ACCEPTANCE-AUDIT.md` R3 缺口。存储层新增 `ExportAudit`（按时间正序流式回调、
+  忽略列表 limit）、`CountAuditBefore` 与 `PruneAudit`（`at < cutoff`，等于截止时间保留）；
+  CLI 新增 `warden-server audit export --out FILE`（JSON Lines、自动建目录、0600 临时
+  文件原子替换、回执含 count/bytes/SHA-256）与 `warden-server audit prune --older-than`
+  （默认 dry-run，仅 `--apply` 删除；拒绝 0/负数/`all`/未来时间戳）。`--json` 报告字段与
+  干跑语义写入 `docs/CLI.md`，`help audit` 同步；验收记录见
+  [`docs/acceptance/p58-audit-retention.md`](docs/acceptance/p58-audit-retention.md)。
 - 管理员审计动作发射测试补全（p57-par-audit-emit）：为 `docs/ACCEPTANCE-AUDIT.md`
   R5 记录的 `agent.create`、`order.continue`、`order.cancel`、`certificate.revoke`
   补齐真实 HTTP 路由到 SQLite `audit_log` 的专项测试，校验 target/actor/request id/detail
