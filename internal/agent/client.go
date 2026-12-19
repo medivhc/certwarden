@@ -218,7 +218,11 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, body an
 		}
 	}
 	endpoints := []string{strings.TrimRight(c.cfg.ServerURL, "/")}
-	if c.cfg.FallbackURL != "" && strings.TrimRight(c.cfg.FallbackURL, "/") != endpoints[0] {
+	// Fallback is only an escape hatch for idempotent reads. Replaying a POST
+	// (one-time enroll token, refresh rotation, report, renewal request) on
+	// another endpoint could duplicate side effects, so non-idempotent methods
+	// stay on the primary endpoint and are retried by the next sync loop.
+	if idempotentMethod(method) && c.cfg.FallbackURL != "" && strings.TrimRight(c.cfg.FallbackURL, "/") != endpoints[0] {
 		endpoints = append(endpoints, strings.TrimRight(c.cfg.FallbackURL, "/"))
 	}
 	var lastErr error
@@ -262,13 +266,18 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, body an
 				}
 				break
 			}
-			if retryableStatus(resp.StatusCode) && attempt+1 < attempts {
+			if retryableStatus(resp.StatusCode) {
 				_ = resp.Body.Close()
 				lastErr = &HTTPError{StatusCode: resp.StatusCode, Message: "transient server error"}
-				if waitErr := c.retryWait(ctx, attempt); waitErr != nil {
-					return nil, waitErr
+				if attempt+1 < attempts {
+					if waitErr := c.retryWait(ctx, attempt); waitErr != nil {
+						return nil, waitErr
+					}
+					continue
 				}
-				continue
+				// Retries for this endpoint are exhausted. Break so an
+				// idempotent GET/HEAD can try fallback_url, if configured.
+				break
 			}
 			err = decodeResponse(resp, out)
 			_ = resp.Body.Close()
@@ -282,6 +291,10 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, body an
 		lastErr = fmt.Errorf("agent: no server endpoint configured")
 	}
 	return nil, lastErr
+}
+
+func idempotentMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
 }
 
 func retryableStatus(status int) bool {

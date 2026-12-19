@@ -14,7 +14,7 @@ func TestCrossPlatformDocsAndCIWiring(t *testing.T) {
 		"Windows", "Android", "Termux",
 		"GOOS=windows", "GOOS=android",
 		"service install", "hooks_disabled", "no-hooks",
-		"退避", "fallback_url", "ETag",
+		"退避", "fallback_url", "ETag", "GET/HEAD", "只发往主端点",
 		"C:\\ProgramData\\certwarden",
 	} {
 		if !strings.Contains(platforms, want) {

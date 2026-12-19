@@ -11,13 +11,8 @@ import (
 // /data/data/com.termux/files/usr). Keeping agent files there means an
 // unprivileged Termux install works without root or Android storage grants.
 func termuxBase() string {
-	if prefix := os.Getenv("PREFIX"); prefix != "" {
-		return prefix
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".certwarden")
-	}
-	return "/data/data/com.termux/files/usr"
+	home, err := os.UserHomeDir()
+	return resolveTermuxBase(os.Getenv("PREFIX"), home, err)
 }
 
 // DefaultAgentConfigPath is the Termux-friendly configuration path.

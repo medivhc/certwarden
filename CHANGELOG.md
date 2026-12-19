@@ -35,6 +35,14 @@
 
 ### Added
 
+- 三平台矩阵补齐与弱网分发收敛（p56-xplat-matrix）：把 Windows/Android 平台专属逻辑抽成
+  可跨宿主测试的共享实现——Termux 路径优先级（`resolveTermuxBase`）、Windows 钩子适配规则
+  （`windowsCommandSpec`，`.bat/.cmd` 走 `cmd.exe /D /C`、`.ps1` 走非交互 PowerShell）、
+  Windows `current` 目录镜像切换（`mirrorCurrentDir`）与服务参数解析；`hooks_disabled` 时
+  安装器与同步循环都不接线钩子。分发客户端修复主端点 5xx 重试耗尽后不切 `fallback_url`
+  的问题，并把 fallback 限制为 GET/HEAD，POST（enroll/refresh/报告/续期请求）只发主端点，
+  避免非幂等副作用被重放；新增 ETag/304 与退避抖动边界测试。验收记录见
+  [`docs/acceptance/p56-xplat-matrix.md`](docs/acceptance/p56-xplat-matrix.md)。
 - 运维容量与可观测性深化（p55-ops-capacity）：接通三处此前只有文档、没有样本的观察点。
   `/readyz` 的每次探针现在产生 `certwarden_health_checks_total{status="ready|not_ready"}`
   （`health.Checker.SetObserver` + `AgentAPI.SetMonitoring`），状态码与 JSON 不变。inventory
