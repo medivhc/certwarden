@@ -173,8 +173,20 @@ func runUI(ui *cliui.UI, args []string) error {
 		return runAlertsUI(ui, args[1:])
 	case "dashboard":
 		return runDashboardUI(ui, args[1:])
-	case "keys", "dns", "domain", "agent", "issue", "order", "cert":
-		return errs.ErrNotImplemented
+	case "keys":
+		return runKeysUI(ui, args[1:])
+	case "dns":
+		return runDNSCommandUI(ui, args[1:])
+	case "domain":
+		return runDomainCommandUI(ui, args[1:])
+	case "agent":
+		return runAgentCommandUI(ui, args[1:])
+	case "issue":
+		return runIssueUI(ui, args[1:])
+	case "order":
+		return runOrderCommandUI(ui, args[1:])
+	case "cert":
+		return runCertCommandUI(ui, args[1:])
 	default:
 		return unknownCommand(args[0])
 	}
@@ -323,10 +335,6 @@ func runHelp(ui *cliui.UI, args []string) error {
 	name := args[0]
 	if name == "help" {
 		ui.RenderRoot(serverRootHelp(version))
-		return nil
-	}
-	if isReservedCommand(name) {
-		ui.RenderCommand(reservedCommandHelp(name))
 		return nil
 	}
 	if !isKnownCommand(name) {

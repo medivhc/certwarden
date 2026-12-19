@@ -35,6 +35,18 @@
 
 ### Added
 
+- 管理命令行与只读 admin API（p60-admin-cli）：实现此前预留的七个 `warden-server` 管理命令。
+  `dns`（list/add）、`domain`（list/add）、`agent`（list/create/grants/revoke）、`issue`、
+  `order`（show/continue/--cancel）、`cert`（list/--expiring/renew/revoke）通过新增
+  `internal/adminclient` 的 Unix socket 客户端调用本地 admin API，统一支持 `--socket`、
+  `--actor`（写入 `X-Admin-Actor` 审计）与 `--json`；`keys list`/`keys rotate-token` 直接
+  管理 `<data_dir>/token-signing/`，原子写入 `0600` 新 key 且保留旧 key 供验签（重启 serve
+  后生效，不打印私钥）。admin API 新增四个只读端点：`GET /v1/admin/providers`（不返回凭据）、
+  `GET /v1/admin/domains`、`GET /v1/admin/orders/{id}`、`GET /v1/admin/certificates`
+  （`?expiring=30d|720h` 只返回未吊销且窗口内到期的证书），同步 OpenAPI schema、契约测试与
+  snapshot；`help`/根帮助不再把管理命令标为 reserved，`docs/CLI.md`、`docs/DESIGN.md`、
+  `docs/DEPLOY.md` 同步命令与端点说明。验收记录见
+  [`docs/acceptance/p60-admin-cli.md`](docs/acceptance/p60-admin-cli.md)。
 - 管理面控制平面四个预留端点落地（p59-admin-control-plane）：把 `POST /v1/admin/providers`、
   `POST /v1/admin/domains`、`POST /v1/admin/backup`、`POST /v1/admin/verify` 从 501 占位
   升级为真实实现。新增 `store.UpsertDNSProvider`/`GetDNSProvider`/`ListDNSProviders` 与

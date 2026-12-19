@@ -134,6 +134,21 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/providers:
+    get:
+      operationId: adminListDNSProviders
+      tags: [admin]
+      summary: List stored DNS providers without credential material.
+      responses:
+        "200":
+          description: Stored DNS providers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSProviderList"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
     post:
       operationId: adminAddDNSProvider
       tags: [admin]
@@ -158,6 +173,21 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/domains:
+    get:
+      operationId: adminListDomains
+      tags: [admin]
+      summary: List domain-to-DNS-provider bindings.
+      responses:
+        "200":
+          description: Configured domains.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainList"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
     post:
       operationId: adminAddDomain
       tags: [admin]
@@ -245,6 +275,26 @@ paths:
           $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/orders/{id}:
+    get:
+      operationId: adminGetOrder
+      tags: [admin]
+      summary: Fetch the current state and diagnostics of one ACME order.
+      parameters:
+        - $ref: "#/components/parameters/AdminID"
+      responses:
+        "200":
+          description: Current order record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOrder"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/orders/{id}/continue:
     post:
       operationId: adminContinueOrder
@@ -265,6 +315,30 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "409":
           $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/admin/certificates:
+    get:
+      operationId: adminListCertificates
+      tags: [admin]
+      summary: List certificate metadata without private key material.
+      parameters:
+        - name: expiring
+          in: query
+          description: Only return non-revoked certificates expiring within this window (for example 30d or 720h).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Certificate metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCertificateList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/certificates/{id}/renew:
@@ -886,6 +960,14 @@ components:
         timeout: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    DNSProviderList:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/DNSProviderResponse"
     CreateDomainRequest:
       type: object
       additionalProperties: false
@@ -904,6 +986,65 @@ components:
         dns_provider: { type: string }
         notes: { type: string }
         created_at: { type: string, format: date-time }
+    DomainList:
+      type: object
+      required: [domains]
+      properties:
+        domains:
+          type: array
+          items:
+            $ref: "#/components/schemas/DomainResponse"
+    AdminOrder:
+      type: object
+      required: [id, account_id, names, challenge_type, status, error, attempts, idempotency_key, trigger, created_at, updated_at]
+      properties:
+        id: { type: string }
+        account_id: { type: string }
+        names:
+          type: array
+          items: { type: string }
+        challenge_type:
+          type: string
+          enum: [dns-01, http-01]
+        status:
+          type: string
+          enum: [queued, awaiting_dns, processing, valid, invalid, expired, canceled]
+        error: { type: string }
+        attempts: { type: integer }
+        idempotency_key: { type: string }
+        trigger:
+          type: string
+          enum: [manual, scheduler, agent, ari]
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AdminCertificate:
+      type: object
+      required: [id, primary_domain, key_type, issuer, serial, fingerprint_sha256, not_before, not_after, status, current_version, order_id, created_at, updated_at]
+      properties:
+        id: { type: string }
+        primary_domain: { type: string }
+        key_type: { type: string }
+        issuer: { type: string }
+        serial: { type: string }
+        fingerprint_sha256: { type: string }
+        not_before: { type: string, format: date-time }
+        not_after: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [active, revoked, expired]
+        current_version: { type: integer }
+        order_id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+    AdminCertificateList:
+      type: object
+      required: [certificates]
+      properties:
+        certificates:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminCertificate"
     BackupResponse:
       type: object
       required: [out, format, created_at, schema_version, data_dir, files, size_bytes]

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/medivhc/certwarden/internal/cryptox"
 	"github.com/medivhc/certwarden/internal/platform"
@@ -145,6 +146,148 @@ func (k *FileKeyring) ActiveKID() string {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
 	return k.activeKID
+}
+
+// SigningKeySummary is the credential-free view of one token signing key on
+// disk. Private key bytes are never returned by ListSigningKeys.
+type SigningKeySummary struct {
+	KID     string
+	Path    string
+	ModTime time.Time
+	Active  bool
+}
+
+// ListSigningKeys validates and lists <dir>/*.key in activation order. The
+// newest key (by modification time, then kid for deterministic ties) is the
+// active signing key, matching LoadOrCreateKeyring. A missing directory is an
+// empty keyring rather than an error so `keys list` is safe before first boot.
+func ListSigningKeys(dir string) ([]SigningKeySummary, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, fmt.Errorf("auth: signing key directory is required")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []SigningKeySummary{}, nil
+		}
+		return nil, fmt.Errorf("auth: read signing key directory: %w", err)
+	}
+	out := make([]SigningKeySummary, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".key") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		key, err := cryptox.LoadSigningKey(path)
+		if err != nil {
+			return nil, fmt.Errorf("auth: load %s: %w", path, err)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, fmt.Errorf("auth: stat %s: %w", path, err)
+		}
+		out = append(out, SigningKeySummary{KID: key.KID, Path: path, ModTime: info.ModTime().UTC()})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ModTime.Equal(out[j].ModTime) {
+			return out[i].KID < out[j].KID
+		}
+		return out[i].ModTime.Before(out[j].ModTime)
+	})
+	if len(out) > 0 {
+		out[len(out)-1].Active = true
+	}
+	return out, nil
+}
+
+// RotateSigningKey generates a new Ed25519 token signing key, writes it as
+// <dir>/<kid>.key with 0600 permissions using an atomic rename, and leaves all
+// existing keys in place so tokens signed by the previous key still verify.
+// The new key becomes active on the next serve start; the returned path is the
+// file that was written.
+func RotateSigningKey(dir string) (*cryptox.SigningKey, string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, "", fmt.Errorf("auth: signing key directory is required")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, "", fmt.Errorf("auth: create signing key directory: %w", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, "", fmt.Errorf("auth: read signing key directory: %w", err)
+	}
+	var latest time.Time
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".key") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, "", fmt.Errorf("auth: stat %s: %w", entry.Name(), err)
+		}
+		if info.ModTime().After(latest) {
+			latest = info.ModTime()
+		}
+	}
+	var key *cryptox.SigningKey
+	var path string
+	for attempt := 0; attempt < 3; attempt++ {
+		generated, err := cryptox.GenerateSigningKey()
+		if err != nil {
+			return nil, "", err
+		}
+		candidate := filepath.Join(dir, generated.KID+".key")
+		if _, err := os.Stat(candidate); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return nil, "", fmt.Errorf("auth: check signing key path: %w", err)
+		}
+		key = generated
+		path = candidate
+		break
+	}
+	if key == nil {
+		return nil, "", fmt.Errorf("auth: could not allocate a unique signing key id")
+	}
+	data, err := cryptox.MarshalSigningKey(key)
+	if err != nil {
+		return nil, "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".rotate-*.tmp")
+	if err != nil {
+		return nil, "", fmt.Errorf("auth: create temporary signing key: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return nil, "", fmt.Errorf("auth: chmod temporary signing key: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return nil, "", fmt.Errorf("auth: write signing key: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return nil, "", fmt.Errorf("auth: sync signing key: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, "", fmt.Errorf("auth: close signing key: %w", err)
+	}
+	activeAt := time.Now().UTC()
+	if !latest.IsZero() && !activeAt.After(latest) {
+		activeAt = latest.Add(time.Second)
+	}
+	if err := os.Chtimes(tmpName, activeAt, activeAt); err != nil {
+		return nil, "", fmt.Errorf("auth: timestamp signing key: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return nil, "", fmt.Errorf("auth: activate signing key: %w", err)
+	}
+	if err := syncDir(dir); err != nil {
+		return nil, "", err
+	}
+	return key, path, nil
 }
 
 func syncDir(dir string) error {

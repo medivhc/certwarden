@@ -1,6 +1,6 @@
 {
   "comment": "Generated from docs/openapi.yaml by TestOpenAPIContractSnapshot -update. Do not edit by hand.",
-  "sha256": "c91cbb47f80eea3ea623a8375393120914ce8412e67d7a3005989969d575b6b2",
+  "sha256": "3fd1de458e68cb3827e73699cb192941cfc227adbd02f4116b533f9947be02bb",
   "document": {
     "components": {
       "parameters": {
@@ -193,6 +193,167 @@
             "version",
             "created_at",
             "grants"
+          ],
+          "type": "object"
+        },
+        "AdminCertificate": {
+          "properties": {
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "current_version": {
+              "type": "integer"
+            },
+            "fingerprint_sha256": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "key_type": {
+              "type": "string"
+            },
+            "not_after": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "not_before": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "order_id": {
+              "type": "string"
+            },
+            "primary_domain": {
+              "type": "string"
+            },
+            "revoked_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "serial": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "active",
+                "revoked",
+                "expired"
+              ],
+              "type": "string"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "primary_domain",
+            "key_type",
+            "issuer",
+            "serial",
+            "fingerprint_sha256",
+            "not_before",
+            "not_after",
+            "status",
+            "current_version",
+            "order_id",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "AdminCertificateList": {
+          "properties": {
+            "certificates": {
+              "items": {
+                "$ref": "#/components/schemas/AdminCertificate"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "certificates"
+          ],
+          "type": "object"
+        },
+        "AdminOrder": {
+          "properties": {
+            "account_id": {
+              "type": "string"
+            },
+            "attempts": {
+              "type": "integer"
+            },
+            "challenge_type": {
+              "enum": [
+                "dns-01",
+                "http-01"
+              ],
+              "type": "string"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "idempotency_key": {
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "status": {
+              "enum": [
+                "queued",
+                "awaiting_dns",
+                "processing",
+                "valid",
+                "invalid",
+                "expired",
+                "canceled"
+              ],
+              "type": "string"
+            },
+            "trigger": {
+              "enum": [
+                "manual",
+                "scheduler",
+                "agent",
+                "ari"
+              ],
+              "type": "string"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "account_id",
+            "names",
+            "challenge_type",
+            "status",
+            "error",
+            "attempts",
+            "idempotency_key",
+            "trigger",
+            "created_at",
+            "updated_at"
           ],
           "type": "object"
         },
@@ -901,6 +1062,20 @@
           },
           "type": "object"
         },
+        "DNSProviderList": {
+          "properties": {
+            "providers": {
+              "items": {
+                "$ref": "#/components/schemas/DNSProviderResponse"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "providers"
+          ],
+          "type": "object"
+        },
         "DNSProviderResponse": {
           "properties": {
             "created_at": {
@@ -938,6 +1113,20 @@
             "timeout",
             "created_at",
             "updated_at"
+          ],
+          "type": "object"
+        },
+        "DomainList": {
+          "properties": {
+            "domains": {
+              "items": {
+                "$ref": "#/components/schemas/DomainResponse"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "domains"
           ],
           "type": "object"
         },
@@ -1818,6 +2007,46 @@
           ]
         }
       },
+      "/v1/admin/certificates": {
+        "get": {
+          "operationId": "adminListCertificates",
+          "parameters": [
+            {
+              "description": "Only return non-revoked certificates expiring within this window (for example 30d or 720h).",
+              "in": "query",
+              "name": "expiring",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AdminCertificateList"
+                  }
+                }
+              },
+              "description": "Certificate metadata."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "List certificate metadata without private key material.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
       "/v1/admin/certificates/{id}/renew": {
         "post": {
           "operationId": "adminRenewCertificate",
@@ -1932,6 +2161,31 @@
         }
       },
       "/v1/admin/domains": {
+        "get": {
+          "operationId": "adminListDomains",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/DomainList"
+                  }
+                }
+              },
+              "description": "Configured domains."
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "List domain-to-DNS-provider bindings.",
+          "tags": [
+            "admin"
+          ]
+        },
         "post": {
           "operationId": "adminAddDomain",
           "requestBody": {
@@ -2011,6 +2265,41 @@
           ]
         }
       },
+      "/v1/admin/orders/{id}": {
+        "get": {
+          "operationId": "adminGetOrder",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/AdminID"
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AdminOrder"
+                  }
+                }
+              },
+              "description": "Current order record."
+            },
+            "404": {
+              "$ref": "#/components/responses/NotFound"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "Fetch the current state and diagnostics of one ACME order.",
+          "tags": [
+            "admin"
+          ]
+        }
+      },
       "/v1/admin/orders/{id}/continue": {
         "post": {
           "operationId": "adminContinueOrder",
@@ -2050,6 +2339,31 @@
         }
       },
       "/v1/admin/providers": {
+        "get": {
+          "operationId": "adminListDNSProviders",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/DNSProviderList"
+                  }
+                }
+              },
+              "description": "Stored DNS providers."
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
+            }
+          },
+          "summary": "List stored DNS providers without credential material.",
+          "tags": [
+            "admin"
+          ]
+        },
         "post": {
           "operationId": "adminAddDNSProvider",
           "requestBody": {

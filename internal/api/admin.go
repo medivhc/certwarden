@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -673,6 +674,81 @@ func (a *AdminAPI) AddDomain(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// dnsProviderList is the GET /v1/admin/providers envelope. Entries use the
+// same credential-free DTO as the write endpoint.
+type dnsProviderList struct {
+	Providers []dnsProviderResponse `json:"providers"`
+}
+
+// ListDNSProviders implements GET /v1/admin/providers. Stored configs are
+// decrypted only to recover the non-secret zone/timeout metadata; credentials
+// never leave the server.
+func (a *AdminAPI) ListDNSProviders(w http.ResponseWriter, r *http.Request) {
+	if a.Store == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "store is not configured")
+		return
+	}
+	if a.MasterKey == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "master key is not configured")
+		return
+	}
+	providers, err := a.Store.ListDNSProviders(r.Context())
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	out := make([]dnsProviderResponse, 0, len(providers))
+	for _, provider := range providers {
+		plain, err := a.MasterKey.DecryptConfig(provider.Name, provider.Kind, provider.ConfigEnc)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "decrypt dns provider configuration failed")
+			return
+		}
+		var cfg dns.ManagedConfig
+		if err := json.Unmarshal(plain, &cfg); err != nil {
+			writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "decode dns provider configuration failed")
+			return
+		}
+		out = append(out, dnsProviderResponse{
+			Name:      provider.Name,
+			Kind:      provider.Kind,
+			Zone:      cfg.Zone,
+			Timeout:   cfg.Timeout,
+			CreatedAt: provider.CreatedAt,
+			UpdatedAt: provider.UpdatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, dnsProviderList{Providers: out})
+}
+
+type domainList struct {
+	Domains []domainResponse `json:"domains"`
+}
+
+// ListDomains implements GET /v1/admin/domains.
+func (a *AdminAPI) ListDomains(w http.ResponseWriter, r *http.Request) {
+	if a.Store == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "store is not configured")
+		return
+	}
+	domains, err := a.Store.ListDomains(r.Context())
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	out := make([]domainResponse, 0, len(domains))
+	for _, domain := range domains {
+		out = append(out, domainResponse{
+			Name:        domain.Name,
+			Zone:        domain.Zone,
+			DNSProvider: domain.DNSProvider,
+			Notes:       domain.Notes,
+			CreatedAt:   domain.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, domainList{Domains: out})
+}
+
 // challengeTypes are the challenge types the admin API accepts and publishes.
 // tls-alpn-01 exists in the agent protocol but is not created through this API.
 var challengeTypes = []protocol.ChallengeType{
@@ -916,6 +992,150 @@ func (a *AdminAPI) RevokeCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "certificate.revoke", cert.ID, map[string]any{"reason": int(req.Reason)})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// adminOrder is the full order projection returned by GET
+// /v1/admin/orders/{id}. Optional diagnostic fields are always present so
+// scripts can rely on a stable object shape.
+type adminOrder struct {
+	ID             string                 `json:"id"`
+	AccountID      string                 `json:"account_id"`
+	Names          []string               `json:"names"`
+	ChallengeType  protocol.ChallengeType `json:"challenge_type"`
+	Status         model.OrderStatus      `json:"status"`
+	Error          string                 `json:"error"`
+	Attempts       int                    `json:"attempts"`
+	IdempotencyKey string                 `json:"idempotency_key"`
+	Trigger        model.OrderTrigger     `json:"trigger"`
+	CreatedAt      time.Time              `json:"created_at"`
+	UpdatedAt      time.Time              `json:"updated_at"`
+}
+
+// GetOrder implements GET /v1/admin/orders/{id}.
+func (a *AdminAPI) GetOrder(w http.ResponseWriter, r *http.Request) {
+	if a.Store == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "store is not configured")
+		return
+	}
+	order, err := a.Store.GetOrder(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "order not found")
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, adminOrder{
+		ID:             order.ID,
+		AccountID:      order.AccountID,
+		Names:          nonNilStrings(order.Domains),
+		ChallengeType:  order.ChallengeType,
+		Status:         order.Status,
+		Error:          order.Error,
+		Attempts:       order.Attempts,
+		IdempotencyKey: order.IdempotencyKey,
+		Trigger:        order.Trigger,
+		CreatedAt:      order.CreatedAt,
+		UpdatedAt:      order.UpdatedAt,
+	})
+}
+
+// adminCertificate is one row of GET /v1/admin/certificates. The logical
+// certificate record is metadata only; PEM material and private keys stay out
+// of the admin response.
+type adminCertificate struct {
+	ID                string                  `json:"id"`
+	PrimaryDomain     string                  `json:"primary_domain"`
+	KeyType           protocol.KeyType        `json:"key_type"`
+	Issuer            string                  `json:"issuer"`
+	Serial            string                  `json:"serial"`
+	FingerprintSHA256 string                  `json:"fingerprint_sha256"`
+	NotBefore         time.Time               `json:"not_before"`
+	NotAfter          time.Time               `json:"not_after"`
+	Status            model.CertificateStatus `json:"status"`
+	CurrentVersion    int                     `json:"current_version"`
+	OrderID           string                  `json:"order_id"`
+	CreatedAt         time.Time               `json:"created_at"`
+	UpdatedAt         time.Time               `json:"updated_at"`
+	RevokedAt         *time.Time              `json:"revoked_at,omitempty"`
+}
+
+type adminCertificateList struct {
+	Certificates []adminCertificate `json:"certificates"`
+}
+
+// parseExpiringWindow parses --expiring / ?expiring= filters. It accepts Go
+// durations plus a day suffix such as 30d.
+func parseExpiringWindow(raw string) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.HasSuffix(raw, "d") {
+		days, err := strconv.ParseFloat(strings.TrimSuffix(raw, "d"), 64)
+		if err != nil || math.IsNaN(days) || math.IsInf(days, 0) || days <= 0 ||
+			days > float64(math.MaxInt64)/float64(24*time.Hour) {
+			return 0, errors.New("expiring window must be a positive duration")
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
+	}
+	window, err := time.ParseDuration(raw)
+	if err != nil || window <= 0 {
+		return 0, errors.New("expiring window must be a positive duration")
+	}
+	return window, nil
+}
+
+// ListCertificates implements GET /v1/admin/certificates. When the expiring
+// query parameter is present, only non-revoked certificates that expire within
+// the given window are returned.
+func (a *AdminAPI) ListCertificates(w http.ResponseWriter, r *http.Request) {
+	if a.Store == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "store is not configured")
+		return
+	}
+	var cutoff time.Time
+	if raw := strings.TrimSpace(r.URL.Query().Get("expiring")); raw != "" {
+		window, err := parseExpiringWindow(raw)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "expiring must be a positive duration such as 720h or 30d")
+			return
+		}
+		cutoff = a.now().UTC().Add(window)
+	}
+	certs, err := a.Store.ListCertificates(r.Context())
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	out := make([]adminCertificate, 0, len(certs))
+	for _, cert := range certs {
+		if !cutoff.IsZero() {
+			if cert.Status == model.CertificateRevoked || cert.NotAfter.After(cutoff) {
+				continue
+			}
+		}
+		var revokedAt *time.Time
+		if cert.RevokedAt != nil {
+			utc := cert.RevokedAt.UTC()
+			revokedAt = &utc
+		}
+		out = append(out, adminCertificate{
+			ID:                cert.ID,
+			PrimaryDomain:     cert.PrimaryDomain,
+			KeyType:           cert.KeyType,
+			Issuer:            cert.Issuer,
+			Serial:            cert.Serial,
+			FingerprintSHA256: cert.FingerprintSHA256,
+			NotBefore:         cert.NotBefore,
+			NotAfter:          cert.NotAfter,
+			Status:            cert.Status,
+			CurrentVersion:    cert.CurrentVersion,
+			OrderID:           cert.OrderID,
+			CreatedAt:         cert.CreatedAt,
+			UpdatedAt:         cert.UpdatedAt,
+			RevokedAt:         revokedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, adminCertificateList{Certificates: out})
 }
 
 // PublishDashboard implements POST /v1/admin/dashboard/publish. It rebuilds
