@@ -264,6 +264,10 @@ make alert-selftest
 
 ### 4.1 到期看板与 telemetry 对账
 
+`make dashboard-drill` 可在隔离 SQLite 数据目录中复跑看板 `--json`/`--out` 发布、
+`status.json` 对账、阈值重分类与护栏失败闭合，不接触生产目录；演练细节见
+[`DASHBOARD.md`](DASHBOARD.md) §3.1。
+
 看板 `status.json` 与 `/metrics` 必须讲同一件事：两者都使用 `dashboard.Evaluate` 和同一组
 `dashboard.thresholds`（默认 30d/7d），并在同一 `dashboard.refresh_interval` 内刷新。
 页面状态优先级为 `revoked > expired > critical > warning > ok`；`days_left` 向上取整，

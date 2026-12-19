@@ -366,6 +366,7 @@ make cli-ux-smoke            # CLI 帮助、建议、错误提示、退出码、
 make alert-scenarios         # alert-test 全部场景 + 并发风暴 + 不可达 webhook
 make alert-selftest          # 三级告警矩阵、payload 与指标契约
 make alert-escalation-drill  # 告警升级 CLI 演练：ack/静默/转义 key resolve/护栏 + 报告
+make dashboard-drill         # 看板发布 CLI 演练：状态/漂移/阈值/原子发布/护栏 + 报告
 make alert-lifecycle-e2e     # ack/静默/升级/恢复/重复 + 真实 SQLite 与 HTTP webhook
 make docs-consistency        # OpenAPI 路由契约 + CLI/发布清单/告警文档一致性
 make install-test            # 安装器 staging 端到端
@@ -415,6 +416,15 @@ make release-verify          # 校验 dist/：校验和、MANIFEST、包内容�
 以及空过滤器/缺失记录/非法状态的非零拒绝；结果写入
 `dist/alert-escalation-drill-<UTC>/alert-escalation-drill.json` 与 `.md`（报告目录可用
 `ALERT_ESCALATION_REPORT_DIR` 覆盖）。它不连生产数据库、不需要 root 或网络。
+
+`make dashboard-drill` 是可运行的看板发布 CLI 演练：在隔离 SQLite 数据目录中预置覆盖
+`ok`/`warning`/`critical`/`expired`/`revoked` 的证书、多 SAN、续期记录、agent 与漂移报告，
+用真实 `warden-server dashboard --json` / `dashboard --out` 校验 summary、排序、`days_left`
+取整、状态优先级、逐证书漂移去重、4 个静态文件的原子发布与 `status.json` 对账，再用
+`--warning 336h --critical 72h` 验证阈值重分类，并确认无 `--out/--json`、非法阈值、
+缺失数据库和多余参数全部失败闭合；结果写入
+`dist/dashboard-drill-<UTC>/dashboard-drill.json` 与 `.md`（报告目录可用
+`DASHBOARD_DRILL_REPORT_DIR` 覆盖）。它不连生产数据库、不需要 root 或网络。
 
 > 完整、可签字、含证据记录的发布前门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 > 本节的命令是其中的自动化部分；CI 会执行除基准以外的这些门禁。
@@ -467,7 +477,7 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `deploy/pre-release-check.sh` 通过（版本、资产、脚本、构建、gofmt/vet/test）；
 - [ ] `make check` 与 `make cli-ux-smoke` 通过（含 CLI 帮助、错误提示与 JSON 输出检查）；
 - [ ] `make lint` 与 `make security-scan` 通过（staticcheck、gosec、govulncheck 零告警）；
-- [ ] `make alert-scenarios`、`make alert-selftest`、`make alert-escalation-drill` 通过；
+- [ ] `make alert-scenarios`、`make alert-selftest`、`make alert-escalation-drill`、`make dashboard-drill` 通过；
 - [ ] `make alert-lifecycle-e2e` 与 `make docs-consistency` 通过，验收记录写入
       [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md) 与
       [`docs/acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；

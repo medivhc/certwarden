@@ -122,6 +122,7 @@ make alert-scenarios
 make alert-selftest
 make alert-threshold-drill
 make alert-escalation-drill
+make dashboard-drill
 make release-preflight
 make rollback-drill
 make alert-lifecycle-e2e
@@ -151,6 +152,10 @@ make clean-install-smoke
       `list` 转义 key 输出、按证书 `alerts ack`、`silence`/`silences`/`unsilence`、按
       escaped key 精确 `resolve`，以及空过滤器/缺失记录/非法状态拒绝；报告写入
       `dist/alert-escalation-drill-<UTC>/alert-escalation-drill.json`。
+- [ ] `make dashboard-drill` 通过：隔离数据目录中真实 `warden-server dashboard` 的
+      `--json` 快照（五种状态、优先级、排序、`days_left`、续期、漂移去重）与 `dashboard --out`
+      的 4 文件原子发布、`status.json` 对账、`336h/72h` 阈值重分类及护栏拒绝；报告写入
+      `dist/dashboard-drill-<UTC>/dashboard-drill.json`。
 - [ ] `make release-preflight` 通过：版本/CHANGELOG/OpenAPI/release notes、全部
       `docs/acceptance/*.md` 在 CHANGELOG 与清单中的索引、必需发布资产、`pre-release-check`
       元数据、阈值演练与 `docs-consistency`；报告写入
@@ -385,9 +390,11 @@ restore: ______________________________
 - [ ] `docs/acceptance/p64-par-ops.md`：`make alert-escalation-drill` 告警升级 CLI 演练
       （ack/静默/转义 key resolve/护栏、JSON/Markdown 报告）、转义 key 文档与 2026-12-19
       基准刷新已记录，并与本清单一致。
-- [ ] `docs/acceptance/p65-next.md`：未知路径/错误方法 JSON `ErrorEnvelope`（404/405 +
-      `Allow`）、`method_not_allowed` 错误码与 1 MiB 请求体上限 `x-max-body-bytes` 契约及
-      OpenAPI 快照更新已记录，并与本清单、CHANGELOG 一致。
+- [ ] `docs/acceptance/p64-next.md`：JSON 请求 Content-Type 契约（非 JSON 头返回 400
+      `bad_request`、空体可选 POST 兼容与 R4 关闭）已记录，并与本清单、CHANGELOG 一致。
+- [ ] `docs/acceptance/p65-par-ops.md`：`make dashboard-drill` 看板发布 CLI 演练
+      （五种状态/漂移、原子发布与 `status.json` 对账、阈值重分类、护栏）、DASHBOARD/RUNBOOK
+      接线与基准刷新已记录，并与本清单一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
