@@ -32,7 +32,7 @@
 
 因此本文第 2～4 章描述的是**目标部署形态**：分发面（注册、令牌刷新、证书拉取、报告、续期请求）与
 节点 agent 已可用；配置 `acme.cas` 后，`serve` 会在启动时注册 ACME 账户并运行订单与续期 worker，
-dashboard 发布等其余子系统仍按各自状态标记。第 5～7 章的备份、恢复、恢复演练、
+dashboard 静态页发布、告警生命周期与 telemetry 投影均已接线。第 5～7 章的备份、恢复、恢复演练、
 全链路 drill、版本化发布、续期失败告警和 P8 端到端验收检查单是**当前已经可以执行**的部分。任何
 “契约示例”命令都应在 staging 环境先验证，再用于生产。
 
@@ -1010,7 +1010,10 @@ make alert-selftest
 
 规则覆盖：服务不可抓取、`/readyz` 失败、HTTP 5xx 比例、证书 14 天/3 天到期、续期失败/连续失败、ACME 订单失败、DNS-01 失败、agent 分发 5xx、agent 失联、看板发布失败，以及活跃证书规模/续期扫描耗时的容量告警。证书到期、续期失败、服务不可用三条主线均按 L1/L2/L3 三级升级；容量告警使用独立的 `scenario=capacity`，不参与该抑制链。`make alert-selftest` 会校验三级矩阵、指标/标签契约和三种严重度的投递路径。服务端自身 webhook 告警（第 5 章）与 Prometheus/Alertmanager 是两条独立通道，生产建议同时启用。容量阈值、复测命令与分片路径见 [`RUNBOOK.md` §7](RUNBOOK.md#7-容量与规模)。
 
-当前 `serve` 已提供注册/分发 API 和健康/指标端点，并在配置 `acme.cas` 后由真实订单/续期 worker 更新 ACME、续期与告警指标；dashboard 发布等其余业务指标仍随对应子系统接线生效。`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
+当前 `serve` 已提供注册/分发 API、健康/指标端点、看板周期发布与告警生命周期，并在配置
+`acme.cas` 后由真实订单/续期 worker 更新 ACME、订单、DNS、续期与告警指标；p56 起
+catalog 中全部指标 family 均已接线（订单/ACME/DNS 样本依赖 `acme.cas` 与实际订单执行）。
+`warden-server drill` 会实际渲染 `/metrics` 并校验续期与到期序列，可作为监控接线的最小冒烟检查。
 
 ### 6.4 日志与审计
 

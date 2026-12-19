@@ -308,6 +308,29 @@ restore: ______________________________
 - [ ] `docs/acceptance/p51-release-iter.md`：p50 遥测接线的发布回归（build/vet/test 全绿、
       看板发布 `ok`/`error` 枚举与规则/文档一致）已记录，p48-next 至 p50 的 CHANGELOG
       条目齐全，并与本清单一致。
+- [ ] `docs/acceptance/p52-contract.md`：OpenAPI 全量快照、响应枚举从 Go 常量派生与
+      `reload_status` 枚举补齐已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p52-ops-iter.md`：`make ops-regression` 组合回归入口、p51 合并修复
+      与报告字段已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/cw-next-sec.md`：p51 安全审计结论复核、补齐的 7 组边界测试与
+      `validateFullchain` 单实现收敛已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p53-bench-iter.md`：签发/批量续期基准复跑数据与无回归判读已记录，
+      并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p54-ops-iter.md`：告警生命周期跨进程回归与可选月度 ops-drill
+      timer 的安装、变量和失败处置已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p55-ops-capacity.md`：readiness、告警生命周期与续期耗时/超时遥测
+      接线及目标/非目标已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p56-reserved-metrics.md`：distribution/DNS-01 预留指标接线、
+      catalog 无预留 family 与告警可触发证据已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p56-xplat-matrix.md`：三平台共享逻辑测试、GET/HEAD fallback 约束与
+      仍需真机验收的人工项已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p57-rfc2136-dns.md`：RFC 2136 provider、TSIG/zone 边界测试与示例
+      凭据已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p57-par-audit-emit.md`：`agent.create`、`order.continue`、
+      `order.cancel`、`certificate.revoke` 专项审计发射测试与验收文档证据已记录，并与
+      本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p58-par-release-status.md`：发布/运维文档状态对账、发布说明与
+      CHANGELOG p52–p57 补齐及文档契约测试已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

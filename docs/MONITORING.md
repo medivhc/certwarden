@@ -369,8 +369,9 @@ L1/L2/L3 矩阵与 `tier`/`severity` 映射；`deploy/tests/alert-selftest.sh` �
 ## 7. 已知限制
 
 - `serve` 已提供注册/分发/健康、证书总数、逐证书到期秒数、看板派生状态/漂移与调度扫描
-  耗时指标；订单、DNS 等指标尚未全部由生产调度器产生，规则可以安全加载，待对应子系统
-  接线后自动生效。
+  耗时指标；p56 起 catalog 中全部 telemetry family 均已接线，订单、ACME、DNS 指标在配置
+  `acme.cas` 并实际处理订单后产生样本。若将来新增预留 family，在对应生产路径接线前不会
+  产生样本，状态见 [`TELEMETRY.md`](TELEMETRY.md) §2/§7。
 - `certwarden_certificate_expiry_seconds` 由 `serve` 按 `dashboard.refresh_interval`
   从 SQLite 逐证书刷新，按主域名暴露；已吊销证书不产生序列，重复主域名取最早到期的一张。
   多 SAN 证书其余域名不在该序列中，单域名视图以看板 `names` 为准。

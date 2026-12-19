@@ -460,4 +460,4 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] 按 §5.4/§6.3 演练一次 agent 分批升级与旧 agent 二进制回滚；
 - [ ] 按 [`DEPLOY.md` §7](DEPLOY.md#7-端到端上线验收演练p8-检查单) 完成上线验收记录表；
 - [ ] 按 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md) 完成安全、可观测性、回滚准备与签字；
-- [ ] 归档发布说明，记录已知限制（dashboard 发布与真实公网 DNS 验收待完成；ACME 调度已接线）。
+- [ ] 归档发布说明，记录已知限制（真实公网 ACME/DNS 与平台真机验收项；dashboard 发布、ACME 调度与全部遥测 family 均已接线）。

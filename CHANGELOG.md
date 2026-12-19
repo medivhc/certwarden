@@ -35,14 +35,16 @@
 
 ### Added
 
-- 管理审计归档导出与保留清理（p58-audit-retention）：在 append-only 管理审计日志上补齐
-  `docs/ACCEPTANCE-AUDIT.md` R3 缺口。存储层新增 `ExportAudit`（按时间正序流式回调、
-  忽略列表 limit）、`CountAuditBefore` 与 `PruneAudit`（`at < cutoff`，等于截止时间保留）；
-  CLI 新增 `warden-server audit export --out FILE`（JSON Lines、自动建目录、0600 临时
-  文件原子替换、回执含 count/bytes/SHA-256）与 `warden-server audit prune --older-than`
-  （默认 dry-run，仅 `--apply` 删除；拒绝 0/负数/`all`/未来时间戳）。`--json` 报告字段与
-  干跑语义写入 `docs/CLI.md`，`help audit` 同步；验收记录见
-  [`docs/acceptance/p58-audit-retention.md`](docs/acceptance/p58-audit-retention.md)。
+- RFC 2136 DNS-01 provider（p57-rfc2136-dns）：`internal/dns` 的 `rfc2136` 从占位实现
+  升级为可用 provider，支持 TSIG 认证动态增删 `_acme-challenge` TXT、传播检查、UDP
+  截断回退 TCP 与 zone 边界校验；示例凭据与部署说明见 `deploy/examples/rfc2136.json`
+  与 `docs/DEPLOY.md`。验收记录见
+  [`docs/acceptance/p57-rfc2136-dns.md`](docs/acceptance/p57-rfc2136-dns.md)。
+- 遥测预留指标清零（p56-ops-iter）：分发 API 的 `certwarden_distribution_requests_total`
+  与 DNS-01 的 `certwarden_dns_present_total`/`_seconds` 接入真实生产调用点；catalog
+  不再有 `Wired=false` family，`CertwardenDistributionErrors` 与 `CertwardenDNSFailures`
+  告警可收到样本。验收记录见
+  [`docs/acceptance/p56-reserved-metrics.md`](docs/acceptance/p56-reserved-metrics.md)。
 - 管理员审计动作发射测试补全（p57-par-audit-emit）：为 `docs/ACCEPTANCE-AUDIT.md`
   R5 记录的 `agent.create`、`order.continue`、`order.cancel`、`certificate.revoke`
   补齐真实 HTTP 路由到 SQLite `audit_log` 的专项测试，校验 target/actor/request id/detail
@@ -378,6 +380,13 @@
 
 ### Changed
 
+- 发布与运维文档状态对账（p58-par-release-status）：移除 `README.md`、`docs/DEPLOY.md`、
+  `docs/MONITORING.md` 与 `docs/RELEASE.md` 中“dashboard 发布待接线”“订单/DNS 指标尚未
+  由生产产生”等过期表述；`docs/RELEASE-NOTES-GA.md` 覆盖范围、验收链接与变更摘要补齐
+  到 p57，`RELEASE-CHECKLIST.md` 补齐 p52–p57 报告项，并补记此前遗漏的 p52-contract、
+  p56-ops-iter、p57-rfc2136-dns CHANGELOG 条目。新增发布状态契约测试防止过期口径回归；
+  不改生产行为。验收记录见
+  [`docs/acceptance/p58-par-release-status.md`](docs/acceptance/p58-par-release-status.md)。
 - 发布回归与迭代记录核对（p51-release-iter）：在 `origin/main` @ `663e117` 上复跑
   `gofmt -l .`、`go build ./...`、`go vet ./...`、`go test ./... -count=1` 与
   `make docs-consistency`，全部通过；定向复核 p50 遥测接线契约与看板发布值域，
@@ -438,6 +447,10 @@
 
 ### Fixed
 
+- OpenAPI 响应枚举与快照复核（p52-contract）：`openAPIEnums` 改为从 Go 常量派生，
+  新增 `TestOpenAPIResponseEnumCoverage` 遍历响应枚举；补齐 `AgentCertStatus.reload_status`
+  的 `ok|failed|skipped|pending` 枚举并更新契约快照。验收记录见
+  [`docs/acceptance/p52-contract.md`](docs/acceptance/p52-contract.md)。
 - 修复 p51 security-audit 合并产生的重复声明与测试冲突（p52-ops-iter）：
   `internal/certutil/certutil.go` 同时保留两套常量与两个 `ValidateLeaf`，
   `internal/acme`、`internal/certrepo`、`internal/agent` 也重复调用
