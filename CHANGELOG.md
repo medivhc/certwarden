@@ -435,6 +435,15 @@
   2026-12-19 基于 `b3d4fa6` 的签发/续期、告警生命周期、到期对账与 agent 遥测基准复跑。
   不改生产行为。验收记录见
   [`docs/acceptance/p61-par-ops.md`](docs/acceptance/p61-par-ops.md)。
+- 发布预检演练与验收索引补齐（p62-par-ops）：新增 `deploy/tests/release-preflight.sh` 与
+  `make release-preflight`，串联版本/`CHANGELOG.md`/`docs/openapi.yaml`/release notes 一致性、
+  全部 `docs/acceptance/*.md` 在 CHANGELOG 与 `RELEASE-CHECKLIST.md` 的索引检查、必需发布
+  资产、`deploy/pre-release-check.sh --skip-tests --allow-dirty --json`、`make alert-threshold-drill`
+  与 `make docs-consistency`，并输出 `release-preflight.json`/`.md` 报告；补齐
+  `RELEASE-CHECKLIST.md` 中 `make alert-threshold-drill`、`make release-preflight` 及 p60/p61
+  与历史验收归档索引；在 `docs/benchmarks.md` 记录 2026-12-19 基于 `2ce96c0` 的基准复跑。
+  不改生产行为。验收记录见
+  [`docs/acceptance/p62-par-ops.md`](docs/acceptance/p62-par-ops.md)。
 - 发布与运维文档状态对账（p58-par-release-status）：移除 `README.md`、`docs/DEPLOY.md`、
   `docs/MONITORING.md` 与 `docs/RELEASE.md` 中“dashboard 发布待接线”“订单/DNS 指标尚未
   由生产产生”等过期表述；`docs/RELEASE-NOTES-GA.md` 覆盖范围、验收链接与变更摘要补齐

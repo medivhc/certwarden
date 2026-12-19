@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-scenarios alert-selftest alert-threshold-drill all backup-corruption-drill backup-corruption-drill-cron bench bench-agent-lifecycle bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough ops-regression p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-verify rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-scenarios alert-selftest alert-threshold-drill all backup-corruption-drill backup-corruption-drill-cron bench bench-agent-lifecycle bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough ops-regression p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-preflight release-verify rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -76,6 +76,18 @@ security-scan: $(TOOLS_BIN)/gosec $(TOOLS_BIN)/govulncheck
 PRE_RELEASE_FLAGS ?=
 pre-release-check:
 	@GO="$(GO)" VERSION="$(VERSION)" bash deploy/pre-release-check.sh $(PRE_RELEASE_FLAGS)
+
+# Fast release preflight drill: release metadata, acceptance-report indexing in
+# CHANGELOG.md and RELEASE-CHECKLIST.md, required assets, metadata-only
+# pre-release-check, alert-threshold-drill, and docs-consistency. Writes
+# dist/release-preflight-<UTC>/release-preflight.{json,md}.
+RELEASE_PREFLIGHT_REPORT_DIR ?=
+RELEASE_PREFLIGHT_FLAGS ?=
+release-preflight:
+	@set -eu; \
+		args=""; \
+		[ -n "$(RELEASE_PREFLIGHT_REPORT_DIR)" ] && args="$$args --report-dir $(RELEASE_PREFLIGHT_REPORT_DIR)"; \
+		GO="$(GO)" bash deploy/tests/release-preflight.sh $$args $(RELEASE_PREFLIGHT_FLAGS)
 
 # Cross-platform gate: build and vet the agent (and the rest of the module) for
 # Windows and Android, then compile every test binary for both targets. CI runs
