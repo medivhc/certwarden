@@ -358,6 +358,7 @@ curl -fsS https://warden.example.com/healthz
 ```bash
 deploy/pre-release-check.sh  # 元数据 + 脚本 + 版本化构建 + gofmt/vet/test
 make release-preflight       # 元数据 + 验收索引 + 阈值演练 + 文档契约 + JSON/Markdown 报告
+make rollback-drill          # 隔离 staging：升级/回滚/失败自动回滚/--to 演练 + 报告
 make check                   # gofmt + vet + go test（含发布契约测试）
 make lint                    # staticcheck（固定版本，安装到 bin/tools）
 make security-scan           # gosec + govulncheck（固定版本，必须零告警）
@@ -398,6 +399,13 @@ make release-verify          # 校验 dist/：校验和、MANIFEST、包内容�
 `deploy/pre-release-check.sh --skip-tests --allow-dirty --json` 元数据门禁，再串起
 `make alert-threshold-drill` 与 `make docs-consistency`，并把逐步结果写入
 `dist/release-preflight-<UTC>/release-preflight.json` 与 `.md`。它不替代完整构建/测试门禁。
+
+`make rollback-drill` 是可运行的升级/回滚演练：在隔离 `CERTWARDEN_ROOT` 中构建 v1/v2 两个
+`warden-server` 并安装 v1，升级 v2 校验 `pre-upgrade-<UTC>.tar.gz` 备份、版本指针与 `doctor`，
+回滚 v1 后验证，再注入 verify 失败的坏二进制确认升级失败会自动回滚 v1，最后用
+`rollback --to v2` 显式切回并复验 master key 不变、数据目录可校验；结果写入
+`dist/rollback-drill-<UTC>/rollback-drill.json` 与 `.md`（报告目录可用
+`ROLLBACK_DRILL_REPORT_DIR` 覆盖）。它不需要 root、systemd、网络或生产数据。
 
 > 完整、可签字、含证据记录的发布前门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 > 本节的命令是其中的自动化部分；CI 会执行除基准以外的这些门禁。

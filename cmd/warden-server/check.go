@@ -34,6 +34,10 @@ const (
 	defaultCheckRepeatedFailed = 3
 )
 
+// checkNow is the clock used when checkOptions.Now is nil. Tests may override
+// it to pin boundary-day assertions; production always uses time.Now.
+var checkNow = time.Now
+
 type checkItem struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
@@ -236,7 +240,7 @@ func checkThresholdsFromRules(rules []alerts.Rule) (int, int, error) {
 func collectCheck(opts checkOptions) *checkReport {
 	nowFn := opts.Now
 	if nowFn == nil {
-		nowFn = time.Now
+		nowFn = checkNow
 	}
 	now := nowFn().UTC()
 	if opts.WarnDays <= 0 {

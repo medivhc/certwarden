@@ -34,6 +34,7 @@ make lint           # staticcheck 静态分析（固定版本）
 make security-scan  # gosec + govulncheck（固定版本）
 make pre-release-check # 发布前自检：版本/CHANGELOG/资产/脚本/构建/测试
 make release-preflight # 快速发布预检：元数据/验收索引/阈值演练/文档契约 + JSON/Markdown 报告
+make rollback-drill    # 可运行升级/回滚演练：v1→v2 预备份→回滚→失败自动回滚→--to v2
 make cli-ux-smoke   # CLI 帮助、错误提示、退出码、颜色与 JSON 输出
 make build          # bin/warden-server、bin/warden-agent
 make cross-check    # windows/amd64、android/arm64 构建/vet/测试编译

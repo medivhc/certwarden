@@ -19,6 +19,9 @@ import (
 //   - alert rule evaluation rounding and severity around the 30/14/7/1d edges.
 func TestP61AlertThresholdDrill(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	prevNow := checkNow
+	checkNow = func() time.Time { return now }
+	t.Cleanup(func() { checkNow = prevNow })
 	rulesPath := filepath.Join("..", "..", "deploy", "examples", "alert-rules.yaml")
 
 	t.Run("check defaults 14/3", func(t *testing.T) {

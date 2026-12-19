@@ -451,6 +451,17 @@
   与历史验收归档索引；在 `docs/benchmarks.md` 记录 2026-12-19 基于 `2ce96c0` 的基准复跑。
   不改生产行为。验收记录见
   [`docs/acceptance/p62-par-ops.md`](docs/acceptance/p62-par-ops.md)。
+- 升级回滚演练与基准刷新（p63-par-ops）：新增可执行 `deploy/tests/rollback-drill.sh` 与
+  `make rollback-drill`，在隔离 `CERTWARDEN_ROOT` 中构建并安装 v1 → 升级 v2（断言
+  `pre-upgrade-*.tar.gz` 备份、版本指针与 `doctor`）→ 回滚 v1 → 注入失败二进制验证升级自动
+  回滚 v1 → `rollback --to v2` 显式切换 → 校验 `doctor`、数据目录 `verify` 与 master key
+  不变，并输出 JSON/Markdown 报告；新增 `TestP63RollbackDrillContract` /
+  `TestP63RollbackDrillRuns`；将 `make rollback-drill` 纳入 `RELEASE-CHECKLIST.md` 并在
+  README/RELEASE 文档记录；补记 `docs/acceptance/p61-next.md` 的发布清单索引；修复
+  `TestP61AlertThresholdDrill` 依赖真实时钟导致跨整点后边界桶漂移的问题（`checkNow` 测试
+  时钟注入），不改变生产默认行为；在 `docs/benchmarks.md` 记录 2026-12-19 基于 `5c91cfb`
+  的基准复跑。验收记录见
+  [`docs/acceptance/p63-par-ops.md`](docs/acceptance/p63-par-ops.md)。
 - 发布与运维文档状态对账（p58-par-release-status）：移除 `README.md`、`docs/DEPLOY.md`、
   `docs/MONITORING.md` 与 `docs/RELEASE.md` 中“dashboard 发布待接线”“订单/DNS 指标尚未
   由生产产生”等过期表述；`docs/RELEASE-NOTES-GA.md` 覆盖范围、验收链接与变更摘要补齐

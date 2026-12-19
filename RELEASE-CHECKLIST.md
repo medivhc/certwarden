@@ -122,6 +122,7 @@ make alert-scenarios
 make alert-selftest
 make alert-threshold-drill
 make release-preflight
+make rollback-drill
 make alert-lifecycle-e2e
 make docs-consistency
 make install-test
@@ -149,6 +150,9 @@ make clean-install-smoke
       `docs/acceptance/*.md` 在 CHANGELOG 与清单中的索引、必需发布资产、`pre-release-check`
       元数据、阈值演练与 `docs-consistency`；报告写入
       `dist/release-preflight-<UTC>/release-preflight.json`。
+- [ ] `make rollback-drill` 通过：隔离 `CERTWARDEN_ROOT` 中 v1 安装 → v2 升级（生成
+      pre-upgrade 备份）→ 回滚 v1 → 坏二进制升级自动回滚 → `rollback --to v2` → 回滚后
+      `doctor`/`verify`/master key 不变；报告写入 `dist/rollback-drill-<UTC>/rollback-drill.json`。
 - [ ] `make alert-lifecycle-e2e` 通过：真实 SQLite 与 HTTP 接收端覆盖基线链路和 4 个独立场景
       （ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），并断言恢复通知不受 ack/silence 影响；
       记录见 [`docs/acceptance/p38-ga-ops-e2e.md`](docs/acceptance/p38-ga-ops-e2e.md)。
@@ -359,10 +363,15 @@ restore: ______________________________
       OpenAPI/契约测试与验收证据已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/acceptance/p60-par-release-index.md`：管理面控制平面在 `CHANGELOG.md`、
       `docs/RELEASE-NOTES-GA.md` 与发布清单中的索引恢复与契约测试已记录。
+- [ ] `docs/acceptance/p61-next.md`：上游 CA/DNS 可用性错误码（`ca_unavailable`/`dns_unavailable`）
+      的 503 映射、OpenAPI 契约、`docs/contract-audit.md`/`docs/DESIGN.md`/`docs/FAQ.md` 口径与
+      回归测试已记录，并与本清单、CHANGELOG 一致。
 - [ ] `docs/acceptance/p61-par-ops.md`：告警阈值单页对账表、`make alert-threshold-drill` 边界
       演练、Prometheus/Alertmanager 契约与 2026-12-19 基准复跑已记录，并与本清单一致。
 - [ ] `docs/acceptance/p62-par-ops.md`：`make release-preflight` 发布预检演练、验收归档/清单
       全量索引与基准刷新已记录，且 `make release-preflight` 通过。
+- [ ] `docs/acceptance/p63-par-ops.md`：`make rollback-drill` 升级/回滚演练、v1→v2 预备份、
+      failed upgrade auto-rollback、`rollback --to v2` 显式回滚与基准刷新已记录，并与本清单一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
