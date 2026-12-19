@@ -117,6 +117,10 @@ Prometheus 规则是独立通道，阈值直接写在
 
 ### 2.5 阈值与升级路径
 
+单页阈值对账表（webhook / `check` / Prometheus / Alertmanager）见
+[`alert-thresholds.md`](alert-thresholds.md)，可用 `make alert-threshold-drill` 跑边界日
+演练与规则契约；本节说明通道差异与升级时限。
+
 服务端 webhook/SMTP 与 Prometheus 是独立通道，阈值和升级语义不同；值班时应以**事件的实际
 severity/tier 和下方阈值**为准，不要把“已收到通知”当成“已处置”。服务端 payload 本身没有
 `tier` 标签，续期失败按剩余天数（向上取整）映射到 L2/L3；webhook 的到期 L3 边界是 ≤7d，

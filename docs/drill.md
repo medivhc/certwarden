@@ -27,6 +27,9 @@ deploy/rotation-drill.sh --dry-run
 # 告警链路 + 轮换风暴 + BenchmarkRotationStorm smoke 的一键演练
 make ops-drill
 
+# 告警阈值边界/规则推导/文档对账演练（临时数据目录，无需联网）
+make alert-threshold-drill
+
 # 可重复的桌面走查矩阵（quick / --skip-bench / bench-only / 失败路径）
 scripts/ops-drill-walkthrough.sh
 

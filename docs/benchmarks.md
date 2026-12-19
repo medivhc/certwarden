@@ -67,6 +67,11 @@
 > 已合入）；同 P25 口径 `make bench-issue BENCH_ISSUE_COUNT=5`，同期 load average
 > 约 1.6–2.7，4 KiB fsync 中位 **7.10 ms**、P95 **7.70 ms**。结果见
 > 《P53 签发与批量续期复跑（100 并发 / 100 张）》。
+> p61 运维阈值与基准复跑：2026-12-19（UTC 08:46 起），基于 `origin/main` @
+> `b3d4fa6`（p60 已合入）、Go 1.26.12；复跑 `make bench`、`make bench-issue
+> BENCH_ISSUE_COUNT=5`、`make bench-alerts`、`make bench-reconcile` 与
+> `make bench-agent-lifecycle`。同期 load average 约 3.7–8.2，4 KiB fsync 中位
+> **14.56 ms**、P95 **25.12 ms**，结果见《P61 运维阈值与基准复跑（2026-12-19）》。
 > 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
 
@@ -1243,6 +1248,114 @@ go test ./internal/renewal  -run '^$' -bench 'BenchmarkBatchRenewal100' \
   7.8 MB（约 78 KB/张），与 P25/P26 同量级；加并发只重叠 fsync 等待。
 - **尾延迟仍由共享盘决定。** 本轮 fsync 中位虽低，5 轮内仍各撞上一次 1.4 s / 6.0 s
   停顿；容量评估继续使用中位数和区间，不用单次最好成绩。
+
+## P61 运维阈值与基准复跑（2026-12-19）
+
+本轮不修改生产代码、基准代码或告警规则，只在 `origin/main` @ `b3d4fa6`（p60 已合入）
+上使用指定 Go 1.26.12 工具链复跑既有基准，为 p61-par-ops 的运维阈值演练提供当前
+容量基线。机器仍为 12th Gen Intel Core i7-12700、20 逻辑线程共享主机，Linux amd64；
+复跑期间根分区使用率约 87%、可用约 30 GiB，load average 约 3.7–8.2。100 次 4 KiB
+`fsync` 探针（UTC 08:59）中位 **14.56 ms**、P95 **25.12 ms**、均值 **15.96 ms**、
+最大 **31.62 ms**，高于 P53 的 7.10/7.70 ms 低延迟窗口，解释了下文部分轮次的尾部尖峰。
+
+复现命令：
+
+```bash
+# 先确保 PATH 中的 go 为 Go 1.26.12 工具链
+go version
+make bench-issue BENCH_ISSUE_COUNT=5
+make bench-alerts
+make bench-reconcile
+make bench-agent-lifecycle
+make bench
+```
+
+### 签发与批量续期（100 并发 / 100 张）
+
+采用 P25/P53 同口径 `make bench-issue BENCH_ISSUE_COUNT=5`（UTC 08:59:52–08:59:58）。
+取 5 轮中位数：
+
+| 场景 | 中位批次耗时 | 单证书 | 吞吐中位 | 采样区间 | 分配/批 |
+|---|---:|---:|---:|---:|---:|
+| 100 并发签发 | 158.4 ms | 1.58 ms | 631.4 certs/s | 145.6–171.7 ms（582.4–687.0/s），另有 265.5 ms 离群 | 5.9 MB / 93.4–93.6 k allocs（离群 9.1 MB / 98.6 k） |
+| 100 张批量续期 | 0.769 s | 7.69 ms | 130.0 renewals/s | 767.6–800.4 ms（124.9–130.3/s） | 7.8 MB / 141.2–141.6 k allocs |
+
+与 P53 对比：签发 164.0 ms / 609.8 certs/s → 158.4 ms / 631.4 certs/s（-3.4% / +3.5%），
+批量续期 0.773 s / 129.3 renewals/s → 0.769 s / 130.0 renewals/s（-0.5% / +0.5%）。
+P61 的续期 5 轮全部落在 768–800 ms，签发仅一次 265 ms 共享盘停顿；整体与 P53 持平，
+p61 的文档/脚本/契约测试改动没有改变本地控制面热路径。
+
+### 告警生命周期 API（50/500 并发）
+
+采用 `make bench-alerts`（UTC 08:47:13–08:48:08，`-count=3`），取 3 轮中位数；
+`make bench` 内的 20x 复跑作为交叉检查（同为单写者 SQLite，数值同量级）。
+
+| 操作 | 并发 | p50 中位 | p95 中位 | p95 最大 | 吞吐中位 | 吞吐区间 |
+|---|---:|---:|---:|---:|---:|---:|
+| create | 50 | 4.32 ms | 56.3 ms | 60.1 ms | 3,419/s | 3,074–3,499/s |
+| ack | 50 | 4.76 ms | 61.6 ms | 62.3 ms | 1,951/s | 1,910–2,133/s |
+| silence | 50 | 0.995 ms | 51.6 ms | 54.3 ms | 7,336/s | 7,041–7,521/s |
+| resolve | 50 | 5.83 ms | 62.8 ms | 77.9 ms | 1,934/s | 1,669–2,180/s |
+| create | 500 | 181.4 ms | 429 ms | 452 ms | 2,219/s | 2,204–2,452/s |
+| ack | 500 | 162.9 ms | 530 ms | 2,173 ms | 2,045/s | 806–2,063/s |
+| silence | 500 | 56.3 ms | 238 ms | 255 ms | 5,131/s | 5,015–5,301/s |
+| resolve | 500 | 193.2 ms | 1,496 ms | 1,884 ms | 1,201/s | 1,175–2,021/s |
+
+- 50 并发 p50 为 0.995–5.83 ms、吞吐 1.9k–7.3k ops/s，与 P50 同一区间。
+- 500 并发 create/silence 的 p50 与吞吐与 P50（160.5 ms/2,405/s、58.6 ms/4,797/s）
+  相差在共享盘抖动范围内；ack/resolve 各有一轮约 2 s 尾部停顿，把中位 p95 拉到
+  0.5–1.5 s，属于宿主 fsync 争用而非 API 路径变化（同期探针 P95 25 ms）。
+- 判读不变：500 路突发可完成但 p95 被共享盘放大，延迟敏感的批量 ack/resolve 仍建议
+  按 100–200 路分批并避开续期落盘窗口。
+
+### 到期告警对账（ReconcileExpiry）
+
+采用 `make bench-reconcile`（UTC 08:46:33–08:47:10，`-count=3`），取 3 轮中位数：
+
+| 场景 | 100 张 | 500 张 | 1000 张 |
+|---|---:|---:|---:|
+| `steady`（只读 tick） | 1.03 ms | 5.06 ms | 12.6 ms |
+| `kept`（2 写/证书） | 68.5 ms | 400.9 ms | 827.6 ms |
+| `left`（3 写/证书） | 127.1 ms | 627.6 ms | 1,216.1 ms |
+
+- 与 P39（steady 0.94/4.88/9.95 ms、kept 75.8/442/968 ms、left 144/715/1,455 ms）
+  相比，只读 tick 与写路径均未退化，差异在共享盘波动范围内。
+- 1,000 张补账 0.83 s、离场 1.22 s；按 P39 的线性外推，10,000 张仍在 10–15 s 量级，
+  低于 `certwarden_scheduler_tick_seconds > 30` 阈值；50,000 张需分片或改批量关闭。
+
+### agent 生命周期遥测
+
+采用 `make bench-agent-lifecycle`（UTC 08:48:10–08:48:12，`-count=3`，`-benchmem`），
+取中位数：
+
+| agent 数 | `BenchmarkAgentLifecycleProjection` 中位 | 分配 | `BenchmarkAgentLifecycleExposition` 中位 | 分配 |
+|---:|---:|---:|---:|---:|
+| 100 | 36.5 µs | 26.3 KB / 355 allocs | 57.1 µs | 50.4 KB / 729 allocs |
+| 1,000 | 368.6 µs | 401 KB / 3,071 allocs | 597.8 µs | 476 KB / 7,038 allocs |
+| 10,000 | 3.92 ms | 3.36 MB / 30,188 allocs | 7.06 ms | 5.93 MB / 70,086 allocs |
+
+纯内存 CPU 工作，与本轮磁盘抖动基本无关；与 P49 基线（100/1,000/10,000 agent：
+35.9 µs / 324.5 µs / 3.76 ms，scrape 82.8 µs / 542 µs / 7.03 ms）同量级，
+10k agent 每次刷新仍为毫秒级。
+
+### 控制面 `make bench`
+
+`make bench`（UTC 08:48:15–08:59:44，`BENCH_COUNT=1`）用于确认默认入口仍可运行：
+本轮 store 包在共享盘长尾等待下耗时 642 s，属宿主 I/O 停顿而非代码问题；单轮结果
+与历史中位同量级，仅作冒烟参考，不替代上表的 `-count=3/5` 中位数：
+
+| 基准 | 结果 |
+|---|---|
+| `BenchmarkStoreListExpiring` 1k/10k/50k | 5.08 ms / 56.1 ms / 282.7 ms |
+| `BenchmarkStoreListDueRenewals` 1k/10k/50k | 0.282 ms / 0.266 ms / 0.274 ms |
+| `BenchmarkStoreGetCertificate` | 17.1 µs |
+| `BenchmarkStoreSaveCertificateVersion` | 164.4 µs |
+| `BenchmarkConcurrentRenewal` 1/4/8/16 worker | 28.1 / 68.3 / 115.0 / 183.4 renewals/s |
+| `BenchmarkSchedulerTick` 1k/5k | 55.8 ms / 272.2 ms |
+
+容量结论不变：50k 以内单实例足够，瓶颈在 ACME/CA/DNS 与磁盘 fsync；超过 100k 证书
+按证书 ID 分片到多个 SQLite 实例，并保持告警阈值与 [`alert-thresholds.md`](alert-thresholds.md)
+的对账演练。
 
 ## 容量建议
 
