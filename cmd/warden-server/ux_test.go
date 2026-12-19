@@ -56,7 +56,7 @@ func TestRootHelpListsCommandsAndGlobalOptions(t *testing.T) {
 		"Core commands:",
 		"Certificate lifecycle:",
 		"Backup and recovery:",
-		"Reserved commands (not implemented):",
+		"Management:",
 		"backup",
 		"restore-drill",
 		"alert-test",
@@ -218,19 +218,29 @@ func TestVersionCommandAndFlag(t *testing.T) {
 	}
 }
 
-func TestReservedCommandHelpAndError(t *testing.T) {
-	ui, out, _ := newTestUI()
-	if err := runUI(ui, []string{"help", "keys"}); err != nil {
-		t.Fatalf("help keys: %v", err)
-	}
-	if !strings.Contains(out.String(), "not implemented") {
-		t.Fatalf("reserved help missing skeleton note: %q", out.String())
+func TestManagementCommandHelpIsImplemented(t *testing.T) {
+	for _, name := range []string{"keys", "dns", "domain", "agent", "issue", "order", "cert"} {
+		ui, out, _ := newTestUI()
+		if err := runUI(ui, []string{"help", name}); err != nil {
+			t.Fatalf("help %s: %v", name, err)
+		}
+		got := out.String()
+		if strings.Contains(got, "not implemented") {
+			t.Errorf("help %s still describes a skeleton command: %q", name, got)
+		}
+		if !strings.Contains(got, "warden-server "+name) {
+			t.Errorf("help %s missing usage: %q", name, got)
+		}
 	}
 
-	ui, _, _ = newTestUI()
+	ui, _, _ := newTestUI()
 	err := runUI(ui, []string{"keys"})
-	if !errors.Is(err, errs.ErrNotImplemented) {
-		t.Fatalf("keys = %v, want ErrNotImplemented", err)
+	if err == nil || errors.Is(err, errs.ErrNotImplemented) {
+		t.Fatalf("keys without subcommand = %v, want a usage error", err)
+	}
+	var usage *usageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("keys without subcommand = %v, want usageError", err)
 	}
 }
 

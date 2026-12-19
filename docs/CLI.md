@@ -23,7 +23,13 @@
 | `warden-server version` | 已实现 | 打印构建版本 |
 | `warden-server help` | 已实现 | 打印命令列表 |
 | `warden-server serve` | 已实现 | agent 注册/分发 API + 本地 admin Unix socket；配置 `acme.cas` 后运行 ACME 订单/续期 worker |
-| `keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert` | 未实现 | 预留管理命令，当前返回 `not implemented` |
+| `warden-server keys` | 已实现 | 本地 token 签名密钥列表与轮换：`list` / `rotate-token` |
+| `warden-server dns` | 已实现 | 通过 admin socket 管理 DNS provider：`list` / `add` |
+| `warden-server domain` | 已实现 | 管理域名到 provider 绑定：`list` / `add` |
+| `warden-server agent` | 已实现 | 管理 enrolled agent：`list` / `create` / `grants` / `revoke` |
+| `warden-server issue` | 已实现 | 通过 admin socket 请求立即签发 |
+| `warden-server order` | 已实现 | 查询并继续/取消 ACME 订单：`show` / `continue` |
+| `warden-server cert` | 已实现 | 证书元数据列表、强制续期与吊销：`list` / `renew` / `revoke` |
 | `warden-agent version` | 已实现 | 打印 agent 构建版本 |
 | `warden-agent help` | 已实现 | 打印 agent 命令列表 |
 | `warden-agent run/once/enroll/doctor/status/sync` | 已实现 | 注册、同步、原子安装、状态与预检 |
@@ -62,6 +68,8 @@
 | 变量 | 作用 |
 |---|---|
 | `CERTWARDEN_MASTER_KEY_FILE` | systemd 单元注入 master key 的方式；CLI 不自动读取，需显式 `--master-key` |
+| `CERTWARDEN_ADMIN_SOCKET` | 管理命令连接的本地 admin Unix socket（默认 `/var/lib/certwarden/admin.sock`） |
+| `CERTWARDEN_ADMIN_ACTOR` | 写入 admin 审计的 actor 名称（等价于 `--actor`）；默认 `admin` |
 | `CERTWARDEN_TRACE` | `off` 完全关闭 trace |
 | `CERTWARDEN_TRACE_PATH` | NDJSON trace 路径，默认 `./out/trace.ndjson` |
 | `CERTWARDEN_TRACE_DIR` | trace 分段目录（优先于 `CERTWARDEN_TRACE_PATH`） |
@@ -151,7 +159,7 @@ warden-server --version   # 等价简写
 ```bash
 warden-server help                 # 分组命令总览、全局选项、退出码
 warden-server help backup          # 单个命令的 usage、flags、示例和注意事项
-warden-server help keys            # 未实现命令会明确标注
+warden-server help keys            # 查看管理命令的子命令、flag 与示例
 warden-server backup -h            # 与 help backup 等价的命令内帮助
 ```
 
@@ -560,16 +568,20 @@ warden-server audit prune --older-than 90d --apply --json
   `{"database","dry_run","before","older_than","matched","deleted"}`；干跑时
   `deleted` 为 0。建议先执行 `audit export` 留存归档，再运行 `prune --apply`。
 
-### 10.4 管理面控制平面（providers / domains / backup / verify）
+### 10.4 管理面控制平面（providers / domains / orders / certificates / backup / verify）
 
-以下端点只存在于 `serve` 的本地 Unix socket（`admin_socket`），没有网络 listener；CLI
-可直接用 `curl --unix-socket` 或脚本调用。错误响应沿用 `ErrorEnvelope`，未配置依赖返回
+以下端点只存在于 `serve` 的本地 Unix socket（`admin_socket`），没有网络 listener；管理命令
+（§10.5）与 `curl --unix-socket` 都调用这些端点。错误响应沿用 `ErrorEnvelope`，未配置依赖返回
 `503`，校验失败返回 `400`。
 
 | 方法 | 路径 | 请求 / 行为 | 成功响应与审计 |
 |---|---|---|---|
+| GET | `/v1/admin/providers` | 列出已保存 DNS provider（需要 master key 解密配置，但响应不回显任何凭据） | `200` `DNSProviderList`（`name`/`kind`/`zone`/`timeout`/时间戳） |
 | POST | `/v1/admin/providers` | `CreateDNSProviderRequest`：`name`、`kind`（`manual`/`cloudflare`/`rfc2136`/`acmedns`/`exec`）及对应配置/凭据字段；配置用 master key 的 AES-GCM 加密并绑定 `name`+`kind` AAD，upsert 后刷新 live DNS factory（如已配置） | `200` `DNSProviderResponse`（不含任何凭据），审计 `provider.upsert` |
+| GET | `/v1/admin/domains` | 列出域名/zone 与 provider 绑定 | `200` `DomainList`（`name`/`zone`/`dns_provider`/`notes`/`created_at`） |
 | POST | `/v1/admin/domains` | `CreateDomainRequest`：`name`、可选 `zone`（默认规范化后的 name）、`dns_provider`（必须已配置）、可选 `notes`；name 必须位于 zone 内且 zone 不得是通配符 | `200` `DomainResponse`，审计 `domain.upsert` |
+| GET | `/v1/admin/orders/{id}` | 查询单个订单的状态、错误、尝试次数、trigger 与 names | `200` `AdminOrder`；不存在返回 `404` |
+| GET | `/v1/admin/certificates` | 列出证书元数据（不含 PEM/私钥）；可选 `?expiring=30d` 或 `720h`，只返回未吊销且在该窗口内到期的证书 | `200` `AdminCertificateList`；非法窗口返回 `400` |
 | POST | `/v1/admin/backup` | 无请求体；复用 `backup.Create` 把一致性 DB 快照与 `certs`/`acme`/`token-signing` 写入 `backup_dir`（默认 `<data_dir>/backups`），不含 master key 与 live DB；同名时间戳自动追加序号 | `200` `BackupResponse`（`out`/`format`/`created_at`/`schema_version`/`data_dir`/`files`/`size_bytes`），审计 `backup.create` |
 | POST | `/v1/admin/verify` | 可选 `VerifyRequest`：`dir`（默认 `data_dir`）、`allow_expired`、`allow_missing_master_key`；复用 `recovery.Verify` 并注入服务端 master key | `200` `VerifyReport`（即使 `ok=false` 也返回逐证书错误/警告），审计 `verify.run` |
 
@@ -595,6 +607,52 @@ curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
 provider；若 master key 不匹配或配置已损坏，启动失败而不是静默跳过。`backup` 与
 `verify` 未配置 `data_dir` 时返回 `503`；`verify` 的失败检查通过报告中的 `ok=false`、
 `errors`/`warnings` 与逐证书 `CertificateResult` 呈现，而不是把报告替换成通用错误。
+
+### 10.5 管理 CLI（本地 Unix socket）
+
+`dns`、`domain`、`agent`、`issue`、`order`、`cert` 通过 `internal/adminclient` 直接调用
+`serve` 的本地 admin socket；不需要 curl，也不需要网络端口。所有子命令都接受
+`--socket PATH`（默认 `$CERTWARDEN_ADMIN_SOCKET` 或 `/var/lib/certwarden/admin.sock`）、
+`--actor NAME`（写入审计，默认 `$CERTWARDEN_ADMIN_ACTOR` 或 `admin`）与 `--json`
+（stdout 输出单个 JSON 文档）。人类输出写 stdout，进度/警告写 stderr。
+
+| 命令 | 子命令 | 主要 flags | 调用端点 |
+|---|---|---|---|
+| `warden-server keys` | `list` / `rotate-token` | `--data-dir DIR`、`--json` | 直接操作 `<data_dir>/token-signing/`，不需要 serve |
+| `warden-server dns` | `list` / `add` | `add`: `--name`、`--kind`、`--zone`、`--timeout`、`--api-token`/`--api-email`/`--api-key`/`--api-url`、`--nameserver`/`--tsig-*`/`--ttl`、`--username`/`--password`/`--subdomain`/`--fulldomain`/`--server-url`、`--present`/`--cleanup` | `GET`/`POST /v1/admin/providers` |
+| `warden-server domain` | `list` / `add` | `add`: `--name`、`--dns-provider`、`--zone`、`--notes` | `GET`/`POST /v1/admin/domains` |
+| `warden-server agent` | `list` / `create` / `grants` / `revoke` | `create`: `--name`、`--grants CSV`（可重复）、`--version`；`grants`: `--id`、`--grants CSV`（整体替换，`--grants ''` 清空）；`revoke`: `--id` | `GET`/`POST /v1/admin/agents`、`.../{id}/grants`、`.../{id}/revoke` |
+| `warden-server issue` | — | `--domain NAME`（可重复）、`--domains CSV`、`--challenge dns-01\|http-01`、`--dns-provider NAME`、`--account ID`、`--trigger T`、`--idempotency-key KEY` | `POST /v1/admin/orders` |
+| `warden-server order` | `show` / `continue` | `--id ID`；`continue` 支持 `--cancel` | `GET /v1/admin/orders/{id}`、`POST /v1/admin/orders/{id}/continue` |
+| `warden-server cert` | `list` / `renew` / `revoke` | `list`: `--expiring 30d\|720h`；`renew`/`revoke`: `--id ID`；`revoke`: `--reason CODE` | `GET /v1/admin/certificates`、`POST .../{id}/renew`、`POST .../{id}/revoke` |
+
+```bash
+# 查看与轮换本地 token 签名密钥（新 key 在 serve 重启后用于签发）
+sudo -u certwarden warden-server keys list --data-dir /var/lib/certwarden
+sudo -u certwarden warden-server keys rotate-token --data-dir /var/lib/certwarden --json
+
+# 配置 DNS provider 与域名绑定，然后创建 agent
+sudo -u certwarden warden-server dns add --name cf --kind cloudflare \
+  --zone example.com --api-token "$CF_TOKEN"
+sudo -u certwarden warden-server domain add --name api.example.com \
+  --dns-provider cf --notes edge
+sudo -u certwarden warden-server agent create --name edge-1 \
+  --grants api.example.com,www.example.com
+
+# 签发、查看/继续订单，再检查续期与吊销
+sudo -u certwarden warden-server issue --domain api.example.com --dns-provider cf
+sudo -u certwarden warden-server order show --id ord_... --json
+sudo -u certwarden warden-server order continue --id ord_...
+sudo -u certwarden warden-server cert list --expiring 30d
+sudo -u certwarden warden-server cert renew --id cert_...
+sudo -u certwarden warden-server cert revoke --id cert_... --reason 1
+```
+
+`--json` 输出可直接管道给 `jq`；管理员可加 `--actor` 标明操作者，审计会记录对应动作。
+`order continue` 只对 `awaiting_dns` 等可恢复状态的订单生效，否则返回 `409` 与可执行的
+`hint:`；`cert list --expiring` 只返回未吊销且到期时间不晚于窗口截止点的证书（含已过期）。`keys rotate-token`
+写入 `0600` 原子文件并保留旧 key 供 token 验签，不会打印私钥；`serve` 重启后新 key
+才成为 active signing key。
 
 ## 11. 巡检健康报告（check）
 
@@ -791,9 +849,10 @@ curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
   http://localhost/v1/admin/certificates/<cert_id>/revoke
 ```
 
-仍未接线：`keys`/`dns`/`domain`/`agent`/`issue`/`order`/`cert` 管理命令（当前返回
-`not implemented`）。看板发布已由 `warden-server dashboard`、serve 的
-`dashboard.enabled` 刷新和 `POST /v1/admin/dashboard/publish` 提供。
+日常运维可直接使用 `warden-server dns`/`domain`/`agent`/`issue`/`order`/`cert`
+管理命令（§10.5），无需手写 curl；它们与上面的 admin 端点等价。看板发布由
+`warden-server dashboard`、serve 的 `dashboard.enabled` 刷新和
+`POST /v1/admin/dashboard/publish` 提供。
 
 ## 13. 排障速查
 
@@ -836,7 +895,7 @@ journalctl -u certwarden-server -n 200 --no-pager
 | `verify: recovery checks failed` | 证书文件/私钥/DB 不一致或过期 | 用 `--json` 定位证书，按备份恢复 |
 | `restore: ... already exists (use --force)` | 目标目录已有 DB | 换空目录，或确认后 `--force` |
 | `doctor: one or more checks failed` | 权限、磁盘、配置或数据问题 | 看 `[FAIL]` 行逐项处理 |
-| `unknown command` | 命令未实现或拼写错误 | 看 `did you mean ...?` 或 `warden-server help` |
+| `unknown command` | 命令拼写错误或不属于当前二进制 | 看 `did you mean ...?` 或 `warden-server help` |
 | `flag provided but not defined` | flag 拼写错误或版本不支持 | 用 `warden-server help <command>` 查看当前 flags |
 | `--out is required` 等 | 缺少必填 flag | 按错误后的 `hint:` 补全；退出码为 `2` |
 

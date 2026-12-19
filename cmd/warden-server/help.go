@@ -6,10 +6,6 @@ import (
 	"github.com/medivhc/certwarden/internal/cliui"
 )
 
-var reservedServerCommands = []string{
-	"keys", "dns", "domain", "agent", "issue", "order", "cert",
-}
-
 type commandSpec struct {
 	summary     string
 	usage       []string
@@ -369,6 +365,152 @@ var serverCommandSpecs = map[string]commandSpec{
 			"silence requires at least one filter and an end time in the future.",
 		},
 	},
+
+	"keys": {
+		summary: "inspect and rotate local token signing keys",
+		usage: []string{
+			"warden-server keys list [--data-dir DIR] [--json]",
+			"warden-server keys rotate-token [--data-dir DIR] [--json]",
+		},
+		description: []string{
+			"Operate on the Ed25519 token signing keyring under <data-dir>/token-signing",
+			"directly on disk; no running serve process is required. list validates each",
+			"*.key file and marks the key serve will load as active. rotate-token writes",
+			"a new key atomically and keeps old keys for token verification.",
+		},
+		examples: []cliui.Example{
+			{Comment: "list the active and retiring signing keys", Command: "sudo -u certwarden warden-server keys list --data-dir /var/lib/certwarden"},
+			{Comment: "rotate token signing keys", Command: "sudo -u certwarden warden-server keys rotate-token --data-dir /var/lib/certwarden --json"},
+		},
+		notes: []string{
+			"Takes effect only after 'warden-server serve' restarts; existing tokens stay verifiable.",
+			"Never prints private key material.",
+		},
+	},
+	"dns": {
+		summary: "manage stored DNS providers through the admin socket",
+		usage: []string{
+			"warden-server dns list [--socket PATH] [--actor NAME] [--json]",
+			"warden-server dns add --name NAME --kind KIND [provider flags] [--socket PATH] [--json]",
+		},
+		description: []string{
+			"List or upsert DNS providers through the local admin Unix socket of a",
+			"running 'warden-server serve'. Provider credentials are sent over the",
+			"socket, encrypted by the server, and never printed back by list.",
+			"Provider kinds: manual, cloudflare, rfc2136, acmedns, exec.",
+			"Provider flags: --zone, --timeout, --api-token, --api-email, --api-key,",
+			"--api-url, --nameserver, --tsig-key-name, --tsig-secret, --tsig-algorithm,",
+			"--ttl, --username, --password, --subdomain, --fulldomain, --server-url,",
+			"--present CMD (repeatable), --cleanup CMD (repeatable).",
+		},
+		examples: []cliui.Example{
+			{Command: "warden-server dns list"},
+			{Command: "sudo -u certwarden warden-server dns add --name cf --kind cloudflare \\\n  --zone example.com --api-token \"$CF_TOKEN\""},
+		},
+		notes: []string{
+			"Default socket: $CERTWARDEN_ADMIN_SOCKET or /var/lib/certwarden/admin.sock.",
+			"--actor is recorded in the admin audit log.",
+		},
+	},
+	"domain": {
+		summary: "manage domain-to-DNS-provider bindings",
+		usage: []string{
+			"warden-server domain list [--socket PATH] [--actor NAME] [--json]",
+			"warden-server domain add --name NAME --dns-provider NAME [--zone ZONE] [--notes TEXT] [--socket PATH] [--json]",
+		},
+		description: []string{
+			"List or upsert domain bindings through the local admin Unix socket of a",
+			"running 'warden-server serve'. A domain binds a DNS name to an existing",
+			"DNS provider and optional zone, which controls agent grants and DNS-01.",
+		},
+		examples: []cliui.Example{
+			{Command: "warden-server domain list"},
+			{Command: "sudo -u certwarden warden-server domain add --name api.example.com \\\n  --zone example.com --dns-provider cf --notes edge"},
+		},
+		notes: []string{"Domains must reference a provider created with 'dns add' before DNS-01 orders use them."},
+	},
+	"agent": {
+		summary: "enroll, inspect, re-grant, and revoke agents",
+		usage: []string{
+			"warden-server agent list [--socket PATH] [--actor NAME] [--json]",
+			"warden-server agent create --name NAME [--grants CSV]... [--version V] [--socket PATH] [--json]",
+			"warden-server agent grants --id ID --grants CSV [--socket PATH] [--json]",
+			"warden-server agent revoke --id ID [--socket PATH] [--json]",
+		},
+		description: []string{
+			"Manage enrolled agents through the local admin Unix socket of a running",
+			"'warden-server serve'. create returns a one-time enrollment token; grants",
+			"replaces the full domain grant set (use --grants '' to clear it); revoke",
+			"disables the agent and invalidates its tokens.",
+		},
+		examples: []cliui.Example{
+			{Command: "warden-server agent list"},
+			{Comment: "create an agent restricted to two domains", Command: "sudo -u certwarden warden-server agent create --name edge-1 \\\n  --grants api.example.com,www.example.com"},
+			{Command: "warden-server agent grants --id agt_... --grants api.example.com"},
+			{Command: "warden-server agent revoke --id agt_..."},
+		},
+		notes: []string{"The enrollment token is shown once and expires; hand it to 'warden-agent enroll' promptly."},
+	},
+	"issue": {
+		summary: "request immediate certificate issuance through ACME",
+		usage: []string{
+			"warden-server issue (--domain NAME)... [--domains CSV] [--challenge dns-01|http-01]",
+			"                  [--dns-provider NAME] [--account ID] [--trigger T]",
+			"                  [--idempotency-key KEY] [--socket PATH] [--actor NAME] [--json]",
+		},
+		description: []string{
+			"Create an ACME order via the local admin Unix socket of a running",
+			"'warden-server serve' with acme.cas configured. Orders paused for manual",
+			"DNS publication report status awaiting_dns; publish the required TXT record",
+			"for the order and run 'order continue --id ID'.",
+			"Use --idempotency-key to make retries safe; triggers are manual, scheduler,",
+			"agent, or ari.",
+		},
+		examples: []cliui.Example{
+			{Comment: "issue one certificate with DNS-01", Command: "sudo -u certwarden warden-server issue --domain api.example.com \\\n  --dns-provider cf"},
+			{Comment: "request a certificate during an approval workflow", Command: "warden-server issue --domains api.example.com,www.example.com \\\n  --idempotency-key ticket-1234 --json"},
+		},
+		notes: []string{"A certificate is only stored after the order reaches status valid; inspect progress with 'order show'."},
+	},
+	"order": {
+		summary: "inspect and continue or cancel ACME orders",
+		usage: []string{
+			"warden-server order show --id ID [--socket PATH] [--actor NAME] [--json]",
+			"warden-server order continue --id ID [--cancel] [--socket PATH] [--actor NAME] [--json]",
+		},
+		description: []string{
+			"Inspect one order or advance it after manual DNS publication using the",
+			"local admin Unix socket of a running 'warden-server serve'. --cancel marks",
+			"the order canceled and cleans up its pending challenges.",
+		},
+		examples: []cliui.Example{
+			{Command: "warden-server order show --id ord_..."},
+			{Comment: "continue after publishing TXT records", Command: "sudo -u certwarden warden-server order continue --id ord_..."},
+			{Command: "warden-server order continue --id ord_... --cancel"},
+		},
+		notes: []string{"Continue requires the order to be in a resumable state; conflicts return actionable errors."},
+	},
+	"cert": {
+		summary: "list, renew, and revoke stored certificates",
+		usage: []string{
+			"warden-server cert list [--expiring WINDOW] [--socket PATH] [--actor NAME] [--json]",
+			"warden-server cert renew --id ID [--socket PATH] [--actor NAME] [--json]",
+			"warden-server cert revoke --id ID [--reason CODE] [--socket PATH] [--actor NAME] [--json]",
+		},
+		description: []string{
+			"List certificate metadata or trigger renewal and revocation through the",
+			"local admin Unix socket of a running 'warden-server serve'. Metadata",
+			"excludes PEM and private-key material. --expiring accepts a Go duration",
+			"or day suffix (for example 30d, 720h) and only returns non-revoked",
+			"certificates expiring within that window.",
+		},
+		examples: []cliui.Example{
+			{Comment: "list certificates expiring in the next 30 days", Command: "sudo -u certwarden warden-server cert list --expiring 30d"},
+			{Command: "warden-server cert renew --id cert_..."},
+			{Comment: "revoke with reason code 1 (keyCompromise)", Command: "warden-server cert revoke --id cert_... --reason 1"},
+		},
+		notes: []string{"Renew schedules a renewal record for the background worker; revoke forwards the ACME reason code to the CA."},
+	},
 }
 
 func serverRootHelp(v string) cliui.Root {
@@ -413,15 +555,15 @@ func serverRootHelp(v string) cliui.Root {
 				},
 			},
 			{
-				Title: "Reserved commands (not implemented)",
+				Title: "Management",
 				Commands: []cliui.Command{
-					{Name: "keys", Summary: "manage signing keys", Skeleton: true},
-					{Name: "dns", Summary: "manage DNS providers", Skeleton: true},
-					{Name: "domain", Summary: "manage domains", Skeleton: true},
-					{Name: "agent", Summary: "manage enrolled agents", Skeleton: true},
-					{Name: "issue", Summary: "issue a certificate", Skeleton: true},
-					{Name: "order", Summary: "inspect ACME orders", Skeleton: true},
-					{Name: "cert", Summary: "inspect certificates", Skeleton: true},
+					{Name: "keys", Summary: "inspect and rotate local token signing keys"},
+					{Name: "dns", Summary: "manage DNS providers via the admin socket"},
+					{Name: "domain", Summary: "manage domain-to-provider bindings"},
+					{Name: "agent", Summary: "enroll, inspect, re-grant, and revoke agents"},
+					{Name: "issue", Summary: "request certificate issuance"},
+					{Name: "order", Summary: "inspect and continue ACME orders"},
+					{Name: "cert", Summary: "list, renew, and revoke certificates"},
 				},
 			},
 		},
@@ -459,34 +601,6 @@ func serverCommandHelp(name string, fs *flag.FlagSet) cliui.CommandHelp {
 	}
 }
 
-func reservedCommandHelp(name string) cliui.CommandHelp {
-	for _, reserved := range reservedServerCommands {
-		if reserved == name {
-			return cliui.CommandHelp{
-				Binary:  prog,
-				Name:    name,
-				Summary: "reserved command (not implemented)",
-				Usage:   []string{prog + " " + name + " [options]"},
-				Description: []string{
-					"This command is reserved for a future release and currently returns",
-					"'not implemented'. Do not depend on it in automation.",
-				},
-				Notes: []string{"See docs/CLI.md for the list of implemented commands."},
-			}
-		}
-	}
-	return cliui.CommandHelp{Binary: prog, Name: name, Summary: "reserved command"}
-}
-
-func isReservedCommand(name string) bool {
-	for _, reserved := range reservedServerCommands {
-		if reserved == name {
-			return true
-		}
-	}
-	return false
-}
-
 func isKnownCommand(name string) bool {
 	if name == "help" || name == "version" || name == "serve" {
 		return true
@@ -496,7 +610,11 @@ func isKnownCommand(name string) bool {
 		name == "audit" || name == "alerts" || name == "check" || name == "dashboard" {
 		return true
 	}
-	return isReservedCommand(name)
+	switch name {
+	case "keys", "dns", "domain", "agent", "issue", "order", "cert":
+		return true
+	}
+	return false
 }
 
 func serverCommandNames() []string {

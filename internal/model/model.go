@@ -72,6 +72,13 @@ const (
 	CertificateExpired CertificateStatus = "expired"
 )
 
+// CertificateStatuses lists every persisted certificate lifecycle state.
+var CertificateStatuses = []CertificateStatus{
+	CertificateActive,
+	CertificateRevoked,
+	CertificateExpired,
+}
+
 // AgentStatus is the lifecycle state of an agent identity.
 type AgentStatus string
 

@@ -969,7 +969,7 @@ curl -fsS https://warden.example.com/readyz
 - 默认剩余 30 天触发续期；
 - 失败退避 `15m → 1h → 6h → 24h`；
 - 连续失败/临近过期触发 webhook 告警；
-- 手工强制续期、证书列表、订单查询等管理命令尚未实现；`warden-server help` 的 reserved 列表会列出占位命令，不要在生产自动化中依赖；
+- 日常管理命令已通过本地 admin Unix socket 接线：`warden-server dns`/`domain`/`agent`/`issue`/`order`/`cert`（支持 `--socket`、`--actor` 与 `--json`），`warden-server keys list`/`rotate-token` 直接管理 `<data_dir>/token-signing/`（`rotate-token` 写入新 key 后需重启 `serve` 才用于签发，旧 key 保留验签）；用法见 [`CLI.md` §10.5](CLI.md#105-管理-cli本地-unix-socket)；
 - 续期成功后 agent 按 ETag 重新拉取，无需手工通知所有节点。
 
 ### 6.3 看板与监控

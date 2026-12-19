@@ -435,14 +435,17 @@ X-CW-Signature: <base64url Ed25519(canonical)>
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | GET | `/v1/admin/status` | 版本、队列、DB、CA 状态 |
+| GET | `/v1/admin/providers` | 列出 DNS provider（不含凭据；需要 master key 解密配置） |
 | POST | `/v1/admin/providers` | 新增/更新 DNS provider（AES-GCM 加密配置，刷新 live factory） |
+| GET | `/v1/admin/domains` | 列出域名/zone 与 provider 绑定 |
 | POST | `/v1/admin/domains` | 绑定域名/zone 到已配置的 provider |
 | POST | `/v1/admin/agents` | 创建 agent + 一次性 enroll token + grants |
 | POST | `/v1/admin/agents/{id}/grants` | 追加/替换域名授权 |
 | POST | `/v1/admin/agents/{id}/revoke` | 撤销 agent 与全部 token |
 | POST | `/v1/admin/orders` | 发起签发（可指定 manual/auto） |
-| GET | `/v1/admin/orders/{id}` | 订单状态 + 待处理 TXT |
-| POST | `/v1/admin/orders/{id}/continue` | 手动 DNS 确认继续 |
+| GET | `/v1/admin/orders/{id}` | 订单状态、错误、尝试次数与触发来源 |
+| POST | `/v1/admin/orders/{id}/continue` | 继续/取消订单（手动 DNS 确认或取消） |
+| GET | `/v1/admin/certificates` | 证书元数据列表（不含 PEM/私钥），`?expiring=30d` 过滤 |
 | POST | `/v1/admin/certificates/{id}/renew` | 强制续期（幂等键） |
 | POST | `/v1/admin/certificates/{id}/revoke` | 吊销证书 |
 | GET | `/v1/admin/audit` | 审计查询 |
@@ -451,7 +454,9 @@ X-CW-Signature: <base64url Ed25519(canonical)>
 | POST | `/v1/admin/backup` | 写入一致性备份包到 `backup_dir`（不含 master key 与 live DB） |
 | POST | `/v1/admin/verify` | 注入服务端 master key 校验数据目录，返回结构化报告 |
 
-Admin API 不注册到公网 listener；`warden-server` CLI 通过 Unix socket 调用，便于脚本化。
+Admin API 不注册到公网 listener；`warden-server` CLI 通过 `internal/adminclient` 的 Unix
+socket 客户端调用（`dns`/`domain`/`agent`/`issue`/`order`/`cert` 管理命令，`keys` 直接读写
+本地 `token-signing/`），便于人工操作与脚本化。
 provider 配置使用 `MasterKey.EncryptConfig` 以 `provider name` + `kind` 作为 AAD 加密后
 持久化，API 响应只返回 name/kind/zone/timeout 与时间戳，从不回显凭据；DOM/域名绑定必须
 引用已配置 provider，且域名必须位于声明的 zone 内。`backup` 复用 `backup.Create`，默认
@@ -1934,23 +1939,26 @@ type APIError struct {
 
 ```text
 warden-server serve --config /etc/certwarden/server.yaml
-warden-server migrate --config ...
-warden-server verify --config ...            # 校验 DB/文件/master key/current 版本
+warden-server migrate --data-dir /var/lib/certwarden
+warden-server verify --data-dir /var/lib/certwarden --master-key /etc/certwarden/master.key
 warden-server backup --out /backup/certwarden.tar.gz
-warden-server keys rotate-token
-warden-server keys rotate-master
+warden-server keys list --data-dir /var/lib/certwarden
+warden-server keys rotate-token --data-dir /var/lib/certwarden
 
-warden-server dns add --name cloudflare --type cloudflare --zone example.com --credentials-file ...
-warden-server domain add --name bewith.link --zone bewith.link --provider manual
-warden-server agent create --name vps-sg-1 --domains "bewith.link,*.bewith.link"
+warden-server dns list
+warden-server dns add --name cloudflare --kind cloudflare --zone example.com --api-token ...
+warden-server domain list
+warden-server domain add --name bewith.link --zone bewith.link --dns-provider manual
+warden-server agent list
+warden-server agent create --name vps-sg-1 --grants "bewith.link,*.bewith.link"
+warden-server agent grants --id agt_... --grants "bewith.link,*.bewith.link"
 warden-server agent revoke --id agt_...
-warden-server issue --domains "bewith.link,*.bewith.link" --provider manual
+warden-server issue --domains "bewith.link,*.bewith.link" --dns-provider manual
 warden-server order show --id ord_...
 warden-server order continue --id ord_...
 warden-server cert list --expiring 30d
 warden-server cert renew --id cert_...
-warden-server cert revoke --id cert_...
-warden-server dashboard publish
+warden-server cert revoke --id cert_... --reason 1
 warden-server audit --since 24h
 ```
 

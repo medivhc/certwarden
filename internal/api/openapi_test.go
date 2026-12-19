@@ -411,10 +411,18 @@ var openAPIContracts = map[string]operationContract{
 		responses: []string{"200", "400", "500", "503"},
 		success:   successContract{code: "200", mediaType: "application/json", schema: "AuditList"},
 	},
+	"GET /v1/admin/providers": {
+		responses: []string{"200", "500", "503"},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "DNSProviderList"},
+	},
 	"POST /v1/admin/providers": {
 		responses: []string{"200", "400", "500", "503"},
 		request:   &requestContract{schema: "CreateDNSProviderRequest", required: true},
 		success:   successContract{code: "200", mediaType: "application/json", schema: "DNSProviderResponse"},
+	},
+	"GET /v1/admin/domains": {
+		responses: []string{"200", "500", "503"},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "DomainList"},
 	},
 	"POST /v1/admin/domains": {
 		responses: []string{"200", "400", "500", "503"},
@@ -435,10 +443,18 @@ var openAPIContracts = map[string]operationContract{
 		request:   &requestContract{schema: "CreateOrderRequest", required: true},
 		success:   successContract{code: "202", mediaType: "application/json", schema: "OrderAccepted"},
 	},
+	"GET /v1/admin/orders/{id}": {
+		responses: []string{"200", "404", "500", "503"},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "AdminOrder"},
+	},
 	"POST /v1/admin/orders/{id}/continue": {
 		responses: []string{"204", "400", "409", "503"},
 		request:   &requestContract{schema: "ContinueOrderRequest", required: false},
 		success:   successContract{code: "204"},
+	},
+	"GET /v1/admin/certificates": {
+		responses: []string{"200", "400", "500", "503"},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "AdminCertificateList"},
 	},
 	"POST /v1/admin/certificates/{id}/renew": {
 		responses: []string{"202", "404", "409", "503"},
@@ -772,6 +788,9 @@ var openAPIParameterExpectations = map[string]map[string]parameterExpectation{
 		"action": {in: "query", typ: "string"},
 		"target": {in: "query", typ: "string"},
 		"limit":  {in: "query", typ: "integer", minimum: float64Ptr(1), maximum: float64Ptr(1000), def: 100},
+	},
+	"GET /v1/admin/certificates": {
+		"expiring": {in: "query", typ: "string"},
 	},
 	"GET /v1/agent/certificates": {
 		"domain": {in: "query", typ: "string"},
