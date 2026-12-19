@@ -15,7 +15,7 @@
 | `warden-server restore-drill` | 已实现 | 恢复到临时目录并校验；自动临时目录结束清理 |
 | `warden-server doctor` | 已实现 | 安装后自检：权限、master key、DB、证书、配置、备份、磁盘 |
 | `warden-server alert-test` | 已实现 | 同步发送一条合成 webhook 告警 |
-| `warden-server audit` | 已实现 | 读取 append-only 管理审计日志（可按时间/动作/actor/target 过滤） |
+| `warden-server audit` | 已实现 | 读取/导出/清理 append-only 管理审计日志（过滤、JSONL 归档、干跑清理） |
 | `warden-server alerts` | 已实现 | 告警生命周期：list/ack/silence/silences/unsilence/resolve |
 | `warden-server check` | 已实现 | 巡检健康报告：数据库、到期分级、续期异常、agent 失联、磁盘 |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
@@ -432,6 +432,13 @@ warden-server alert-test --url http://127.0.0.1:18080/hook \
 warden-server audit [--data-dir DIR] [--db PATH]
                     [--since DURATION|TIME] [--until DURATION|TIME]
                     [--action A] [--actor A] [--target T] [--limit N] [--json]
+
+warden-server audit export --out FILE [--data-dir DIR] [--db PATH]
+                    [--since DURATION|TIME] [--until DURATION|TIME]
+                    [--action A] [--actor A] [--target T] [--json]
+
+warden-server audit prune --older-than DURATION|TIME [--apply]
+                    [--data-dir DIR] [--db PATH] [--json]
 ```
 
 `serve` 的 admin API 在每个成功的写操作后向 SQLite `audit_log` 追加一条记录，动作包括
@@ -512,6 +519,45 @@ warden-server alerts resolve \
 [`alerting.md` §4.4](alerting.md#44-告警生命周期ack--silence--recovery)，值班决策树见
 [`runbook-alert-escalation.md`](runbook-alert-escalation.md) 与
 [`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)。
+
+### 10.2 归档导出（audit export）
+
+```bash
+# 导出全部审计记录为 JSON Lines，并输出含 SHA-256 的回执
+warden-server audit export --out /var/backups/certwarden/audit.jsonl --json
+
+# 只导出某个时间窗口内的证书吊销动作
+warden-server audit export --out /var/backups/certwarden/audit-revoke.jsonl \
+  --since 2026-12-01T00:00:00Z --until 2026-12-13T00:00:00Z \
+  --action certificate.revoke --json
+```
+
+- `--out` 必填，父目录不存在时自动创建（0700）；先写同目录临时文件再原子重命名，
+  文件权限为 `0600`，失败不会覆盖旧的归档。
+- 默认不加时间下界（等价 `--since all`），支持与查询相同的 `--since`/`--until`/
+  `--action`/`--actor`/`--target` 过滤；`export` 不接受 `--limit`，始终导出全部匹配项，
+  按时间正序（最旧在前），每行一个 `model.AuditEntry` JSON 对象。
+- `--json` 回执字段为
+  `{"database","out","format":"jsonl","count","bytes","sha256","since","until"}`，
+  `since`/`until` 仅在指定过滤窗口时出现。文本模式打印条目数、字节数与 SHA-256。
+
+### 10.3 保留清理（audit prune）
+
+```bash
+# 默认干跑：只统计将被删除的条数，不修改数据库
+warden-server audit prune --older-than 90d --json
+
+# 确认后真正删除早于 90 天的记录
+warden-server audit prune --older-than 90d --apply --json
+```
+
+- `--older-than` 必填，接受正的相对时长（`90d`、`720h`）或过去的 RFC3339 时间戳；
+  `0s`/`0d`、负数、`all`、未来时间戳都会被拒绝（退出码 2）。
+- 未加 `--apply` 时始终为 dry-run，不执行 `DELETE`；添加 `--apply` 后删除
+  `at < 截止时间` 的记录，正好等于截止时间的记录保留。
+- `--json` 字段为
+  `{"database","dry_run","before","older_than","matched","deleted"}`；干跑时
+  `deleted` 为 0。建议先执行 `audit export` 留存归档，再运行 `prune --apply`。
 
 ## 11. 巡检健康报告（check）
 

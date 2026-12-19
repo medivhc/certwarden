@@ -20,7 +20,8 @@
 - `docs/CLI.md`、`docs/openapi.yaml` 与实现是否一致。
 - 附带抽查 `alert-test` 场景表与 `RUNBOOK.md` / `MONITORING.md` 的一致性。
 
-不覆盖：真实 ACME 吊销、审计保留/归档策略、跨主机日志汇聚，以及 master key 轮换。
+不覆盖：真实 ACME 吊销、跨主机日志汇聚，以及 master key 轮换。审计保留/归档策略在
+p58 补齐，见 §7 R3 与 [`acceptance/p58-audit-retention.md`](acceptance/p58-audit-retention.md)。
 
 ## 2. 验收环境
 
@@ -53,6 +54,11 @@ go build -o /tmp/p34-accept/warden-server ./cmd/warden-server
 | 非法 limit | `--limit 0` / `--limit 1001` | 退出码 2 | PASS |
 | 数据库不存在 | `--db <missing>` | 非零退出 + 先 migrate 提示 | PASS（退出码 1） |
 | 离线读取 | 不运行 `serve` | 仍可查询 | PASS |
+| 归档导出 | `audit export --out FILE --json`（p58） | JSONL 正序、0600、SHA-256 回执 | PASS，`TestAuditExportWritesJSONLReportAndChecksum` |
+| 导出过滤 | `export --action agent.create --json`（p58） | 只导出匹配项，忽略列表 limit | PASS，`TestAuditExportValidation` |
+| 保留干跑 | `audit prune --older-than 30d --json`（p58） | `dry_run=true`、不删行 | PASS，`TestAuditPruneDryRunAndApply` |
+| 保留执行 | 同上加 `--apply`（p58） | 仅删除早于截止时间的记录 | PASS，`TestAuditPruneRemovesOnlyEntriesOlderThanCutoff` |
+| 保留校验 | 缺失/零/负/`all`/未来时间（p58） | 退出码 2 且不改库 | PASS，`TestAuditPruneTextDryRunAndValidation` |
 
 `--json` 顶层字段为 `database/since/until/count/entries`；`--since` 为包含边界，
 `--until` 为排除边界，与 `docs/CLI.md` 描述一致。
@@ -124,7 +130,16 @@ $ warden-server audit --data-dir <empty> --since all --json
   或同事务写入。
 - **R2 append-only 仅在应用层**：SQLite 文件可被有权限的用户直接修改；没有哈希链、
   WORM 或外部锚定，不能证明未被篡改。
-- **R3 无保留/归档策略**：`audit_log` 会持续增长，尚未提供按时间清理或导出命令。
+- **R3（p58 已修复）保留/归档策略**：`warden-server audit export --out FILE` 按时间正序
+  流式导出 JSON Lines 归档（0600、原子替换、SHA-256 回执）；`audit prune --older-than`
+  默认 dry-run，只有显式 `--apply` 才删除早于截止时间（不含等于）的记录，拒绝
+  0/负数/`all`/未来时间戳。存储层 `ExportAudit`/`CountAuditBefore`/`PruneAudit`
+  与 CLI 均有测试覆盖，见 `TestAuditExportStreamsMatchingEntriesChronologically`、
+  `TestAuditPruneRemovesOnlyEntriesOlderThanCutoff`、`TestAuditPruneRejectsZeroCutoff`、
+  `TestAuditExportWritesJSONLReportAndChecksum`、`TestAuditExportValidation`、
+  `TestAuditPruneDryRunAndApply`、`TestAuditPruneTextDryRunAndValidation`、
+  `TestAuditHelpDocumentsRetentionCommands` 及 `TestP58AuditRetentionContract`。
+  仍需注意：归档文件本身未加密/未签名，且清理不会自动触发，需要运维 cron 或人工执行。
 - **R4 actor 由调用方声明**：`X-Admin-Actor` 只是本地 socket 调用方的自报字段，
   真正的身份边界是 Unix socket ACL。
 - **R5（p57 已修复）发射测试缺口**：`agent.create`、`order.continue`、`order.cancel`、
@@ -150,9 +165,21 @@ go build -o /tmp/p34-accept/warden-server ./cmd/warden-server
 go test ./cmd/warden-server -run 'Audit' -count=1
 go test ./internal/api ./internal/store -run 'Audit' -count=1
 go test ./deploy/tests -run 'AuditDocsAndOpenAPI|AlertScenarioTables' -count=1
+
+# p58 归档与保留（先导出再清理）
+/tmp/p34-accept/warden-server audit export --data-dir /tmp/p34-accept/data \
+  --out /tmp/p34-accept/audit.jsonl --json
+/tmp/p34-accept/warden-server audit prune --data-dir /tmp/p34-accept/data \
+  --older-than 30d --json
+/tmp/p34-accept/warden-server audit prune --data-dir /tmp/p34-accept/data \
+  --older-than 30d --apply --json
+go test ./internal/store -run 'Audit' -count=1
+go test ./cmd/warden-server -run 'Audit' -count=1
+go test ./deploy/tests -run 'P58AuditRetentionContract|AuditAcceptanceEvidenceReferencesRealTests' -count=1
 ```
 
 ## 9. 结论
 
 管理员审计功能满足当前产品文档与 OpenAPI 契约，可接受。唯一发现的空结果 JSON
-契约缺陷已修复并有回归覆盖；上线前如需满足强合规审计，应优先处理 R1/R2/R3。
+契约缺陷已修复并有回归覆盖；p58 已补齐 R3 的归档导出与保留清理。上线前如需满足
+强合规审计，仍应优先处理 R1（非事务性）、R2（无防篡改哈希链）与 R4（actor 自报）。
