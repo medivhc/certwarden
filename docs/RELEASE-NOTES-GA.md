@@ -11,7 +11,11 @@
   `certwarden_agents_total` 与生产 `certwarden_agent_last_seen_seconds`；p49 的指标
   catalog、[`TELEMETRY.md`](TELEMETRY.md) / [`DASHBOARD.md`](DASHBOARD.md) 运维文档与
   agent 生命周期基准；p50 的可执行接线契约与看板发布结果值域修正；p51 的发布回归与
-  最近迭代 CHANGELOG 核对。
+  最近迭代 CHANGELOG 核对；p52 的 OpenAPI 契约快照复核与 `make ops-regression` 入口；
+  p53 的签发/批量续期基准复跑；p54 的告警生命周期跨进程回归与可选月度 ops-drill
+  定时器；p55 的 readiness、告警生命周期与续期耗时/超时遥测；p56 的 distribution/DNS-01
+  预留指标接线与三平台矩阵补齐；p57 的 RFC 2136 DNS-01 provider 与审计四动作专项发射
+  测试；p58 的发布/运维文档状态对账与发布说明补齐。
   `CHANGELOG.md` 的 `[Unreleased]` 是逐条事实来源，正式
   tag 时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 提取 GitHub Release notes；
   本文是面向升级与值班的合并说明。
@@ -35,7 +39,18 @@
   [`acceptance/p48-next-agent-telemetry.md`](acceptance/p48-next-agent-telemetry.md)、
   [`acceptance/p49-telemetry-docs.md`](acceptance/p49-telemetry-docs.md)、
   [`acceptance/p50-telemetry-wiring.md`](acceptance/p50-telemetry-wiring.md)、
-  [`acceptance/p51-release-iter.md`](acceptance/p51-release-iter.md)；
+  [`acceptance/p51-release-iter.md`](acceptance/p51-release-iter.md)、
+  [`acceptance/p52-contract.md`](acceptance/p52-contract.md)、
+  [`acceptance/p52-ops-iter.md`](acceptance/p52-ops-iter.md)、
+  [`acceptance/p53-bench-iter.md`](acceptance/p53-bench-iter.md)、
+  [`acceptance/p54-ops-iter.md`](acceptance/p54-ops-iter.md)、
+  [`acceptance/p55-ops-capacity.md`](acceptance/p55-ops-capacity.md)、
+  [`acceptance/p56-reserved-metrics.md`](acceptance/p56-reserved-metrics.md)、
+  [`acceptance/p56-xplat-matrix.md`](acceptance/p56-xplat-matrix.md)、
+  [`acceptance/p57-rfc2136-dns.md`](acceptance/p57-rfc2136-dns.md)、
+  [`acceptance/p57-par-audit-emit.md`](acceptance/p57-par-audit-emit.md)、
+  [`acceptance/cw-next-sec.md`](acceptance/cw-next-sec.md)、
+  [`acceptance/p58-par-release-status.md`](acceptance/p58-par-release-status.md)；
   逐项签字见 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 
 本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
@@ -47,18 +62,18 @@
 | 领域 | GA 能力 |
 |---|---|
 | 证书分发 | `serve` 提供 agent 注册、令牌刷新、按域名授权、密封 bundle 拉取与安装报告；`warden-agent` 的 `enroll`/`run`/`once`/`sync`/`status`/`doctor` 全部接通真实分发链路 |
-| ACME 与续期 | 配置 `acme.cas` 后注册账户并运行订单 worker 与续期调度；支持多 CA 故障回退、DNS-01/HTTP-01、版本化入库、失败重试与告警 |
+| ACME 与续期 | 配置 `acme.cas` 后注册账户并运行订单 worker 与续期调度；支持多 CA 故障回退、DNS-01（含 RFC 2136 动态更新）/HTTP-01、版本化入库、失败重试与告警 |
 | 告警闭环 | 三级到期/续期/可用性告警；新增 **ack / silence / recovery** 生命周期，状态落在 SQLite，重启与升级不丢值班状态 |
 | 运维看板 | `serve` 按刷新周期从 SQLite 构建并原子发布静态看板；`warden-server dashboard` 与 admin publish 可立即重建；页面 summary 与 `/metrics` 共用同一 `dashboard.Evaluate`，可直接对账 |
 | 安全加固 | agent 的 `days_left` 只作提示，冷却与严重度一律按服务端证书行计算；证书行不可读或失败终态写库失败时，`renewal.failed` 仍写指标、trace 与告警 |
 | 灾备与审计 | 备份损坏演练覆盖截断、位翻转与解压超限归档，完好备份仍可恢复；同一演练可用 `make backup-corruption-drill-cron` 或安装后的 cron 包装脚本定期运行；OpenAPI 端点做运行时契约抽查与全量快照防漂移 |
-| 发布门禁 | `make ga-acceptance` 串联告警生命周期 e2e、OpenAPI/文档一致性、轮换演练、监控接入与部署验证；p46 另提供 `make post-merge-regression`，p47 增加 `make backup-corruption-drill-cron` |
-| 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定，完整文档另由 `TestOpenAPIContractSnapshot` 快照锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；p48-next 把 agent 生命周期真正接入 `/metrics`：`certwarden_agents_total{status}` 与 `certwarden_agent_last_seen_seconds{agent}` 由 `serve` 按看板刷新周期从 SQLite 投影，已吊销 agent 不进入失联序列；p49 把这些 family 收进 `internal/telemetry/catalog.go`，并提供 `TELEMETRY.md` / `DASHBOARD.md` 与 agent 生命周期基准；p50 把 `Wired` 标记与生产调用点、看板发布结果值域变成可执行契约；tracekit 事件作为第三条告警通道 |
+| 发布门禁 | `make ga-acceptance` 串联告警生命周期 e2e、OpenAPI/文档一致性、轮换演练、监控接入与部署验证；p46 另提供 `make post-merge-regression`，p47 增加 `make backup-corruption-drill-cron`，p52 增加 `make ops-regression`，p54 增加可选的月度 ops-drill timer |
+| 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定，完整文档另由 `TestOpenAPIContractSnapshot` 快照锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；p48-next 把 agent 生命周期真正接入 `/metrics`：`certwarden_agents_total{status}` 与 `certwarden_agent_last_seen_seconds{agent}` 由 `serve` 按看板刷新周期从 SQLite 投影，已吊销 agent 不进入失联序列；p49 把这些 family 收进 `internal/telemetry/catalog.go`，并提供 `TELEMETRY.md` / `DASHBOARD.md` 与 agent 生命周期基准；p50 把 `Wired` 标记与生产调用点、看板发布结果值域变成可执行契约；p55 接通 readiness、告警生命周期与续期耗时/超时指标；p56 接通最后的 distribution/DNS-01 预留 family，catalog 不再有预留指标；tracekit 事件作为第三条告警通道 |
 | 运维入口 | `check` 只读巡检、`audit` 管理审计、`alerts` 生命周期命令、容量/轮换/告警风暴基准与 RUNBOOK 演练 |
 
 ## 2. 升级须知
 
-1. **先备份再升级**：`serve` 启动时执行幂等 `migrate`。当前 GA 分支（含 p29–p47）使用
+1. **先备份再升级**：`serve` 启动时执行幂等 `migrate`。当前 GA 分支（含 p29–p58）使用
    **schema v2**，新增 `alert_state` 与 `alert_silences`；旧库会自动升级，旧表与数据保留。
    升级前仍应完成一次可恢复备份，并按 `make backup-corruption-drill` 的隔离流程验证备份可用；
    生产环境可再按 [`docs/drill.md` §10.1](drill.md#101-备份损坏演练常态化cron) 配置 cron
@@ -221,7 +236,7 @@ warden-server alerts silences --json
 warden-server alerts unsilence --id sil_...
 ```
 
-## 4. 变更摘要（p29–p37 及后续至 p47）
+## 4. 变更摘要（p29–p37 及后续至 p58）
 
 | 迭代 | 用户可见变化 |
 |---|---|
@@ -244,6 +259,18 @@ warden-server alerts unsilence --id sil_...
 | p45 | 轮换/失败告警安全加固：`days_left` 仅作提示，健康证书 24h 冷却、≤7d 才绕过；证书不可读或终态写库失败仍发 `renewal.failed`，并在错误中保留 `persist failure` |
 | p46 | post-merge 整合回归：新增 `make post-merge-regression`，用真实 SQLite + HTTP webhook 覆盖看板/telemetry/告警生命周期对账、伪造 `days_left` 与真实续期失败告警；刷新本 GA 发布说明 |
 | p47 | OpenAPI 全量契约快照：`TestOpenAPIContractSnapshot` 将 `docs/openapi.yaml` 规范化为带 SHA-256 的 JSON 快照，任何未声明的契约改动都会失败，`make openapi-snapshot-update` 是显式更新入口；备份损坏演练新增 cron 包装脚本 `certwarden-backup-corruption-drill.sh`，带锁、超时、`ok: true` 判据、报告保留与失败留证 |
+| p48-next | agent 生命周期遥测真正接线：`certwarden_agents_total{status}` 与 `certwarden_agent_last_seen_seconds{agent}` 由 `serve` 按看板刷新周期投影，已吊销 agent 不进入失联序列 |
+| p49 | `internal/telemetry/catalog.go` 成为指标事实来源；新增 `TELEMETRY.md`、`DASHBOARD.md` 与 agent 生命周期基准 |
+| p50 | `Wired` 标记与生产调用点、看板发布结果值域变成可执行契约；修复看板发布告警永不命中的 `failed` 值域 |
+| p51 | 发布回归与最近迭代 CHANGELOG 核对；p51-security-audit 落地证书签发/校验边界输入校验 |
+| cw-next-sec | 复核 p51 安全审计 11 项边界，补齐 7 组分支测试并修复文档中不存在的测试引用 |
+| p52 | 复核 OpenAPI 快照，响应枚举改为从 Go 常量派生并补 `reload_status` 枚举；新增 `make ops-regression` 入口并修复 p51 合并损坏（p52-ops-iter） |
+| p53 | 同口径复跑签发与批量续期基准，相对 P25/P26 无回归 |
+| p54 | 告警生命周期 CLI 跨进程回归；新增可选月度 `certwarden-ops-drill.timer` 并默认不安装 |
+| p55 | `/readyz`、告警生命周期与续期耗时/超时指标接线；`timeout` 从 `failed` 中独立 |
+| p56 | 分发 API 与 DNS-01 的最后三个预留指标接线；三平台共享逻辑可测，`fallback_url` 仅用于 GET/HEAD |
+| p57 | RFC 2136 DNS-01 provider（TSIG 动态更新）落地；管理员审计四类动作补齐专项发射测试 |
+| p58 | 发布/运维文档状态对账：移除 dashboard/遥测“待接线”残留，发布说明与 CHANGELOG 补齐 p52–p57 |
 
 逐条变更与文档链接见 [`CHANGELOG.md`](../CHANGELOG.md) 的 `[Unreleased]` 段。
 
@@ -254,8 +281,10 @@ warden-server alerts unsilence --id sil_...
   反向代理与鉴权，服务本身不内置看板登录。
 - **真实公网 ACME/DNS**：需按 [`docs/REAL-ACME-SMOKE.md`](REAL-ACME-SMOKE.md) 在
   staging 用真实域名与凭据验收；本地 CA `drill`/Pebble 不能替代公网签发证据。
-- **平台边界**：`warden-server` 只交付 Linux；agent 支持 Linux、Windows 原生服务与
-  Android/Termux，见 [`docs/PLATFORMS.md`](PLATFORMS.md)。
+- **平台边界与真机验收**：`warden-server` 只交付 Linux；agent 支持 Linux、Windows 原生服务与
+  Android/Termux。CI 覆盖 Windows/Android 交叉构建与测试编译；Windows 原生服务 / Termux
+  真机运行与断开重连仍按 [`docs/PLATFORMS.md`](PLATFORMS.md) 与
+  [`acceptance/p56-xplat-matrix.md`](acceptance/p56-xplat-matrix.md) §3 人工验收。
 - **告警通道**：服务端 webhook 没有 `tier` 标签，按剩余天数映射 L2/L3；需要完整
   L1–L3 路由时使用 Prometheus/Alertmanager 通道。
 - **制品签名**：发布包提供 SHA-256 校验；对外分发建议再叠加 cosign/minisign 签名。
@@ -284,7 +313,9 @@ GA 候选的通过记录、门禁输出与已知限制见
 安全、合并后回归与契约快照记录见
 [`acceptance/p46-post-merge-regression.md`](acceptance/p46-post-merge-regression.md)、
 [`acceptance/p47-contract-snapshot.md`](acceptance/p47-contract-snapshot.md)
-及其引用的 p40–p45 报告。发布包的校验方式：
+及其引用的 p40–p45 报告；p48–p58 的遥测、容量、跨平台、RFC 2136 DNS-01 与发布文档
+对账记录见 [`acceptance/p58-par-release-status.md`](acceptance/p58-par-release-status.md)
+及其引用的各迭代验收报告。发布包的校验方式：
 
 ```bash
 make release

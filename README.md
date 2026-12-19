@@ -19,7 +19,7 @@
    - 定时检查+热加载（nginx/caddy 重载钩子）
    - 30 天内到期的证书自动续
 3. **安全**：agent 只有拉取权，私钥分权限；全链路 token 签名
-4. **可观测**：到期看板（静态页发布到 nexus 锚点的能力待接线；当前以 `/metrics` + Prometheus 告警为准）
+4. **可观测**：到期看板（`dashboard` 静态页生成/周期发布已接通，支持 `dir` 与 `nexus-page-dir`；主动告警以 `/metrics` + Prometheus/Alertmanager 为准）
 
 ## 技术选型（W-01 复核）
 
