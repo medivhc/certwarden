@@ -149,6 +149,7 @@ go test ./deploy/tests -run '^TestP61AlertThresholdsContract$' -count=1 -v
 # 既有告警通道自检
 make alert-scenarios      # alert-test 全部场景、并发风暴、不可达 webhook
 make alert-selftest       # 规则契约 + payload + 本地 webhook 投递
+make alert-escalation-drill # 真实 alerts CLI 的 ack/静默/转义 key resolve/护栏演练
 ```
 
 `deploy/tests/alert-thresholds.sh` 会：

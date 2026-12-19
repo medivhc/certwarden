@@ -365,6 +365,7 @@ make security-scan           # gosec + govulncheck（固定版本，必须零告
 make cli-ux-smoke            # CLI 帮助、建议、错误提示、退出码、颜色与 JSON 输出
 make alert-scenarios         # alert-test 全部场景 + 并发风暴 + 不可达 webhook
 make alert-selftest          # 三级告警矩阵、payload 与指标契约
+make alert-escalation-drill  # 告警升级 CLI 演练：ack/静默/转义 key resolve/护栏 + 报告
 make alert-lifecycle-e2e     # ack/静默/升级/恢复/重复 + 真实 SQLite 与 HTTP webhook
 make docs-consistency        # OpenAPI 路由契约 + CLI/发布清单/告警文档一致性
 make install-test            # 安装器 staging 端到端
@@ -406,6 +407,14 @@ make release-verify          # 校验 dist/：校验和、MANIFEST、包内容�
 `rollback --to v2` 显式切回并复验 master key 不变、数据目录可校验；结果写入
 `dist/rollback-drill-<UTC>/rollback-drill.json` 与 `.md`（报告目录可用
 `ROLLBACK_DRILL_REPORT_DIR` 覆盖）。它不需要 root、systemd、网络或生产数据。
+
+`make alert-escalation-drill` 是可运行的 on-call 告警升级 CLI 演练：在隔离数据目录中
+`migrate` 并预置 firing 告警，使用真实 `warden-server alerts` 验证 `list` 的转义 key 输出、
+按证书 `alerts ack`、`silence`/`silences`/`unsilence`、按转义 key
+（`type\x00certificate_id\x00rule`，由 `alerts list` 打印后加单引号传入）精确 `resolve`，
+以及空过滤器/缺失记录/非法状态的非零拒绝；结果写入
+`dist/alert-escalation-drill-<UTC>/alert-escalation-drill.json` 与 `.md`（报告目录可用
+`ALERT_ESCALATION_REPORT_DIR` 覆盖）。它不连生产数据库、不需要 root 或网络。
 
 > 完整、可签字、含证据记录的发布前门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 > 本节的命令是其中的自动化部分；CI 会执行除基准以外的这些门禁。
@@ -458,7 +467,7 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `deploy/pre-release-check.sh` 通过（版本、资产、脚本、构建、gofmt/vet/test）；
 - [ ] `make check` 与 `make cli-ux-smoke` 通过（含 CLI 帮助、错误提示与 JSON 输出检查）；
 - [ ] `make lint` 与 `make security-scan` 通过（staticcheck、gosec、govulncheck 零告警）；
-- [ ] `make alert-scenarios`、`make alert-selftest` 通过；
+- [ ] `make alert-scenarios`、`make alert-selftest`、`make alert-escalation-drill` 通过；
 - [ ] `make alert-lifecycle-e2e` 与 `make docs-consistency` 通过，验收记录写入
       [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md) 与
       [`docs/acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；
