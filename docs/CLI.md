@@ -567,6 +567,9 @@ warden-server audit prune --older-than 90d --apply --json
 - `--json` 字段为
   `{"database","dry_run","before","older_than","matched","deleted"}`；干跑时
   `deleted` 为 0。建议先执行 `audit export` 留存归档，再运行 `prune --apply`。
+- 可运行的归档/保留演练：`make audit-drill`（`deploy/tests/audit-drill.sh`）在隔离 SQLite
+  数据目录中复跑过滤、边界、长详情截断、JSONL 原子导出与校验和、干跑、`--apply` 清理及
+  护栏拒绝，报告写入 `dist/audit-drill-<UTC>/audit-drill.{json,md}`，不接触生产数据。
 
 ### 10.4 管理面控制平面（providers / domains / orders / certificates / backup / verify）
 

@@ -91,6 +91,11 @@ sudo warden-server check --warn-days 30 --critical-days 7
 - 每月：`make ops-regression`，复核告警生命周期、telemetry 契约与告警/轮换演练（§3.2）；
 - 每季度：真实备份的 `restore-drill`、发布包升级/回滚演练、容量基准复测（§7）。
 
+审计归档与保留策略可用 `make audit-drill` 在隔离数据目录中复跑：真实 `warden-server audit`
+的过滤/边界、JSONL 导出校验和与原子替换、`prune` 干跑/`--apply` 删除范围、非法参数护栏，
+不接触生产数据库；报告写入 `dist/audit-drill-<UTC>/audit-drill.{json,md}`（见
+[`CLI.md` §10](CLI.md#10-审计日志audit)）。
+
 ## 3. 备份与恢复演练
 
 ```bash

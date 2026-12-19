@@ -367,6 +367,7 @@ make alert-scenarios         # alert-test 全部场景 + 并发风暴 + 不可�
 make alert-selftest          # 三级告警矩阵、payload 与指标契约
 make alert-escalation-drill  # 告警升级 CLI 演练：ack/静默/转义 key resolve/护栏 + 报告
 make dashboard-drill         # 看板发布 CLI 演练：状态/漂移/阈值/原子发布/护栏 + 报告
+make audit-drill             # 审计归档/保留演练：过滤/边界/导出/干跑/清理/护栏 + 报告
 make alert-lifecycle-e2e     # ack/静默/升级/恢复/重复 + 真实 SQLite 与 HTTP webhook
 make docs-consistency        # OpenAPI 路由契约 + CLI/发布清单/告警文档一致性
 make install-test            # 安装器 staging 端到端
@@ -426,6 +427,15 @@ make release-verify          # 校验 dist/：校验和、MANIFEST、包内容�
 `dist/dashboard-drill-<UTC>/dashboard-drill.json` 与 `.md`（报告目录可用
 `DASHBOARD_DRILL_REPORT_DIR` 覆盖）。它不连生产数据库、不需要 root 或网络。
 
+`make audit-drill` 是可运行的审计归档/保留 CLI 演练：在隔离 SQLite 数据目录中预置跨 90 天
+保留边界的审计记录，使用真实 `warden-server audit` 校验默认 24h、`7d`/`all`、动作/actor/
+target 过滤、`--since` 包含与 `--until` 排除边界、`--limit`、长 `detail_json` 文本截断，
+再验证 `audit export --out` 的 JSON Lines 正序、`0600`/目录 `0700`、原子替换、过滤导出与
+`bytes`/`sha256` 回执，`audit prune` 默认干跑不改库、`--apply` 仅删除早于截止时间的记录且
+幂等，以及非法窗口/limit/导出参数/保留值/缺失数据库全部非零拒绝；结果写入
+`dist/audit-drill-<UTC>/audit-drill.json` 与 `.md`（报告目录可用 `AUDIT_DRILL_REPORT_DIR`
+覆盖）。它不连生产数据库、不需要 root 或网络。
+
 > 完整、可签字、含证据记录的发布前门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 > 本节的命令是其中的自动化部分；CI 会执行除基准以外的这些门禁。
 
@@ -477,7 +487,7 @@ WARDEN_SERVER_BIN=/usr/local/bin/warden-server deploy/recovery-drill.sh
 - [ ] `deploy/pre-release-check.sh` 通过（版本、资产、脚本、构建、gofmt/vet/test）；
 - [ ] `make check` 与 `make cli-ux-smoke` 通过（含 CLI 帮助、错误提示与 JSON 输出检查）；
 - [ ] `make lint` 与 `make security-scan` 通过（staticcheck、gosec、govulncheck 零告警）；
-- [ ] `make alert-scenarios`、`make alert-selftest`、`make alert-escalation-drill`、`make dashboard-drill` 通过；
+- [ ] `make alert-scenarios`、`make alert-selftest`、`make alert-escalation-drill`、`make dashboard-drill`、`make audit-drill` 通过；
 - [ ] `make alert-lifecycle-e2e` 与 `make docs-consistency` 通过，验收记录写入
       [`docs/acceptance/p33-ga-rc.md`](acceptance/p33-ga-rc.md) 与
       [`docs/acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)；

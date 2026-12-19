@@ -94,6 +94,12 @@
 > `make bench-agent-lifecycle`、`make bench-reconcile` 与 `make bench-alerts`。同期 load
 > average 约 11.5–13.6，根分区使用率 92%，4 KiB fsync 中位 **7.44 ms**、P95 **22.50 ms**；
 > 续期仍出现一次 9.99 s 离群，结果见《P65 看板发布 CLI 演练与基准复跑（2026-12-19）》。
+> p66 审计归档/保留演练与基准复跑：2026-12-19（UTC 15:15 起），基于 `origin/main` @
+> `daadceb`（p65 已合入）、Go 1.26.12；首轮（15:09–15:11）受共享盘停顿影响后复跑
+> `make bench-issue BENCH_ISSUE_COUNT=5`、`make bench-agent-lifecycle`、`make bench-reconcile`
+> 与 `make bench-alerts`。复跑同期 load average 约 3.0–4.8，根分区使用率 93%，4 KiB fsync
+> 中位 **7.18 ms**、P95 **7.70 ms**；续期仍有两轮约 2.6 s 离群，结果见
+> 《P66 审计归档/保留 CLI 演练与基准复跑（2026-12-19）》。
 > 数据来自共享开发机的一次测量，用于判断量级和瓶颈，不作为 SLA 或采购承诺。
 > ACME/CA/DNS 网络耗时被 in-process issuer 替代，因此结果代表**本地控制面**上限。
 
@@ -1770,6 +1776,114 @@ make bench-alerts
 `make alert-escalation-drill` 与 `make rollback-drill` 确认发布元数据、看板发布 CLI 演练、
 告警升级 CLI 演练、文档契约和升级/回滚链路，再跑完整 `make pre-release-check` 构建/测试门禁；
 看板对账、容量巡检、发布检查单、告警处置与阈值对账见
+[`DASHBOARD.md`](DASHBOARD.md)、[`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)、
+[`docs/RELEASE.md`](RELEASE.md)、[`runbook-alert-escalation.md`](runbook-alert-escalation.md)、
+[`RUNBOOK.md`](RUNBOOK.md) 与 [`alert-thresholds.md`](alert-thresholds.md)。
+
+## P66 审计归档/保留 CLI 演练与基准复跑（2026-12-19）
+
+本轮不修改生产代码、审计存储/CLI、基准代码、安装器或发布流程，只在 `origin/main` @
+`daadceb`（p65-par-ops 已合入）上使用 Go 1.26.12 复跑既有基准，为 p66-par-ops 的审计
+归档/保留 CLI 演练（`make audit-drill`）提供当前容量基线。机器仍为 12th Gen Intel Core
+i7-12700、20 逻辑线程共享主机，Linux amd64；复跑期间根分区使用率 93%、可用约 18 GiB。
+首轮从 UTC 15:09:24 开始（load average 4.93），15:11:25 结束；见首轮出现 1.97 s 签发停顿、
+约 5 s 对账停顿和 500 并发告警慢轮后，于 UTC 15:15:57–15:17:31 复跑整组（start load
+average 3.01、结束 4.82）。复跑前 UTC 15:15:25 的 100 次 4 KiB `fsync` 探针中位
+**7.18 ms**、P95 **7.70 ms**、均值 **7.39 ms**、最大 **14.10 ms**，与 P65（7.44/22.50 ms）
+同量级；两轮仍共出现约 2.6 s 与 4.1 s 的共享盘离群。
+
+复现命令（先确保 `go` 为 Go 1.26.12 工具链）：
+
+```bash
+make bench-issue BENCH_ISSUE_COUNT=5
+make bench-agent-lifecycle
+make bench-reconcile
+make bench-alerts
+```
+
+### 签发与批量续期（100 并发 / 100 张）
+
+复跑 `make bench-issue BENCH_ISSUE_COUNT=5`（UTC 15:15:57 起，`-count=5`）取 5 轮中位数：
+
+| 场景 | 中位批次耗时 | 单证书 | 吞吐中位 | 采样区间 | 分配/批 |
+|---|---:|---:|---:|---:|---:|
+| 100 并发签发 | 174.4 ms | 1.74 ms | 573.4 certs/s | 144.6–209.3 ms（477.8–691.4/s） | 5.92–9.02 MB / 93.5–98.4 k allocs |
+| 100 张批量续期 | 839.1 ms | 8.39 ms | 119.2 renewals/s | 764.0–2,606.6 ms（38.4–130.9/s） | 7.79–8.26 MB / 141.3–142.6 k allocs |
+
+- 签发 5 轮全部落在 144.6–209.3 ms（477.8–691.4 certs/s），中位 174.4 ms 比 P65
+  （157.9 ms / 633.3/s）约慢 10%，在共享机波动范围内；alloc/op 与 P65（5.89–8.90 MB /
+  93.3–98.3 k）基本一致。
+- 续期 3 轮为 764.0–839.1 ms（119.2–130.9 renewals/s），另两轮撞上共享盘停顿约 2.57 s
+  与 2.61 s（38.4/38.9 renewals/s）；中位 839.1 ms 仍与 P65（790.2 ms）和 P63
+  （804.3 ms）同量级，alloc/op 不变（约 141–143 k）。
+- 首轮（UTC 15:09:24–15:11:25）签发中位 216.4 ms / 462.0/s，含一轮 1.97 s 停顿；续期
+  中位 927.7 ms / 107.8/s，5 轮 862.7–1,118.4 ms。复跑排除了秒级停顿后签发回到
+  144.6–209.3 ms，确认差异来自宿主 I/O 队列而非代码回归。
+
+### 告警生命周期 API（50/500 并发）
+
+复跑 `make bench-alerts`（UTC 15:16 起，`-count=3`），取 3 轮中位数：
+
+| 操作 | 并发 | p50 中位 | p95 中位 | p95 最大 | 吞吐中位 | 吞吐区间 |
+|---|---:|---:|---:|---:|---:|---:|
+| create | 50 | 4.35 ms | 57.5 ms | 69.0 ms | 3,387/s | 2,830–3,430/s |
+| ack | 50 | 4.66 ms | 60.5 ms | 60.9 ms | 2,006/s | 1,896–2,030/s |
+| silence | 50 | 0.81 ms | 49.2 ms | 49.4 ms | 8,072/s | 8,060–8,494/s |
+| resolve | 50 | 6.93 ms | 63.0 ms | 66.9 ms | 1,868/s | 1,812–1,898/s |
+| create | 500 | 161.4 ms | 422.8 ms | 1,969.5 ms | 2,298/s | 1,279–2,440/s |
+| ack | 500 | 173.9 ms | 516.7 ms | 1,736.2 ms | 2,016/s | 1,204–2,143/s |
+| silence | 500 | 56.1 ms | 236.3 ms | 269.2 ms | 4,991/s | 4,892–5,325/s |
+| resolve | 500 | 152.3 ms | 500.8 ms | 528.3 ms | 2,092/s | 2,036–2,163/s |
+
+- 50 并发 create/silence 吞吐 3.4k/8.1k ops/s、p50 0.81–6.93 ms，与 P65（3.5k/8.3k、
+  0.83–4.27 ms）同量级；ack/resolve p50 略高 0.4–2.7 ms，仍为亚 10 ms。
+- 500 并发 create/ack 各有一轮遇到约 1.7–2.0 s 的 p95 落盘停顿，中位 p50 仍为
+  161–174 ms、p95 423–517 ms、吞吐约 2.0–2.3k ops/s；silence/resolve 3 轮均无秒级离群，
+  p95 分别为 236 ms 和 501 ms。首轮 500 并发 create 曾整体偏慢（中位 p50 232.2 ms、
+  822 ops/s），复跑在更低负载窗口恢复；容量判读不变：突发可完成但 p95 被共享盘放大，
+  延迟敏感的批量 ack/resolve 仍建议按 100–200 路分批并避开续期落盘窗口。
+
+### 到期告警对账（ReconcileExpiry）
+
+复跑 `make bench-reconcile`（UTC 15:16 起，`-count=3`），取中位数：
+
+| 场景 | 100 张 | 500 张 | 1000 张 |
+|---|---:|---:|---:|
+| `steady`（只读 tick） | 0.98 ms | 5.07 ms | 9.18 ms |
+| `kept`（2 写/证书） | 60.8 ms | 364.7 ms | 792.2 ms |
+| `left`（3 写/证书） | 117.3 ms | 597.6 ms | 1,197.5 ms |
+
+- 只读 tick 为 0.98/5.07/9.18 ms，与 P65（1.02/5.21/9.39 ms）和 P63
+  （0.97/5.00/9.49 ms）持平，远低于 30 s 调度告警阈值。
+- `kept` 3 轮全部洁净（100 为 60.5–62.8 ms、500 为 355.5–388.8 ms、1000 为
+  746.7–818.6 ms），中位 364.7 ms 比 P65 的 548.2 ms 快约 33%；`left` 的中位
+  117.3/597.6/1,197.5 ms 与 P65（116.9/634.3/1,178.0 ms）同量级，其中 left-500
+  有一轮 4.13 s 离群，另两轮为 597.6/593.7 ms。
+- 首轮曾出现 left-1000 两轮 4.89/5.07 s（中位被抬到 4.89 s）与 kept-1000 一轮
+  2.83 s；复跑 left-1000 三轮为 1,180.9–1,204.7 ms、kept-1000 为 746.7–818.6 ms。
+  容量结论不变：1,000 张补账约 0.8 s、离场约 1.2 s，按线性外推 10,000 张仍在
+  10–15 s 量级。
+
+### agent 生命周期遥测
+
+复跑 `make bench-agent-lifecycle`（UTC 15:16 起，`-count=3`，`-benchmem`），取中位数：
+
+| agent 数 | `BenchmarkAgentLifecycleProjection` 中位 | 分配 | `BenchmarkAgentLifecycleExposition` 中位 | 分配 |
+|---:|---:|---:|---:|---:|
+| 100 | 43.7 µs | 26.3 KB / 355 allocs | 59.2 µs | 50.4 KB / 729 allocs |
+| 1,000 | 429.4 µs | 401.5 KB / 3,071 allocs | 603.7 µs | 475.7 KB / 7,038–7,039 allocs |
+| 10,000 | 4.06 ms | 3.36 MB / 30,188–30,189 allocs | 6.92 ms | 5.93 MB / 70,085–70,086 allocs |
+
+纯内存 CPU 工作，分配与 P63/P65 完全一致。绝对耗时与 P65（46.8 µs / 381.0 µs / 3.98 ms
+与 58.8 µs / 601.4 µs / 7.07 ms）相差约 -7%–+13%，10,000 档仍为个位数毫秒，远低于
+分钟级刷新预算。
+
+容量结论不变：50k 以内单实例足够，瓶颈在 ACME/CA/DNS 与磁盘 fsync；超过 100k 证书按
+证书 ID 分片到多个 SQLite 实例。发布前先跑 `make release-preflight`、`make audit-drill`、
+`make dashboard-drill`、`make alert-escalation-drill` 与 `make rollback-drill` 确认发布元数据、
+审计归档/保留 CLI 演练、看板发布 CLI 演练、告警升级 CLI 演练、文档契约和升级/回滚链路，
+再跑完整 `make pre-release-check` 构建/测试门禁；审计归档策略、保留清理、容量巡检、发布
+检查单与告警处置见 [`ACCEPTANCE-AUDIT.md`](ACCEPTANCE-AUDIT.md)、
 [`DASHBOARD.md`](DASHBOARD.md)、[`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)、
 [`docs/RELEASE.md`](RELEASE.md)、[`runbook-alert-escalation.md`](runbook-alert-escalation.md)、
 [`RUNBOOK.md`](RUNBOOK.md) 与 [`alert-thresholds.md`](alert-thresholds.md)。

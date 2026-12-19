@@ -296,6 +296,7 @@ make release-preflight     # 快速发布预检：元数据/验收索引/阈值�
 make rollback-drill        # 升级/回滚演练：v1→v2 预备份→回滚→失败自动回滚→--to v2
 make alert-escalation-drill # 告警升级 CLI 演练：ack/静默/转义 key resolve/护栏 + 报告
 make dashboard-drill       # 看板发布 CLI 演练：状态/漂移/阈值/原子发布/护栏 + 报告
+make audit-drill           # 审计归档/保留演练：过滤/边界/导出/干跑/清理/护栏 + 报告
 make check                 # gofmt + vet + go test
 make deploy-check          # 完整门禁：安装器 + drill + Prometheus 规则
 make install-test          # 安装器 staging 端到端（无需 root）
