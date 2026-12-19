@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -102,4 +104,75 @@ func recordedAuditActions(t *testing.T, source string) []string {
 	}
 	sort.Strings(actions)
 	return actions
+}
+
+// TestAuditAcceptanceEvidenceReferencesRealTests keeps the audit acceptance
+// report honest after closing the p57 emission-test gaps: every Test... name
+// cited in docs/ACCEPTANCE-AUDIT.md must resolve to a real Go test, and the
+// placeholder for missing dedicated emission coverage must not return.
+func TestAuditAcceptanceEvidenceReferencesRealTests(t *testing.T) {
+	report := readFile(t, "docs/ACCEPTANCE-AUDIT.md")
+	if strings.Contains(report, "待补专项发射测试") {
+		t.Fatal("docs/ACCEPTANCE-AUDIT.md still contains an unresolved emission-test placeholder")
+	}
+	refs := regexp.MustCompile(`\bTest[A-Za-z0-9_]+\b`).FindAllString(report, -1)
+	if len(refs) < 10 {
+		t.Fatalf("docs/ACCEPTANCE-AUDIT.md cites only %d tests: %v", len(refs), refs)
+	}
+	defined := definedGoTests(t)
+	seen := map[string]bool{}
+	for _, name := range refs {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if !defined[name] {
+			t.Errorf("docs/ACCEPTANCE-AUDIT.md cites %s, which is not defined in any *_test.go", name)
+		}
+	}
+	for _, actionTest := range []string{
+		"TestAdminCreateAgentWritesAuditEntry",
+		"TestAdminContinueAndCancelOrderWriteDistinctAuditEntries",
+		"TestAdminRevokeCertificateWritesAuditEntry",
+	} {
+		if !defined[actionTest] {
+			t.Errorf("missing dedicated audit emission test %s", actionTest)
+		}
+		if !strings.Contains(report, "`"+actionTest+"`") {
+			t.Errorf("docs/ACCEPTANCE-AUDIT.md does not cite %s", actionTest)
+		}
+	}
+}
+
+func definedGoTests(t *testing.T) map[string]bool {
+	t.Helper()
+	defined := map[string]bool{}
+	funcPattern := regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]+)\(`)
+	err := filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "bin", "dist", "out", "vendor":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		for _, match := range funcPattern.FindAllStringSubmatch(string(data), -1) {
+			defined[match[1]] = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk repository tests: %v", err)
+	}
+	return defined
 }

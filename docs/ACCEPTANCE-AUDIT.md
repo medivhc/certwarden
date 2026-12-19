@@ -73,14 +73,14 @@ go test ./cmd/warden-server -run 'Audit' -count=1 PASS
 
 | action | 触发入口 | 证据 |
 |---|---|---|
-| `agent.create` | `POST /v1/admin/agents` | 源码走同一 `a.audit`；待补专项发射测试 |
+| `agent.create` | `POST /v1/admin/agents` | `TestAdminCreateAgentWritesAuditEntry` |
 | `agent.grants` | `POST /v1/admin/agents/{id}/grants` | `TestAdminMutationsWriteAuditEntries` |
 | `agent.revoke` | `POST /v1/admin/agents/{id}/revoke` | `TestAdminMutationsWriteAuditEntries` |
 | `order.create` | `POST /v1/admin/orders` | `TestAdminOrderAndRenewalAuditWithNilOptionalManagers` |
-| `order.continue` | `POST /v1/admin/orders/{id}/continue` | 源码条件分支；待补专项发射测试 |
-| `order.cancel` | `POST /v1/admin/orders/{id}/continue` + `{"cancel":true}` | 源码条件分支；待补专项发射测试 |
+| `order.continue` | `POST /v1/admin/orders/{id}/continue` | `TestAdminContinueAndCancelOrderWriteDistinctAuditEntries` |
+| `order.cancel` | `POST /v1/admin/orders/{id}/continue` + `{"cancel":true}` | `TestAdminContinueAndCancelOrderWriteDistinctAuditEntries` |
 | `certificate.renew` | `POST /v1/admin/certificates/{id}/renew` | `TestAdminOrderAndRenewalAuditWithNilOptionalManagers` |
-| `certificate.revoke` | `POST /v1/admin/certificates/{id}/revoke` | 源码走同一 `a.audit`；待补专项发射测试 |
+| `certificate.revoke` | `POST /v1/admin/certificates/{id}/revoke` | `TestAdminRevokeCertificateWritesAuditEntry` |
 
 审计写入是 best-effort：写失败只记录 warn，不回滚已完成的写操作。这与 `docs/CLI.md`
 一致，但不等同于事务性合规审计。
@@ -127,8 +127,11 @@ $ warden-server audit --data-dir <empty> --since all --json
 - **R3 无保留/归档策略**：`audit_log` 会持续增长，尚未提供按时间清理或导出命令。
 - **R4 actor 由调用方声明**：`X-Admin-Actor` 只是本地 socket 调用方的自报字段，
   真正的身份边界是 Unix socket ACL。
-- **R5 发射测试缺口**：`agent.create`、`order.continue`、`order.cancel`、
-  `certificate.revoke` 已由源码检查确认走统一 `a.audit`，但尚无专项发射测试。
+- **R5（p57 已修复）发射测试缺口**：`agent.create`、`order.continue`、`order.cancel`、
+  `certificate.revoke` 已由 §4 列出的专项发射测试覆盖（真实 HTTP 路由 + SQLite
+  `audit_log` 断言 actor/request id/target/detail）。`TestAuditAcceptanceEvidenceReferencesRealTests`
+  还会校验本文档引用的每个 `Test...` 名称都能在仓库 `*_test.go` 中解析到，且不得再出现
+  未解析的发射测试占位说明。
 - **R6（p37 已修复）时间格式描述**：CLI 还接受 `YYYY-MM-DD`，原 OpenAPI 仅声明
   `date-time`；p37 已去掉该 `format` 并在参数描述/示例中明确两种格式，见
   [`acceptance/p37-ga-polish.md`](acceptance/p37-ga-polish.md)。

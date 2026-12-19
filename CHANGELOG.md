@@ -35,6 +35,13 @@
 
 ### Added
 
+- 管理员审计动作发射测试补全（p57-par-audit-emit）：为 `docs/ACCEPTANCE-AUDIT.md`
+  R5 记录的 `agent.create`、`order.continue`、`order.cancel`、`certificate.revoke`
+  补齐真实 HTTP 路由到 SQLite `audit_log` 的专项测试，校验 target/actor/request id/detail
+  与订单 continue/cancel 的独立记录。验收文档的占位说明替换为真实测试名，并新增契约测试
+  确保文档引用的 `Test...` 均可在仓库 `*_test.go` 解析到、不得再残留“待补专项发射测试”。
+  不改变审计写入语义、schema、OpenAPI 或 CLI；验收记录见
+  [`docs/acceptance/p57-par-audit-emit.md`](docs/acceptance/p57-par-audit-emit.md)。
 - 三平台矩阵补齐与弱网分发收敛（p56-xplat-matrix）：把 Windows/Android 平台专属逻辑抽成
   可跨宿主测试的共享实现——Termux 路径优先级（`resolveTermuxBase`）、Windows 钩子适配规则
   （`windowsCommandSpec`，`.bat/.cmd` 走 `cmd.exe /D /C`、`.ps1` 走非交互 PowerShell）、

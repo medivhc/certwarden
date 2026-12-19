@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/store"
+	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
 func openAdminTestStore(t *testing.T) *store.SQLiteStore {
@@ -186,5 +188,187 @@ func TestAdminAuditSkippedWithoutStore(t *testing.T) {
 	a.Routes().ServeHTTP(rec, adminRequest(http.MethodPost, "/v1/admin/orders", `{"names":["example.com"]}`))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("order status = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+type fakeCertificateRevoker struct {
+	calls  int
+	certID string
+	reason acme.RevocationReason
+	err    error
+}
+
+func (f *fakeCertificateRevoker) Revoke(_ context.Context, cert *model.Certificate, reason acme.RevocationReason) error {
+	f.calls++
+	if cert != nil {
+		f.certID = cert.ID
+	}
+	f.reason = reason
+	return f.err
+}
+
+func seedAdminCertificate(t *testing.T, st *store.SQLiteStore, certID string) *model.Certificate {
+	t.Helper()
+	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	cert, err := st.SaveCertificateVersion(context.Background(), store.CertificateVersionInput{
+		Certificate: &model.Certificate{
+			ID:                certID,
+			PrimaryDomain:     "audit.example.com",
+			KeyType:           protocol.KeyTypeECDSAP256,
+			Issuer:            "Test CA",
+			Serial:            certID,
+			FingerprintSHA256: certID,
+			NotBefore:         now,
+			NotAfter:          now.Add(90 * 24 * time.Hour),
+			Status:            model.CertificateActive,
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		},
+		Names: []string{"audit.example.com"},
+		Version: &model.CertificateVersion{
+			CertificateID:     certID,
+			Version:           1,
+			CertPEMPath:       "/data/certs/" + certID + "/cert.pem",
+			ChainPEMPath:      "/data/certs/" + certID + "/chain.pem",
+			FullchainPEMPath:  "/data/certs/" + certID + "/fullchain.pem",
+			PrivKeyEncPath:    "/data/certs/" + certID + "/privkey.pem.enc",
+			KeyWrap:           "aes-256-gcm:v1",
+			Serial:            certID,
+			FingerprintSHA256: certID,
+			NotBefore:         now,
+			NotAfter:          now.Add(90 * 24 * time.Hour),
+			IssuedAt:          now,
+			CreatedAt:         now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveCertificateVersion: %v", err)
+	}
+	return cert
+}
+
+func TestAdminCreateAgentWritesAuditEntry(t *testing.T) {
+	st := openAdminTestStore(t)
+	a := NewAdminAPI(st)
+	a.SetTokens(fakeEnrollIssuer{}, time.Hour)
+
+	rec := httptest.NewRecorder()
+	body := `{"name":" audit-created ","grants":["Example.COM","example.com",""]}`
+	a.Routes().ServeHTTP(rec, adminRequest(http.MethodPost, "/v1/admin/agents", body))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create agent status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		AgentID string   `json:"agent_id"`
+		Name    string   `json:"name"`
+		Grants  []string `json:"grants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create agent: %v\n%s", err, rec.Body.String())
+	}
+	if created.AgentID == "" || created.Name != "audit-created" {
+		t.Fatalf("created agent = %+v", created)
+	}
+
+	entries, err := st.ListAudit(context.Background(), store.AuditFilter{Action: "agent.create"})
+	if err != nil {
+		t.Fatalf("ListAudit: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("agent.create audit entries = %d, want 1: %+v", len(entries), entries)
+	}
+	entry := entries[0]
+	if entry.Target != created.AgentID || entry.Actor != "alice" || entry.RequestID != "req-audit" {
+		t.Fatalf("entry metadata = %+v, want target=%s actor=alice request=req-audit", entry, created.AgentID)
+	}
+	var detail struct {
+		Name   string   `json:"name"`
+		Grants []string `json:"grants"`
+	}
+	if err := json.Unmarshal([]byte(entry.DetailJSON), &detail); err != nil {
+		t.Fatalf("decode agent.create detail %q: %v", entry.DetailJSON, err)
+	}
+	if detail.Name != "audit-created" || len(detail.Grants) != 1 || detail.Grants[0] != "example.com" {
+		t.Fatalf("agent.create detail = %+v, want normalized name+grants", detail)
+	}
+}
+
+func TestAdminContinueAndCancelOrderWriteDistinctAuditEntries(t *testing.T) {
+	st := openAdminTestStore(t)
+	manager := &fakeOrderManager{}
+	a := NewAdminAPI(st)
+	a.Orders = manager
+
+	rec := httptest.NewRecorder()
+	a.Routes().ServeHTTP(rec, adminRequest(http.MethodPost, "/v1/admin/orders/ord_audit/continue", ""))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("continue order status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	a.Routes().ServeHTTP(rec, adminRequest(http.MethodPost, "/v1/admin/orders/ord_audit/continue", `{"cancel":true}`))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("cancel order status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if manager.continued != "ord_audit" || manager.canceled != "ord_audit" {
+		t.Fatalf("order manager continued=%q canceled=%q", manager.continued, manager.canceled)
+	}
+
+	entries, err := st.ListAudit(context.Background(), store.AuditFilter{Target: "ord_audit"})
+	if err != nil {
+		t.Fatalf("ListAudit: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("order audit entries = %d, want 2: %+v", len(entries), entries)
+	}
+	byAction := map[string]*model.AuditEntry{}
+	for _, entry := range entries {
+		byAction[entry.Action] = entry
+		if entry.Actor != "alice" || entry.RequestID != "req-audit" || entry.DetailJSON != "{}" {
+			t.Errorf("entry = %+v, want actor=alice request=req-audit detail={}", entry)
+		}
+	}
+	for _, action := range []string{"order.continue", "order.cancel"} {
+		if byAction[action] == nil {
+			t.Errorf("missing %s audit entry: %+v", action, byAction)
+		}
+	}
+}
+
+func TestAdminRevokeCertificateWritesAuditEntry(t *testing.T) {
+	st := openAdminTestStore(t)
+	cert := seedAdminCertificate(t, st, "cert_audit")
+	revoker := &fakeCertificateRevoker{}
+	a := NewAdminAPI(st)
+	a.Issuer = revoker
+
+	rec := httptest.NewRecorder()
+	a.Routes().ServeHTTP(rec, adminRequest(http.MethodPost, "/v1/admin/certificates/"+cert.ID+"/revoke", `{"reason":1}`))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if revoker.calls != 1 || revoker.certID != cert.ID || revoker.reason != acme.RevocationKeyCompromise {
+		t.Fatalf("revoker = %+v, want cert=%s reason=keyCompromise", revoker, cert.ID)
+	}
+	updated, err := st.GetCertificate(context.Background(), cert.ID)
+	if err != nil {
+		t.Fatalf("GetCertificate: %v", err)
+	}
+	if updated.Status != model.CertificateRevoked || updated.RevokedAt == nil {
+		t.Fatalf("updated certificate = %+v, want revoked with timestamp", updated)
+	}
+
+	entries, err := st.ListAudit(context.Background(), store.AuditFilter{Action: "certificate.revoke"})
+	if err != nil {
+		t.Fatalf("ListAudit: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("certificate.revoke entries = %d, want 1: %+v", len(entries), entries)
+	}
+	entry := entries[0]
+	if entry.Target != cert.ID || entry.Actor != "alice" || entry.RequestID != "req-audit" {
+		t.Fatalf("entry metadata = %+v", entry)
+	}
+	if !strings.Contains(entry.DetailJSON, `"reason":1`) {
+		t.Fatalf("certificate.revoke detail = %s, want reason=1", entry.DetailJSON)
 	}
 }
