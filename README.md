@@ -39,6 +39,7 @@ make cross-check    # windows/amd64、android/arm64 构建/vet/测试编译
 make docker         # 多角色容器镜像
 make alert-scenarios      # alert-test 全部场景、并发风暴与不可达 webhook
 make alert-selftest       # 三级告警矩阵、payload 与指标契约
+make alert-threshold-drill # 到期/续期/服务阈值边界、规则推导与文档对账
 make alert-lifecycle-e2e  # 告警 ack/静默/恢复/重复 + 真实 SQLite 与 HTTP webhook
 make docs-consistency     # OpenAPI 与 CLI/发布清单/告警文档一致性
 make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
@@ -291,6 +292,7 @@ journalctl -u certwarden-server -n 100 --no-pager
 | [`docs/release-acceptance.md`](docs/release-acceptance.md) | w41 发布验收：产物校验、本地部署演练、监控/遥测冒烟结果与问题记录 |
 | [`docs/drill.md`](docs/drill.md) | 证书生命周期与并行轮换演练、到期模拟、报告字段与排障 |
 | [`docs/alerting.md`](docs/alerting.md) | 到期分级规则、webhook/SMTP、tracekit 事件与告警自检 |
+| [`docs/alert-thresholds.md`](docs/alert-thresholds.md) | webhook / `check` / Prometheus / Alertmanager 阈值对账表与边界演练 |
 | [`docs/TELEMETRY.md`](docs/TELEMETRY.md) | `/metrics` 指标清单：类型/标签/生产者/接线状态、生命周期投影、告警映射与基数评估 |
 | [`docs/DASHBOARD.md`](docs/DASHBOARD.md) | 到期看板数据流、配置、status.json 字段、发布模式、与 `/metrics` 对账和排障 |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | 签发/续期/SQLite/落盘/并发/调度/agent 遥测基准、耗时与内存数据、容量建议与复现命令 |

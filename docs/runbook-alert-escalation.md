@@ -213,6 +213,8 @@ warden-server alerts silences --json 2>/dev/null
 
 - [`RUNBOOK.md` §5.1](RUNBOOK.md#51-告警处置与升级决策树ack--silence--recovery)：速查版决策树。
 - [`alerting.md` §2.5](alerting.md#25-阈值与升级路径)：通道、阈值与升级路径矩阵。
+- [`alert-thresholds.md`](alert-thresholds.md)：webhook / `check` / Prometheus / Alertmanager
+  单页阈值对账表与 `make alert-threshold-drill` 演练。
 - [`alerting.md` §4.4](alerting.md#44-告警生命周期ack--silence--recovery)：生命周期语义。
 - [`CLI.md` §10.1](CLI.md#101-告警生命周期alerts)：`alerts` 命令、flag 与输出约定。
 - [`MONITORING.md` §1.1](MONITORING.md#11-三级告警升级)：Prometheus `tier`/`scenario` 与

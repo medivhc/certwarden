@@ -426,6 +426,15 @@
   的覆盖范围、验收链接、发布亮点、变更摘要、已知限制与验证叙述，并在 `RELEASE-CHECKLIST.md`
   补齐验收项；新增发布索引契约测试。不改生产行为。验收记录见
   [`docs/acceptance/p60-par-release-index.md`](docs/acceptance/p60-par-release-index.md)。
+- 运维告警阈值对账与基准刷新（p61-par-ops）：新增
+  [`docs/alert-thresholds.md`](docs/alert-thresholds.md) 单页矩阵，统一记录 webhook/SMTP、
+  `check --rules-file`、Prometheus 规则与 Alertmanager 路由的阈值、等级、抑制和升级时限；
+  新增 `deploy/tests/alert-thresholds.sh`、`make alert-threshold-drill` 与
+  `TestP61AlertThresholdDrill`，用 30/14/7/3/1d 边界证书验证默认 14/3、规则推导 30/7、
+  显式覆盖、非法阈值拒绝和 `alert-test --dry-run` 契约；在 `docs/benchmarks.md` 记录
+  2026-12-19 基于 `b3d4fa6` 的签发/续期、告警生命周期、到期对账与 agent 遥测基准复跑。
+  不改生产行为。验收记录见
+  [`docs/acceptance/p61-par-ops.md`](docs/acceptance/p61-par-ops.md)。
 - 发布与运维文档状态对账（p58-par-release-status）：移除 `README.md`、`docs/DEPLOY.md`、
   `docs/MONITORING.md` 与 `docs/RELEASE.md` 中“dashboard 发布待接线”“订单/DNS 指标尚未
   由生产产生”等过期表述；`docs/RELEASE-NOTES-GA.md` 覆盖范围、验收链接与变更摘要补齐

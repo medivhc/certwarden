@@ -49,6 +49,9 @@ tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill
 
 ### 1.1 三级告警升级
 
+阈值的一页对账表与可运行演练见 [`alert-thresholds.md`](alert-thresholds.md)
+（`make alert-threshold-drill`）。
+
 证书到期、续期失败、服务不可用三条主线各自由 L1/L2/L3 组成，`tier` 与 `severity`
 一一对应，`scenario` 标签用于按主线聚合。同一信号的低等级会被高等级抑制，避免一次
 事件重复发送多条告警：
