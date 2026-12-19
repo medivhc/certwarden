@@ -142,6 +142,10 @@ warden-server doctor --data-dir /var/lib/certwarden --master-key /etc/certwarden
 # 巡检健康报告（只读；数据库/到期/续期/agent/磁盘）
 warden-server check --data-dir /var/lib/certwarden
 
+# 管理审计归档导出与保留清理（先导出留存；prune 默认干跑，加 --apply 才删除）
+warden-server audit export --out /var/backups/certwarden/audit.jsonl --json
+warden-server audit prune --older-than 90d --json
+
 # 全链路演练（不碰生产数据）
 warden-server drill
 
