@@ -35,6 +35,13 @@
 
 ### Added
 
+- 上游 CA/DNS 可用性错误码闭环（p61-next）：`writeServiceError` 现在用 `errors.Is` 映射
+  `acme.ErrCAUnavailable` → 503 `ca_unavailable`、`dns.ErrProviderNotFound` → 503
+  `dns_unavailable`（含 `fmt.Errorf("%w")` 包装）；admin 订单创建/继续、证书续期与吊销
+  在遇到上述上游错误时复用同一映射，不再落入 500/409/502 通用错误。补全 503 契约的
+  Go 端发射与测试，更新 `docs/contract-audit.md` R2、`docs/DESIGN.md` 错误表与
+  `docs/FAQ.md` 排障表。验收记录见
+  [`docs/acceptance/p61-next.md`](docs/acceptance/p61-next.md)。
 - 管理命令行与只读 admin API（p60-admin-cli）：实现此前预留的七个 `warden-server` 管理命令。
   `dns`（list/add）、`domain`（list/add）、`agent`（list/create/grants/revoke）、`issue`、
   `order`（show/continue/--cancel）、`cert`（list/--expiring/renew/revoke）通过新增

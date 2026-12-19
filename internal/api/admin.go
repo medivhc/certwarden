@@ -861,6 +861,8 @@ func (a *AdminAPI) CreateOrder(w http.ResponseWriter, r *http.Request) {
 			// carry SQL or filesystem details, so it stays in the server log
 			// and the client only sees a generic error.
 			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		case isUpstreamUnavailable(err):
+			writeServiceError(w, r, err)
 		default:
 			writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "order creation failed")
 		}
@@ -910,6 +912,8 @@ func (a *AdminAPI) ContinueOrder(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusConflict, protocol.CodeConflict, "order not found")
 		case errors.Is(err, orders.ErrInvalidOrder):
 			writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
+		case isUpstreamUnavailable(err):
+			writeServiceError(w, r, err)
 		default:
 			writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "order update failed")
 		}
@@ -934,6 +938,10 @@ func (a *AdminAPI) RenewCertificate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "certificate not found")
+			return
+		}
+		if isUpstreamUnavailable(err) {
+			writeServiceError(w, r, err)
 			return
 		}
 		writeError(w, r, http.StatusConflict, protocol.CodeConflict, err.Error())
@@ -982,6 +990,10 @@ func (a *AdminAPI) RevokeCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Issuer.Revoke(r.Context(), cert, acme.RevocationReason(req.Reason)); err != nil {
+		if isUpstreamUnavailable(err) {
+			writeServiceError(w, r, err)
+			return
+		}
 		writeError(w, r, http.StatusBadGateway, protocol.CodeBadRequest, err.Error())
 		return
 	}
