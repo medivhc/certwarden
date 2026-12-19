@@ -109,7 +109,7 @@ func (f *Factory) NewProvider(ctx context.Context, cfg ProviderConfig) (DNSProvi
 	case ProviderACMEDNS:
 		return newACMEDNS(cfg)
 	case ProviderRFC2136:
-		return &RFC2136{}, nil
+		return newRFC2136(cfg)
 	default:
 		return nil, fmt.Errorf("dns: unsupported provider kind %q", cfg.Kind)
 	}

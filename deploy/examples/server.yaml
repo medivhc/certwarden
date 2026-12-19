@@ -74,6 +74,14 @@ dns:
       type: "cloudflare"
       zone: "example.com"
       credentials_file: "/etc/certwarden/secrets/cloudflare.env"
+    rfc2136:
+      # TSIG-authenticated dynamic DNS updates to a self-hosted BIND/PowerDNS
+      # server. Credentials JSON: nameserver, tsig_key_name, tsig_secret,
+      # optional tsig_algorithm/ttl.
+      type: "rfc2136"
+      zone: "example.com"
+      credentials_file: "/etc/certwarden/secrets/rfc2136.json"
+      timeout: "15s"
     acmedns:
       type: "acmedns"
       credentials_file: "/etc/certwarden/secrets/acmedns.json"

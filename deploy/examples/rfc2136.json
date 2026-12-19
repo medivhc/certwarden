@@ -1,0 +1,7 @@
+{
+  "nameserver": "127.0.0.1:53",
+  "tsig_key_name": "certwarden.",
+  "tsig_secret": "cmVwbGFjZS13aXRoLWJhc2U2NC10c2lnLXNlY3JldA==",
+  "tsig_algorithm": "hmac-sha256",
+  "ttl": 60
+}

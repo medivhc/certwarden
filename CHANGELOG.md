@@ -35,6 +35,20 @@
 
 ### Added
 
+- RFC 2136 DNS-01 provider（p57-rfc2136-dns）：此前 `rfc2136` 已出现在配置 schema
+  和 provider 工厂中，但 `NewProvider` 返回空实现，Present/CleanUp/CheckPropagation
+  全部返回 `ErrNotImplemented`，`serve` 只能打印“未实现”警告。现在实现真实
+  TSIG 动态更新：`internal/dns/rfc2136.go` 读取 `credentials_file` JSON
+  （`nameserver`、`tsig_key_name`、`tsig_secret`、可选 `tsig_algorithm`/`ttl`），
+  用 miekg/dns 向配置的 `zone` 发送 DNS UPDATE 增删 `_acme-challenge` TXT，支持
+  `hmac-sha1/224/256/384/512`（默认 `hmac-sha256`），UDP 响应截断时回退 TCP；
+  服务器返回非 `NOERROR` 或 TSIG 校验失败时返回带 nameserver/响应码的错误。
+  `CheckPropagation` 直接轮询配置的 nameserver；越出配置 `zone` 的名称在发包前拒绝。
+  `go.mod` 将已有的 `github.com/miekg/dns v1.1.72` 提升为直接依赖；`serve` 移除
+  “rfc2136 not implemented” 警告，`docs/DEPLOY.md`、`deploy/examples/server.yaml`、
+  `deploy/examples/rfc2136.json` 与 `docs/DESIGN.md` 同步凭据格式与示例。
+  本项不改 ACME 订单流程、告警阈值或其他 DNS provider；验收记录见
+  [`docs/acceptance/p57-rfc2136-dns.md`](docs/acceptance/p57-rfc2136-dns.md)。
 - 三平台矩阵补齐与弱网分发收敛（p56-xplat-matrix）：把 Windows/Android 平台专属逻辑抽成
   可跨宿主测试的共享实现——Termux 路径优先级（`resolveTermuxBase`）、Windows 钩子适配规则
   （`windowsCommandSpec`，`.bat/.cmd` 走 `cmd.exe /D /C`、`.ps1` 走非交互 PowerShell）、

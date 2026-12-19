@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"github.com/medivhc/certwarden/internal/errs"
 )
 
 // ErrManualDNS is returned by the manual provider when an automatic order
@@ -43,18 +41,3 @@ func (p *Manual) Pending(_ context.Context, fqdn, value string) (ManualInstructi
 
 // Continue releases a paused manual order.
 func (p *Manual) Continue(string) error { return nil }
-
-// RFC2136 manages records using dynamic DNS updates. It is not implemented yet;
-// operators should use exec, Cloudflare, or acme-dns for unattended issuance.
-type RFC2136 struct{}
-
-// Present implements DNSProvider.
-func (p *RFC2136) Present(context.Context, string, string) error { return errs.ErrNotImplemented }
-
-// CleanUp implements DNSProvider.
-func (p *RFC2136) CleanUp(context.Context, string, string) error { return errs.ErrNotImplemented }
-
-// CheckPropagation implements DNSProvider.
-func (p *RFC2136) CheckPropagation(context.Context, string, string) error {
-	return errs.ErrNotImplemented
-}

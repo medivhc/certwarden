@@ -223,7 +223,7 @@ acme:
 
 - HTTP-01：放行/转发 80 端口；容器部署时 `http01_interface` 不能绑 loopback。
 - DNS-01：把 `challenge` 改为 `dns-01`，并配置 `dns.default_provider` 与可无人值守写 TXT 的
-  provider（cloudflare / acmedns / exec）。`manual` 只能人工完成，不能自动续期。
+  provider（cloudflare / rfc2136 / acmedns / exec）。`manual` 只能人工完成，不能自动续期。
 - ACME 账户需要出站 HTTPS；配置文件只放路径，DNS/CA 凭据通过文件或 systemd credential 注入。
 
 通过 admin socket 发起一次签发（异步返回 `order_id`）：
