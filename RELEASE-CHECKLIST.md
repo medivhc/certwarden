@@ -10,8 +10,9 @@
 > [`docs/CLI.md`](docs/CLI.md)，on-call 处置见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 >
 > 当前版本为 **正式版 `v1.0.0`**：本清单全部通过后方可创建并推送 tag。
-> 已知限制（dashboard 发布、真实公网 ACME/DNS staging 验收）必须如实记录，
-> 不得用本地 CA 演练结果替代公网证书验收；ACME 订单/续期调度已接入 `serve`（见 §0）。
+> 已知限制（真实公网 ACME/DNS staging、Windows/Termux 真机与审计归档明文保护）必须如实记录，
+> 不得用本地 CA 演练结果替代公网证书验收；dashboard 发布、ACME 订单/续期调度与全部遥测
+> family 已接入 `serve`（见 §0）。
 
 ## 发布元数据
 
@@ -38,8 +39,9 @@
 - [ ] 已确认本次是否包含 schema 迁移、配置变更、systemd/Caddy 资产变更或 CLI 行为变更。
 - [ ] p23 配置兼容已核对：未配置 `renewal.concurrency` 时默认 8（允许 1–64），旧配置无需改写；
       设为 `1` 可复现串行续期，便于对照排障。
-- [ ] 已知限制已记录：`serve` 已接入真实 ACME 订单/续期调度，`warden-agent` 业务命令可用；
-      dashboard 发布与真实公网 ACME/DNS 的 staging 验收状态已注明。
+- [ ] 已知限制已记录：`serve` 已接入真实 ACME 订单/续期调度、dashboard 发布、告警生命周期与
+      全部遥测 family，`warden-agent` 业务命令可用；真实公网 ACME/DNS staging 与平台真机
+      验收状态、审计归档明文保护已注明。
 - [ ] 发布窗口、值守人和回滚决策人已确定；发布期间冻结无关合并。
 - [ ] 工作树干净：`git status --porcelain` 无输出，`git rev-parse HEAD` 与目标 commit 一致。
 - [ ] 打 tag 前已确认远端无同名 tag：`git ls-remote --tags origin 'v1.0.0*'` 无输出；
@@ -329,6 +331,9 @@ restore: ______________________________
 - [ ] `docs/acceptance/p57-par-audit-emit.md`：`agent.create`、`order.continue`、
       `order.cancel`、`certificate.revoke` 专项审计发射测试与验收文档证据已记录，并与
       本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p58-audit-retention.md`：`audit export` JSONL/0600/原子替换/SHA-256、
+      `audit prune` 干跑与 `--apply` 边界、`docs/CLI.md` 与 help 同步及验收测试已记录，
+      并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/acceptance/p58-par-release-status.md`：发布/运维文档状态对账、发布说明与
       CHANGELOG p52–p57 补齐及文档契约测试已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
@@ -345,6 +350,8 @@ restore: ______________________________
       `deploy/secrets/` 实际内容或渲染后的 `server.yaml`/`agent.yaml`。
 - [ ] 仓库历史中未新增密钥文件；如有误提交，已按事故流程轮换并清理。
 - [ ] master key 已离线双份保管，权限 `0600`，与备份分开存放。
+- [ ] 如导出管理审计归档：归档以 `0600` 保存并核对 SHA-256 回执；归档为未加密 JSONL，
+      未提交仓库或发布包，清理前已确认 `audit prune --older-than` 干跑与 `--apply` 范围。
 - [ ] 生产目录、备份目录、配置和密钥权限符合 `doctor` 要求（无 world-writable）。
 - [ ] 发布制品通过 SHA-256 校验；对外分发建议使用 cosign/minisign 签名并记录公钥指纹。
 - [ ] 发布涉及的 webhook、API token、DNS 凭据已确认有效期与轮换计划。

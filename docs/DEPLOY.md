@@ -1020,6 +1020,15 @@ catalog 中全部指标 family 均已接线（订单/ACME/DNS 样本依赖 `acme
 - 服务日志进 journald：`journalctl -u certwarden-server -f`；
 - 结构化 trace/NDJSON 默认写到 `./out/trace.ndjson`，生产应配置到持久目录并轮转；
 - 审计事件覆盖签发、分发、续期、恢复、配置变更；
+- 归档导出：`warden-server audit export --out /var/backups/certwarden/audit.jsonl --json`
+  按时间正序写 JSON Lines；父目录自动创建（0700），文件 `0600`，同目录临时文件 + 原子替换，
+  `--json` 回执含 `count`/`bytes`/`sha256`。支持与 `audit` 查询相同的过滤，但不接受 `--limit`。
+- 保留清理：先用 `warden-server audit prune --older-than 90d --json` 干跑核对 `matched`，
+  确认后加 `--apply` 才执行删除；等于截止时间的记录保留。`--older-than` 只接受正时长或
+  过去 RFC3339 时间，非法/零/负值/`all`/未来时间返回退出码 2。清理不会自动运行，需由
+  cron/systemd timer 或人工执行。
+- 归档为未加密、未签名的明文，需与备份同等级保护，并在清理/交接前保存 SHA-256 回执；
+  建议先 `audit export` 留存归档，再执行 `prune --apply`。
 - 日志中不得出现私钥、token、DNS 凭据；发现后立即轮换。
 
 ### 6.5 一键升级与回滚

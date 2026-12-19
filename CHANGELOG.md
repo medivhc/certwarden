@@ -35,6 +35,14 @@
 
 ### Added
 
+- 管理审计归档导出与保留清理（p58-audit-retention）：在 append-only 管理审计日志上补齐
+  `docs/ACCEPTANCE-AUDIT.md` R3 缺口。存储层新增 `ExportAudit`（按时间正序流式回调、
+  忽略列表 limit）、`CountAuditBefore` 与 `PruneAudit`（`at < cutoff`，等于截止时间保留）；
+  CLI 新增 `warden-server audit export --out FILE`（JSON Lines、自动建目录、0600 临时
+  文件原子替换、回执含 count/bytes/SHA-256）与 `warden-server audit prune --older-than`
+  （默认 dry-run，仅 `--apply` 删除；拒绝 0/负数/`all`/未来时间戳）。`--json` 报告字段与
+  干跑语义写入 `docs/CLI.md`，`help audit` 同步；验收记录见
+  [`docs/acceptance/p58-audit-retention.md`](docs/acceptance/p58-audit-retention.md)。
 - RFC 2136 DNS-01 provider（p57-rfc2136-dns）：`internal/dns` 的 `rfc2136` 从占位实现
   升级为可用 provider，支持 TSIG 认证动态增删 `_acme-challenge` TXT、传播检查、UDP
   截断回退 TCP 与 zone 边界校验；示例凭据与部署说明见 `deploy/examples/rfc2136.json`
@@ -380,6 +388,14 @@
 
 ### Changed
 
+- 发布索引与审计归档文档对账（p59-par-release-audit）：恢复 p58-par-release-status 合并时
+  覆盖丢失的 p58-audit-retention CHANGELOG 条目；将 p58 管理审计归档导出/保留清理补入
+  `docs/RELEASE-NOTES-GA.md` 的覆盖范围、验收链接、发布亮点、变更摘要、已知限制与验收
+  叙述，并在 `RELEASE-CHECKLIST.md` 补齐验收项与已知限制口径；`docs/DEPLOY.md` §6.4 新增
+  审计归档/清理操作与明文归档保护说明，`README.md` 补充运维示例。新增发布索引契约测试，
+  要求全部 `docs/acceptance/*.md` 都被 CHANGELOG 引用，并锁定 p58 审计归档与发布说明、
+  清单、部署文档的一致性。本项不改生产行为；验收记录见
+  [`docs/acceptance/p59-par-release-audit.md`](docs/acceptance/p59-par-release-audit.md)。
 - 发布与运维文档状态对账（p58-par-release-status）：移除 `README.md`、`docs/DEPLOY.md`、
   `docs/MONITORING.md` 与 `docs/RELEASE.md` 中“dashboard 发布待接线”“订单/DNS 指标尚未
   由生产产生”等过期表述；`docs/RELEASE-NOTES-GA.md` 覆盖范围、验收链接与变更摘要补齐
