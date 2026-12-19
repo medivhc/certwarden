@@ -143,7 +143,7 @@ p20 基准建议 50k 活跃证书以内保持单实例；50k 起进入容量观�
 | `doctor: one or more checks failed` | 权限、磁盘、配置或数据问题 | `doctor` 的 `[FAIL]` 行 | 按行修复；`[WARN]` 可暂缓 |
 | `no space left on device` | 数据盘/备份盘满 | `df -h`、`du -sh /var/lib/certwarden` | 清理或扩容；演练见 [`RUNBOOK.md`](RUNBOOK.md) §6.2 |
 | `badNonce` / 证书 `not yet valid` | 系统时钟偏移 | `date -u`、`timedatectl` | 恢复 NTP；演练见 [`RUNBOOK.md`](RUNBOOK.md) §6.3 |
-| ACME 连接超时 / `ca_unavailable` | 出网、DNS 或 CA 故障 | `curl -I <directory_url>`、防火墙 | 恢复出网/CA；演练见 [`RUNBOOK.md`](RUNBOOK.md) §6.1 |
+| ACME 连接超时 / `ca_unavailable` / `dns_unavailable` | 出网、DNS 或 CA 故障；API 返回 503 上游 code | `curl -I <directory_url>`、`dig TXT _acme-challenge.<domain>`、防火墙 | 恢复出网/CA/DNS provider；演练见 [`RUNBOOK.md`](RUNBOOK.md) §6.1 |
 | `unknown command "verfy"; did you mean "verify"?` | 命令拼写错误 | 错误行 | 按建议修正；`warden-server help` |
 | `flag provided but not defined: -xxx` | flag 拼错或版本不支持 | `warden-server help <command>` | 使用当前版本支持的 flag |
 | 退出码 `2` 且提示缺参数 | 用法错误 | `error:` / `hint:` | 补齐必填 flag；退出码含义见 [`CLI.md`](CLI.md) §2.1 |

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/medivhc/certwarden/internal/acme"
 	"github.com/medivhc/certwarden/internal/auth"
 	"github.com/medivhc/certwarden/internal/distribution"
+	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
@@ -63,11 +65,21 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, r, http.StatusGone, protocol.CodeCertificateInvalid, "certificate has expired")
 	case errors.Is(err, distribution.ErrRateLimited):
 		writeError(w, r, http.StatusTooManyRequests, protocol.CodeRateLimited, "renewal is already scheduled or rate limited")
+	case errors.Is(err, acme.ErrCAUnavailable):
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeCAUnavailable, "certificate authority is temporarily unavailable")
+	case errors.Is(err, dns.ErrProviderNotFound):
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeDNSUnavailable, "DNS provider is not configured")
 	case errors.Is(err, distribution.ErrNotModified):
 		w.WriteHeader(http.StatusNotModified)
 	default:
 		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "internal server error")
 	}
+}
+
+// isUpstreamUnavailable reports whether err is a documented upstream ACME/DNS
+// availability failure that maps to 503 ca_unavailable / dns_unavailable.
+func isUpstreamUnavailable(err error) bool {
+	return errors.Is(err, acme.ErrCAUnavailable) || errors.Is(err, dns.ErrProviderNotFound)
 }
 
 func writeNotImplemented(w http.ResponseWriter, r *http.Request) {

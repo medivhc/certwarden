@@ -228,10 +228,12 @@ OpenAPI 只写 `type: string`。`AgentRow.last_reload_status` 在 agent 首次�
 
 - **R1 自动 405/404 未入契约**：`http.ServeMux` 对错误方法/未知路径自动返回
   405/404，OpenAPI 未逐操作声明；这是标准库行为，客户端应按通用 HTTP 语义处理。
-- **R2 预留错误码未发射**：`ca_unavailable`/`dns_unavailable` 保留在词表中，
-  但当前 API 路径尚未映射 `acme.ErrCAUnavailable` 等上游错误；503 目前主要表示
-  “子系统未配置”。若要让客户端依赖这两个 code，需要后续把 ACME/DNS 错误边界
-  接入 `writeServiceError`。
+- **R2（p61 已修复）预留错误码未发射**：`ca_unavailable`/`dns_unavailable` 现在由
+  `writeServiceError` 映射 `acme.ErrCAUnavailable` 与 `dns.ErrProviderNotFound`（支持
+  `errors.Is` 包装链），并由 admin 订单创建/继续、续期、吊销处理器在返回 503 时复用；
+  `TestWriteServiceErrorMapsUpstreamAvailability` 与
+  `TestAdminCreateAndContinueOrderMapUpstreamErrors` / `TestAdminRenewAndRevokeMapUpstreamErrors`
+  锁定状态码与 code。503 仍同时用于未配置子系统。
 - **R3 请求体大小未入契约**：1 MiB 上限由中间件/解码器实现，OpenAPI 无法用
   普通 object schema 表达；超限返回 400。
 - **R4 请求 Content-Type 未强制**：处理器只按 JSON 解码，不校验

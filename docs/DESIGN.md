@@ -485,7 +485,7 @@ provider 配置使用 `MasterKey.EncryptConfig` 以 `provider name` + `kind` 作
 | 410 | `certificate_invalid` | 证书已吊销或过期 |
 | 429 | `rate_limited` | 续期/请求过频 |
 | 500 | `internal_error` | 未预期的服务端失败 |
-| 503 | `ca_unavailable` / `dns_unavailable` | 上游故障（预留 code；当前管理面 503 主要用于未配置子系统） |
+| 503 | `ca_unavailable` / `dns_unavailable` | 上游 CA/DNS 暂时不可用（由 `writeServiceError` 映射 `acme.ErrCAUnavailable`/`dns.ErrProviderNotFound`）；也用于未配置子系统 |
 
 ### 4.4 ACME 签发器
 
