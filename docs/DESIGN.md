@@ -355,6 +355,10 @@ dns:
       type: "cloudflare"
       zone: "example.com"
       credentials_file: "/etc/certwarden/secrets/cloudflare.env"
+    rfc2136:
+      type: "rfc2136"
+      zone: "example.com"
+      credentials_file: "/etc/certwarden/secrets/rfc2136.json"
     acmedns:
       type: "acmedns"
       credentials_file: "/etc/certwarden/secrets/acmedns.json"

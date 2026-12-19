@@ -113,8 +113,6 @@ func buildACMERuntime(
 		case dns.ProviderManual:
 			logger.Warn("dns-01 uses the manual provider; unattended orders and renewals will fail until an API provider is configured",
 				"provider", defaultProvider)
-		case dns.ProviderRFC2136:
-			logger.Warn("dns-01 uses the rfc2136 provider, which is not implemented yet", "provider", defaultProvider)
 		}
 	}
 

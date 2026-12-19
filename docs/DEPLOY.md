@@ -270,6 +270,11 @@ dns:
       type: "cloudflare"
       zone: "example.com"
       credentials_file: "/etc/certwarden/secrets/cloudflare.env"
+    rfc2136:
+      type: "rfc2136"              # 自建 BIND/PowerDNS，TSIG 动态更新
+      zone: "example.com"
+      credentials_file: "/etc/certwarden/secrets/rfc2136.json"
+      timeout: "15s"
     hook:
       type: "exec"                # present/cleanup 命令，见 dns-hook.json
       credentials_file: "/etc/certwarden/secrets/dns-hook.json"
@@ -331,8 +336,25 @@ sudo chmod 0640 /etc/certwarden/server.yaml
 
 密钥和凭据只通过文件或 systemd `LoadCredential` 注入；配置文件本身不要写明文 token、DNS key、EAB HMAC。
 `cloudflare` 的凭据文件使用 `CF_API_TOKEN=...`；`acmedns` 使用客户端导出的 JSON；
-`exec` 使用 `{"present":[...],"cleanup":[...],"timeout":"30s"}`，命令末尾会追加 FQDN 与 TXT 值。
-`manual` provider 仅用于人工介入场景，自动续期应使用 `exec`、Cloudflare 或 acme-dns。
+`exec` 使用 `{"present":[...],"cleanup":[...],"timeout":"30s"}`，命令末尾会追加 FQDN 与 TXT 值；
+`rfc2136` 使用 JSON：
+
+```json
+{
+  "nameserver": "127.0.0.1:53",
+  "tsig_key_name": "certwarden.",
+  "tsig_secret": "base64-tsig-secret",
+  "tsig_algorithm": "hmac-sha256",
+  "ttl": 60
+}
+```
+
+`zone` 必须写在 `dns.providers.<name>.zone`（`rfc2136` 只允许在该 zone 内增删 TXT）；
+`nameserver` 省略端口时默认 53，TSIG key 与 secret 必填（算法支持
+`hmac-sha1`/`224`/`256`/`384`/`512`，默认 `hmac-sha256`）。`tsig_secret` 按 base64 解码后交给
+miekg/dns 签名；`ttl` 默认 60 秒。服务器返回非 `NOERROR`（例如 `NOTAUTH`/`REFUSED`）时
+`Present`/`CleanUp` 会返回带 `nameserver` 与响应码的错误，便于直接定位 key 或 ACL 问题。
+`manual` provider 仅用于人工介入场景，自动续期应使用 `exec`、Cloudflare、RFC 2136 或 acme-dns。
 
 ### 2.5 初始化数据库
 
