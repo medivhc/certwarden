@@ -336,6 +336,9 @@ restore: ______________________________
       并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/acceptance/p58-par-release-status.md`：发布/运维文档状态对账、发布说明与
       CHANGELOG p52–p57 补齐及文档契约测试已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p59-admin-control-plane.md`：provider/domain upsert、AES-GCM 凭据、
+      在线备份、数据校验、`backup_dir`、启动注册与 OpenAPI/契约测试已记录，并与本清单、
+      CHANGELOG、GA 说明一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
