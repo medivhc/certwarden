@@ -45,6 +45,7 @@ dashboard:
   thresholds:
     warning: "720h"                # 30 天
     critical: "168h"               # 7 天
+  redact_domains: false            # true 时仅发布域名的稳定哈希
   publish:
     mode: "dir"                    # dir（默认）或 nexus-page-dir
     dir: "/var/lib/certwarden/dashboard"
@@ -61,6 +62,14 @@ dashboard:
 `enabled: false` 时不启动周期发布，admin publish 返回 503；CLI `dashboard --out` 仍可手工
 生成页面。
 
+`redact_domains: true`（默认 `false`）会在 `Build` 阶段把每张证书的 `primary_domain` 与
+`names` 替换为 `sha256:<16 位十六进制>`：输入先去首尾空白并转小写，再取 SHA-256 的前 16
+个十六进制字符，因此同一域名在多次刷新与各发布目标之间保持稳定、可用于跨快照对账，而
+明文域名不会出现在 `status.json`、页面、`--json` 输出或 admin publish 响应中。空域名保持
+为空字符串。该哈希**不加盐**，可被字典穷举还原域名，只用于避免在共享页面直接暴露明文；
+`issuer`、证书 ID、agent 名称、续期错误文本与 `/metrics` 计数标签不受影响。同一开关可
+通过 serve 配置 `dashboard.redact_domains` 或 CLI `--redact-domains` 指定。
+
 示例配置见 [`deploy/examples/server.yaml`](../deploy/examples/server.yaml)。
 
 ## 3. 使用方式
@@ -76,6 +85,9 @@ sudo warden-server dashboard --data-dir /var/lib/certwarden --json
 
 # 临时收紧阈值
 sudo warden-server dashboard --out ./dashboard --warning 336h --critical 72h
+
+# 共享页面时只发布域名哈希（稳定但可被字典穷举，不是匿名化）
+sudo warden-server dashboard --out ./dashboard --redact-domains
 ```
 
 要求 `--out` 或 `--json` 至少一个；`--warning`/`--critical` 必须为正且 critical 不大于

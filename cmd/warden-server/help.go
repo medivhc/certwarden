@@ -220,7 +220,8 @@ var serverCommandSpecs = map[string]commandSpec{
 		summary: "render the static certificate expiry dashboard",
 		usage: []string{
 			"warden-server dashboard --out DIR [--data-dir DIR] [--db PATH]",
-			"                     [--warning DURATION] [--critical DURATION] [--json]",
+			"                     [--warning DURATION] [--critical DURATION]",
+			"                     [--redact-domains] [--json]",
 		},
 		description: []string{
 			"Build the read-only certificate snapshot from SQLite and write the embedded",
@@ -238,9 +239,14 @@ var serverCommandSpecs = map[string]commandSpec{
 				Comment: "tighten the visual warning boundary",
 				Command: "sudo warden-server dashboard --out ./dashboard --warning 336h --critical 72h",
 			},
+			{
+				Comment: "hide plaintext domains in a shared status page",
+				Command: "sudo warden-server dashboard --out ./dashboard --redact-domains",
+			},
 		},
 		notes: []string{
 			"--out is written atomically (temporary file + rename); status.json is published last.",
+			"--redact-domains replaces primary_domain and names with stable sha256:<16-hex> hashes.",
 			"serve refreshes the page every dashboard.refresh_interval and exposes POST /v1/admin/dashboard/publish for an immediate rebuild.",
 		},
 	},

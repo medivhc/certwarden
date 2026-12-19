@@ -4,12 +4,15 @@ package dashboard
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/model"
@@ -136,9 +139,10 @@ type Publisher interface {
 
 // Service implements Builder against a DataSource.
 type Service struct {
-	data       DataSource
-	now        func() time.Time
-	thresholds Thresholds
+	data          DataSource
+	now           func() time.Time
+	thresholds    Thresholds
+	redactDomains bool
 }
 
 // NewService constructs a dashboard builder.
@@ -159,6 +163,31 @@ func (s *Service) SetThresholds(warning, critical time.Duration) {
 		return
 	}
 	s.thresholds = Thresholds{Warning: warning, Critical: critical}.Normalize()
+}
+
+// SetRedactDomains enables privacy redaction for published snapshots. When
+// enabled, every certificate primary_domain and names entry becomes a stable
+// "sha256:" + 16 hex character digest of the trimmed lower-case domain. The
+// same input always produces the same hash so rows remain correlatable across
+// refreshes, while the plaintext domain never appears in status.json or the
+// admin publish response.
+func (s *Service) SetRedactDomains(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.redactDomains = enabled
+}
+
+// RedactDomain returns the stable redacted representation of one domain.
+// Empty or whitespace-only input is returned as-is so missing fields stay
+// distinguishable from real hashed domains.
+func RedactDomain(domain string) string {
+	normalized := strings.ToLower(strings.TrimSpace(domain))
+	if normalized == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(normalized))
+	return "sha256:" + hex.EncodeToString(sum[:])[:16]
 }
 
 // SetClock is primarily useful for deterministic tests.
@@ -271,6 +300,12 @@ func (s *Service) Build(ctx context.Context, now time.Time) (*protocol.Snapshot,
 				(report.FingerprintSHA256 != "" && cert.FingerprintSHA256 != "" &&
 					report.FingerprintSHA256 != cert.FingerprintSHA256)
 			row.Agents = append(row.Agents, status)
+		}
+		if s.redactDomains {
+			row.PrimaryDomain = RedactDomain(row.PrimaryDomain)
+			for i := range row.Names {
+				row.Names[i] = RedactDomain(row.Names[i])
+			}
 		}
 		sort.SliceStable(row.Agents, func(i, j int) bool {
 			if row.Agents[i].AgentName != row.Agents[j].AgentName {

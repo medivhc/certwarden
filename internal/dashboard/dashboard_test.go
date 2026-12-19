@@ -355,3 +355,71 @@ func TestThresholdsNormalizeDefaults(t *testing.T) {
 		t.Fatalf("critical clamp = %+v, want critical=warning", got)
 	}
 }
+
+func TestBuildRedactsDomainsWhenEnabled(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	svc := NewService(dashboardFixture(now))
+	svc.SetRedactDomains(true)
+	snapshot, err := svc.Build(context.Background(), now)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	rows := make(map[string]protocol.CertRow, len(snapshot.Certificates))
+	for _, row := range snapshot.Certificates {
+		rows[row.ID] = row
+	}
+	okRow := rows["cert_ok"]
+	if okRow.PrimaryDomain != "sha256:15a4e1e58decf2a1" {
+		t.Fatalf("redacted primary_domain = %q", okRow.PrimaryDomain)
+	}
+	if len(okRow.Names) != 2 || okRow.Names[0] != "sha256:15a4e1e58decf2a1" || okRow.Names[1] != "sha256:5d5ede1ac11265c2" {
+		t.Fatalf("redacted names = %v", okRow.Names)
+	}
+	if got := rows["cert_warn"].PrimaryDomain; got != "sha256:a5e6d3e54586b3e3" {
+		t.Fatalf("fallback redacted primary_domain = %q", got)
+	}
+	files, err := svc.Render(context.Background(), snapshot)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	status := string(files["status.json"])
+	for _, plaintext := range []string{"ok.example.com", "www.ok.example.com", "warn.example.com", "crit.example.com", "expired.example.com", "revoked.example.com"} {
+		if strings.Contains(status, plaintext) {
+			t.Fatalf("status.json leaked plaintext domain %q:\n%s", plaintext, status)
+		}
+	}
+	if !strings.Contains(status, `"redacted"`) && !strings.Contains(status, `sha256:`) {
+		t.Fatalf("status.json has no hashed domains:\n%s", status)
+	}
+
+	again, err := svc.Build(context.Background(), now)
+	if err != nil {
+		t.Fatalf("second Build: %v", err)
+	}
+	for i := range snapshot.Certificates {
+		if snapshot.Certificates[i].PrimaryDomain != again.Certificates[i].PrimaryDomain {
+			t.Fatalf("hash for %s changed between builds", snapshot.Certificates[i].ID)
+		}
+	}
+
+	if got := RedactDomain("  Example.COM "); got != "sha256:a379a6f6eeafb9a5" {
+		t.Fatalf("RedactDomain did not normalize case/space: %q", got)
+	}
+	if got := RedactDomain("   "); got != "" {
+		t.Fatalf("RedactDomain(blank) = %q, want empty", got)
+	}
+}
+
+func TestBuildRedactionIsOptIn(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	svc := NewService(dashboardFixture(now))
+	snapshot, err := svc.Build(context.Background(), now)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	for _, row := range snapshot.Certificates {
+		if strings.HasPrefix(row.PrimaryDomain, "sha256:") {
+			t.Fatalf("default snapshot redacted %s unexpectedly", row.ID)
+		}
+	}
+}

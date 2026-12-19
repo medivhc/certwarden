@@ -113,6 +113,10 @@ dashboard:
   enabled: true
   refresh_interval: "60s"
   thresholds: { warning: "720h", critical: "168h" }
+  # Replace certificate domains and SANs with stable sha256:<16-hex> hashes
+  # in status.json and the rendered page. Use this when the dashboard is
+  # shared beyond the immediate operators.
+  redact_domains: false
   publish:
     mode: "dir"
     dir: "/var/lib/certwarden/dashboard"

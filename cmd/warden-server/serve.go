@@ -173,6 +173,7 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 		}
 		service := dashboard.NewService(st)
 		service.SetThresholds(thresholds.Warning, thresholds.Critical)
+		service.SetRedactDomains(cfg.Dashboard.RedactDomains)
 		interval := refreshInterval
 		refresher := dashboard.NewRefresher(service, publisher)
 		refresher.Metrics = metrics
@@ -184,6 +185,7 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 				"refresh_interval", interval,
 				"mode", cfg.Dashboard.Publish.Mode,
 				"dir", cfg.Dashboard.Publish.Dir,
+				"redact_domains", cfg.Dashboard.RedactDomains,
 			)
 			refresher.Run(ctx)
 		}()

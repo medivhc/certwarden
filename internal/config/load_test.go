@@ -253,3 +253,22 @@ func TestLoadServerDashboardPublishValidation(t *testing.T) {
 		t.Fatalf("threshold ordering error = %v", err)
 	}
 }
+
+func TestLoadServerDashboardRedactDomains(t *testing.T) {
+	dataDir := t.TempDir()
+	base := fmt.Sprintf("data_dir: %q\ndashboard:\n  enabled: true\n  publish:\n    mode: \"dir\"\n    dir: \"/srv/dashboard\"\n", dataDir)
+	cfg, err := LoadServer(writeConfig(t, "server.yaml", base))
+	if err != nil {
+		t.Fatalf("LoadServer default: %v", err)
+	}
+	if cfg.Dashboard.RedactDomains {
+		t.Fatal("redact_domains defaulted to true")
+	}
+	cfg, err = LoadServer(writeConfig(t, "server.yaml", base+"  redact_domains: true\n"))
+	if err != nil {
+		t.Fatalf("LoadServer redact_domains: %v", err)
+	}
+	if !cfg.Dashboard.RedactDomains {
+		t.Fatal("redact_domains: true was not loaded")
+	}
+}
