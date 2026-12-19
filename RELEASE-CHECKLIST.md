@@ -121,6 +121,7 @@ cli-ux smoke: PASS / FAIL
 make alert-scenarios
 make alert-selftest
 make alert-threshold-drill
+make alert-escalation-drill
 make release-preflight
 make rollback-drill
 make alert-lifecycle-e2e
@@ -146,6 +147,10 @@ make clean-install-smoke
 - [ ] `make alert-threshold-drill` 通过：30/14/7/3/1d 边界证书的 `check` 默认 14/3、规则推导
       30/7、显式覆盖、非法阈值拒绝、`alert-test` payload 与阈值文档契约；见
       [`docs/alert-thresholds.md`](docs/alert-thresholds.md)。
+- [ ] `make alert-escalation-drill` 通过：隔离数据目录中真实 `warden-server alerts` 的
+      `list` 转义 key 输出、按证书 `alerts ack`、`silence`/`silences`/`unsilence`、按
+      escaped key 精确 `resolve`，以及空过滤器/缺失记录/非法状态拒绝；报告写入
+      `dist/alert-escalation-drill-<UTC>/alert-escalation-drill.json`。
 - [ ] `make release-preflight` 通过：版本/CHANGELOG/OpenAPI/release notes、全部
       `docs/acceptance/*.md` 在 CHANGELOG 与清单中的索引、必需发布资产、`pre-release-check`
       元数据、阈值演练与 `docs-consistency`；报告写入
@@ -370,13 +375,13 @@ restore: ______________________________
       演练、Prometheus/Alertmanager 契约与 2026-12-19 基准复跑已记录，并与本清单一致。
 - [ ] `docs/acceptance/p62-par-ops.md`：`make release-preflight` 发布预检演练、验收归档/清单
       全量索引与基准刷新已记录，且 `make release-preflight` 通过。
-- [ ] `docs/acceptance/p63-next.md`：agent 上报 `AgentReport` 必填字段与已存版本指纹一致性校验、
-      拒绝路径不落库测试及契约/设计文档更新已记录，并与本清单一致。
+- [ ] `docs/acceptance/p63-next.md`：agent 上报契约（指纹/时间/版本校验）、`check` 测试时钟与
+      R5 契约关闭已记录，并与本清单、CHANGELOG 一致。
 - [ ] `docs/acceptance/p63-par-ops.md`：`make rollback-drill` 升级/回滚演练、v1→v2 预备份、
       failed upgrade auto-rollback、`rollback --to v2` 显式回滚与基准刷新已记录，并与本清单一致。
-- [ ] `docs/acceptance/p64-next.md`：JSON 请求 `Content-Type: application/json` 强制、缺失/
-      非 JSON 拒绝与可选空体兼容、失败 enroll 不消耗 token 及契约/设计文档更新已记录，
-      并与本清单一致。
+- [ ] `docs/acceptance/p64-par-ops.md`：`make alert-escalation-drill` 告警升级 CLI 演练
+      （ack/静默/转义 key resolve/护栏、JSON/Markdown 报告）、转义 key 文档与 2026-12-19
+      基准刷新已记录，并与本清单一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

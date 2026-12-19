@@ -466,6 +466,16 @@
   与历史验收归档索引；在 `docs/benchmarks.md` 记录 2026-12-19 基于 `2ce96c0` 的基准复跑。
   不改生产行为。验收记录见
   [`docs/acceptance/p62-par-ops.md`](docs/acceptance/p62-par-ops.md)。
+- 告警升级 CLI 演练与基准刷新（p64-par-ops）：新增可执行 `deploy/tests/alert-escalation-drill.sh` 与
+  `make alert-escalation-drill`，在隔离 SQLite 数据目录中预置 firing 告警，使用真实
+  `warden-server alerts` 验证 `list` 的转义 key 输出、按证书 `alerts ack`、
+  `silence`/`silences`/`unsilence`、按 escaped key 精确 `resolve`，以及空过滤器/缺失记录/
+  非法状态的非零拒绝，并输出 JSON/Markdown 报告；新增 `TestP64AlertEscalationDrillContract` /
+  `TestP64AlertEscalationDrillRuns`；将演练接入 README、`docs/RELEASE.md`、
+  `deploy/README.md`、`docs/RUNBOOK.md`、`docs/runbook-alert-escalation.md`、`docs/MONITORING.md`
+  与 `RELEASE-CHECKLIST.md`；补记 `docs/acceptance/p63-next.md` 的发布清单索引；刷新
+  2026-12-19 基于 `87d9592` 的基准数据到 `docs/benchmarks.md`。
+  验收记录见 [`docs/acceptance/p64-par-ops.md`](docs/acceptance/p64-par-ops.md)。
 - 升级回滚演练与基准刷新（p63-par-ops）：新增可执行 `deploy/tests/rollback-drill.sh` 与
   `make rollback-drill`，在隔离 `CERTWARDEN_ROOT` 中构建并安装 v1 → 升级 v2（断言
   `pre-upgrade-*.tar.gz` 备份、版本指针与 `doctor`）→ 回滚 v1 → 注入失败二进制验证升级自动

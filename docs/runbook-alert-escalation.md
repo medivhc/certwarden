@@ -174,6 +174,9 @@ warden-server alerts silences --json 2>/dev/null
   （`type\x00certificate_id\x00rule`）加单引号，或改用过滤器。
 - 不要用 `$'...\x00...'` 或 `jq -r .key` 再拼进 argv：shell 会在第一个 NUL 处截断，
   最终报 `alerts: alert not found`。
+- 可运行 `make alert-escalation-drill` 在隔离 SQLite 数据目录中验证 `list` 的转义 key 输出、
+  `alerts ack`、`silence`/`unsilence`、按 escaped key 精确 `resolve` 与护栏拒绝；报告写入
+  `dist/alert-escalation-drill-<UTC>/alert-escalation-drill.json` 与 `.md`。
 
 ## 5. 场景速查
 

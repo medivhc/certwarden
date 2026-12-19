@@ -341,7 +341,7 @@ docker compose -f deploy/monitoring/compose.yaml down
 ## 6. 规则校验与测试
 
 ```bash
-export PATH=/home/appen/go1.25.5/go/bin:$PATH
+export PATH=/usr/local/go/bin:$PATH
 
 # 告警规则 + 指标契约测试（含三级矩阵）
 go test ./deploy/prometheus -v
@@ -355,6 +355,9 @@ go test -race ./internal/alerts -v
 
 # alert-test 全部 preset + 并发风暴投递
 make alert-scenarios
+
+# 告警升级 CLI 演练：ack/静默/转义 key resolve/护栏 + JSON/Markdown 报告
+make alert-escalation-drill
 
 # 续期失败 → webhook 的集成路径
 go test ./internal/renewal -run 'TestFailedRenewalSendsWebhookAlert|TestFailedRenewalAlertSeverityFollowsRemainingDays|TestAlertDeliveryFailureDoesNotMaskRenewalFailure' -v
