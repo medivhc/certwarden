@@ -120,6 +120,8 @@ cli-ux smoke: PASS / FAIL
 ```bash
 make alert-scenarios
 make alert-selftest
+make alert-threshold-drill
+make release-preflight
 make alert-lifecycle-e2e
 make docs-consistency
 make install-test
@@ -140,6 +142,13 @@ make clean-install-smoke
 
 - [ ] `make alert-scenarios` 通过：全部 `alert-test` 场景、并发风暴和不可达 webhook 失败路径。
 - [ ] `make alert-selftest` 通过：三级告警矩阵、`tier`/`severity` 映射与真实投递 payload。
+- [ ] `make alert-threshold-drill` 通过：30/14/7/3/1d 边界证书的 `check` 默认 14/3、规则推导
+      30/7、显式覆盖、非法阈值拒绝、`alert-test` payload 与阈值文档契约；见
+      [`docs/alert-thresholds.md`](docs/alert-thresholds.md)。
+- [ ] `make release-preflight` 通过：版本/CHANGELOG/OpenAPI/release notes、全部
+      `docs/acceptance/*.md` 在 CHANGELOG 与清单中的索引、必需发布资产、`pre-release-check`
+      元数据、阈值演练与 `docs-consistency`；报告写入
+      `dist/release-preflight-<UTC>/release-preflight.json`。
 - [ ] `make alert-lifecycle-e2e` 通过：真实 SQLite 与 HTTP 接收端覆盖基线链路和 4 个独立场景
       （ack+重启、silence+recovery、renewal recovery、跨档位静默关闭），并断言恢复通知不受 ack/silence 影响；
       记录见 [`docs/acceptance/p38-ga-ops-e2e.md`](docs/acceptance/p38-ga-ops-e2e.md)。
@@ -339,6 +348,21 @@ restore: ______________________________
 - [ ] `docs/acceptance/p59-admin-control-plane.md`：provider/domain upsert、AES-GCM 凭据、
       在线备份、数据校验、`backup_dir`、启动注册与 OpenAPI/契约测试已记录，并与本清单、
       CHANGELOG、GA 说明一致。
+- [ ] 历史验收归档保持可追溯：`docs/acceptance/p30-ops-drill-walkthrough.md`、
+      `docs/acceptance/p40-ops-iter.md`、`docs/acceptance/p41-ops-dashboard.md`、
+      `docs/acceptance/p42-ops-iter.md`、`docs/acceptance/p43-release-audit.md`、
+      `docs/acceptance/p44-ops-iteration.md`、`docs/acceptance/p45-security-hardening.md`、
+      `docs/acceptance/p50-bench-iter.md`、`docs/acceptance/p59-par-release-audit.md`、
+      `docs/acceptance/w43-next-iter.md` 均保留在 `docs/acceptance/` 且在 CHANGELOG 与本清单
+      中被引用（`make release-preflight` 会检查全部报告索引）。
+- [ ] `docs/acceptance/p60-admin-cli.md`：七个管理 CLI 与只读 admin API 的接线、错误路径、
+      OpenAPI/契约测试与验收证据已记录，并与本清单、CHANGELOG、GA 说明一致。
+- [ ] `docs/acceptance/p60-par-release-index.md`：管理面控制平面在 `CHANGELOG.md`、
+      `docs/RELEASE-NOTES-GA.md` 与发布清单中的索引恢复与契约测试已记录。
+- [ ] `docs/acceptance/p61-par-ops.md`：告警阈值单页对账表、`make alert-threshold-drill` 边界
+      演练、Prometheus/Alertmanager 契约与 2026-12-19 基准复跑已记录，并与本清单一致。
+- [ ] `docs/acceptance/p62-par-ops.md`：`make release-preflight` 发布预检演练、验收归档/清单
+      全量索引与基准刷新已记录，且 `make release-preflight` 通过。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

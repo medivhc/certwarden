@@ -33,6 +33,7 @@ make check          # gofmt + vet + go test
 make lint           # staticcheck 静态分析（固定版本）
 make security-scan  # gosec + govulncheck（固定版本）
 make pre-release-check # 发布前自检：版本/CHANGELOG/资产/脚本/构建/测试
+make release-preflight # 快速发布预检：元数据/验收索引/阈值演练/文档契约 + JSON/Markdown 报告
 make cli-ux-smoke   # CLI 帮助、错误提示、退出码、颜色与 JSON 输出
 make build          # bin/warden-server、bin/warden-agent
 make cross-check    # windows/amd64、android/arm64 构建/vet/测试编译
@@ -71,7 +72,9 @@ make release-platforms
 
 版本号唯一来源是 [`VERSION`](VERSION)，用户可见变更见 [`CHANGELOG.md`](CHANGELOG.md)；发布前
 同步更新两者（`go test ./...` 会检查一致性）。`make pre-release-check` 可用
-`PRE_RELEASE_FLAGS="--allow-dirty"` 在提交前预跑；`make release-verify` 会校验 `dist/` 的
+`PRE_RELEASE_FLAGS="--allow-dirty"` 在提交前预跑；`make release-preflight` 是更快的发布
+预检，串联元数据、验收报告索引、阈值演练与文档契约并生成 JSON/Markdown 报告；
+`make release-verify` 会校验 `dist/` 的
 校验和、MANIFEST、包内容、二进制版本与敏感文件，发布到制品库或创建 tag 前先跑一遍。
 一键验收的报告字段与通过标准见 [`docs/E2E-ACCEPTANCE.md`](docs/E2E-ACCEPTANCE.md)。
 

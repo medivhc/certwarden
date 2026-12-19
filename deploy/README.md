@@ -292,6 +292,7 @@ promtool check rules deploy/prometheus/certwarden.rules.yaml
 
 ```bash
 deploy/pre-release-check.sh # 发布前自检：版本/资产/脚本/构建/gofmt/vet/test
+make release-preflight     # 快速发布预检：元数据/验收索引/阈值演练/文档契约 + 报告
 make check                 # gofmt + vet + go test
 make deploy-check          # 完整门禁：安装器 + drill + Prometheus 规则
 make install-test          # 安装器 staging 端到端（无需 root）

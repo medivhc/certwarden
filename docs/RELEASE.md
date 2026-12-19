@@ -357,6 +357,7 @@ curl -fsS https://warden.example.com/healthz
 
 ```bash
 deploy/pre-release-check.sh  # 元数据 + 脚本 + 版本化构建 + gofmt/vet/test
+make release-preflight       # 元数据 + 验收索引 + 阈值演练 + 文档契约 + JSON/Markdown 报告
 make check                   # gofmt + vet + go test（含发布契约测试）
 make lint                    # staticcheck（固定版本，安装到 bin/tools）
 make security-scan           # gosec + govulncheck（固定版本，必须零告警）
@@ -390,6 +391,13 @@ make release-verify          # 校验 dist/：校验和、MANIFEST、包内容�
 
 `make release-verify` 校验已生成的 `dist/`：CI 在 `make release` 之后、创建 GitHub Release 之前执行，
 本地归档/上传制品前也应执行。它不重新编译，只对产物做交叉校验，适合制品库入库前的最后一道门禁。
+
+`make release-preflight` 是最轻量的发布文档/运维预检：校验 `VERSION`/`CHANGELOG.md`/
+`docs/openapi.yaml`/`docs/RELEASE-NOTES-GA.md` 一致，确认全部 `docs/acceptance/*.md` 在
+`CHANGELOG.md` 与 `RELEASE-CHECKLIST.md` 中可追溯，检查必需发布资产，运行
+`deploy/pre-release-check.sh --skip-tests --allow-dirty --json` 元数据门禁，再串起
+`make alert-threshold-drill` 与 `make docs-consistency`，并把逐步结果写入
+`dist/release-preflight-<UTC>/release-preflight.json` 与 `.md`。它不替代完整构建/测试门禁。
 
 > 完整、可签字、含证据记录的发布前门禁见根目录 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 > 本节的命令是其中的自动化部分；CI 会执行除基准以外的这些门禁。
