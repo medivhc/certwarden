@@ -17,7 +17,7 @@
 | `warden-server alert-test` | 已实现 | 同步发送一条合成 webhook 告警 |
 | `warden-server audit` | 已实现 | 读取/导出/清理 append-only 管理审计日志（过滤、JSONL 归档、干跑清理） |
 | `warden-server alerts` | 已实现 | 告警生命周期：list/ack/silence/silences/unsilence/resolve |
-| `warden-server check` | 已实现 | 巡检健康报告：数据库、到期分级、续期异常、agent 失联、磁盘 |
+| `warden-server check` | 已实现 | 巡检健康报告：数据库、到期分级、续期异常、agent 失联、磁盘、可选备份新鲜度 |
 | `warden-server drill` | 已实现 | 离线全链路演练：签发 → 续期 → 备份 → 恢复 → 校验 |
 | `warden-server dashboard` | 已实现 | 从 SQLite 生成静态到期看板（index/styles/app/status.json） |
 | `warden-server version` | 已实现 | 打印构建版本 |
@@ -55,7 +55,7 @@
 | 服务配置 | `/etc/certwarden/server.yaml` | `serve`/`doctor` 使用 |
 | 备份目录 | `/var/backups/certwarden` | 定时备份与升级前备份 |
 
-`check` 不读取 master key，也不需要配置文件或备份目录。除 `doctor`/`check` 外，`--master-key` 没有默认值。不传时 `verify`/`restore-drill` 会失败（`restore-drill` 可用 `--skip-key-check` 显式降级为跳过私钥检查）；`restore` 会降级为跳过私钥检查并打印警告。生产恢复演练必须传 master key。
+`check` 不读取 master key，也不需要配置文件；默认不检查备份目录，传 `--backup-dir` 时才附带备份新鲜度告警。除 `doctor`/`check` 外，`--master-key` 没有默认值。不传时 `verify`/`restore-drill` 会失败（`restore-drill` 可用 `--skip-key-check` 显式降级为跳过私钥检查）；`restore` 会降级为跳过私钥检查并打印警告。生产恢复演练必须传 master key。
 
 ### 2.3 环境变量
 
@@ -604,10 +604,12 @@ warden-server check [--data-dir DIR] [--db PATH] [--json]
                     [--renewal-window DURATION]
                     [--stale-agent DURATION] [--overdue-grace DURATION]
                     [--disk-min-free SIZE] [--disk-warn-free SIZE]
+                    [--backup-dir DIR] [--backup-max-age DURATION]
 ```
 
-`check` 是 `doctor` 的只读巡检补充：不需要 master key、备份目录或运行中的 `serve`，直接读取
-SQLite 并输出 on-call 需要的第一屏健康信息。它不会创建数据库或写入业务数据。
+`check` 是 `doctor` 的只读巡检补充：不需要 master key、默认不访问备份目录，也不需要运行中的
+`serve`，直接读取 SQLite 并输出 on-call 需要的第一屏健康信息。传 `--backup-dir` 时额外检查
+最近备份归档的时间；它不会创建数据库或写入业务数据。
 
 | Flag | 默认 | 说明 |
 |---|---|---|
@@ -621,6 +623,8 @@ SQLite 并输出 on-call 需要的第一屏健康信息。它不会创建数据�
 | `--overdue-grace` | `1h` | 已到调度时间但未完成的续期超过该宽限期时 WARN |
 | `--disk-min-free` | `512MiB` | 可用空间低于该值时 FAIL |
 | `--disk-warn-free` | `2GiB` | 可用空间低于该值时 WARN |
+| `--backup-dir` | 空 | 可选；设置后检查该目录内 `.tar.gz`/`.tar.gz.age` 最新归档的新鲜度，并把结果写入 `summary.backup` |
+| `--backup-max-age` | `48h` | 最新备份归档早于该时长时 WARN（与 `doctor` 的 48h 提醒阈值一致） |
 | `--json` | `false` | 输出结构化报告（checks + summary） |
 
 检查项与退出码：
@@ -632,6 +636,7 @@ SQLite 并输出 on-call 需要的第一屏健康信息。它不会创建数据�
 | `renewals` | 窗口内失败 ≥ 3 次 | 窗口内失败 1–2 次；有超过 `--overdue-grace` 的 scheduled/running 续期 |
 | `agents` | — | 有 active agent 超过 `--stale-agent` 未上报 |
 | `disk` | 可用空间 < `--disk-min-free` | 可用空间 < `--disk-warn-free` |
+| `backups` | — | 目录不可读、无归档、或最新归档超过 `--backup-max-age`（仅 `--backup-dir` 非空时出现） |
 
 ```bash
 # 每日巡检
@@ -640,6 +645,10 @@ sudo warden-server check --data-dir /var/lib/certwarden
 # 复用服务端告警分级文件，巡检和 webhook 使用同一套阈值
 sudo warden-server check --data-dir /var/lib/certwarden \
   --rules-file /etc/certwarden/alert-rules.yaml
+
+# 把最近备份归档的新鲜度纳入每日巡检（缺失或超过 48h 仅 WARN）
+sudo warden-server check --data-dir /var/lib/certwarden \
+  --backup-dir /var/backups/certwarden --backup-max-age 48h
 
 # 发布冻结前提前预警、提前判定 FAIL
 sudo warden-server check --warn-days 30 --critical-days 7
@@ -660,12 +669,13 @@ sudo warden-server check --data-dir /var/lib/certwarden --json
   "summary": {
     "certificates": {"total": 42, "active": 42, "revoked": 0, "expired": 0, "expiring_warn": 0, "expiring_critical": 0, "overdue": 0},
     "renewals": {"window": "24h0m0s", "total": 1, "succeeded": 1, "failed": 0, "scheduled": 0, "running": 0, "overdue": 0},
-    "agents": {"total": 3, "active": 3, "stale": 0, "revoked": 0}
+    "agents": {"total": 3, "active": 3, "stale": 0, "revoked": 0},
+    "backup": {"directory": "/var/backups/certwarden", "archives": 8, "latest_file": "certwarden-20261213T0300Z.tar.gz.age", "latest_at": "2026-12-13T03:00:05Z", "age_seconds": 122, "max_age": "48h0m0s", "fresh": true}
   }
 }
 ```
 
-`check` 只读本地数据库，默认使用与 Prometheus 规则一致的 14 天/3 天到期梯度和 15 分钟
+`summary.backup` 仅在传 `--backup-dir` 时出现。`check` 只读本地数据库与可选的备份目录，默认使用与 Prometheus 规则一致的 14 天/3 天到期梯度和 15 分钟
 agent 失联窗口；传入 `--rules-file` 时改用服务端 `alerts.rules_file` 的同一套分级，便于巡检
 结果与 webhook 告警对齐。显式 `--warn-days`/`--critical-days` 仍可覆盖文件推导值。[WARN] 行
 不影响退出码，[FAIL] 行返回 1。

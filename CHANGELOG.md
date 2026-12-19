@@ -35,6 +35,13 @@
 
 ### Added
 
+- 巡检备份新鲜度（p60-par-ops-w05）：`warden-server check` 新增可选 `--backup-dir DIR` 与
+  `--backup-max-age DURATION`（默认 `48h`）。设置后扫描 `.tar.gz`/`.tar.gz.age` 归档，把
+  归档数量、最新文件/时间、年龄与 `fresh` 写入 JSON `summary.backup`，并在目录不可读、无归档
+  或最新归档过期时给出 `backups` WARN（不改变退出码；数据库缺失时仍照常执行）。默认不访问
+  备份目录，`check` 保持无需 master key/配置即可运行；`help check`、`docs/CLI.md` §11 与
+  `docs/RUNBOOK.md` 每日巡检示例同步。验收记录见
+  [`docs/acceptance/p60-par-ops-w05.md`](docs/acceptance/p60-par-ops-w05.md)。
 - 管理面控制平面四个预留端点落地（p59-admin-control-plane）：把 `POST /v1/admin/providers`、
   `POST /v1/admin/domains`、`POST /v1/admin/backup`、`POST /v1/admin/verify` 从 501 占位
   升级为真实实现。新增 `store.UpsertDNSProvider`/`GetDNSProvider`/`ListDNSProviders` 与

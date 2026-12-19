@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -346,5 +347,154 @@ func TestResolveCheckThresholdsUsesRulesFileAndExplicitOverrides(t *testing.T) {
 
 	if _, _, err := resolveCheckThresholds(filepath.Join(dir, "missing.yaml"), 14, 3, false, false); err == nil {
 		t.Fatal("missing rules file was accepted")
+	}
+}
+
+func writeCheckBackupArchive(t *testing.T, dir, name string, modTime time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("archive"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.Chtimes(path, modTime, modTime); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+}
+
+func TestCheckBackupFreshArchivePasses(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dir := seedCheckDB(t, now, []checkSeedCertificate{
+		{id: "cert_ok", domain: "ok.example", notAfter: now.Add(60 * 24 * time.Hour)},
+	}, nil, nil)
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	writeCheckBackupArchive(t, backupDir, "certwarden-old.tar.gz", now.Add(-72*time.Hour))
+	writeCheckBackupArchive(t, backupDir, "certwarden-new.tar.gz.age", now.Add(-2*time.Hour))
+	writeCheckBackupArchive(t, backupDir, "notes.txt", now.Add(-time.Minute))
+
+	opts := checkTestOptions(dir, now)
+	opts.BackupDir = backupDir
+	opts.BackupMaxAge = 48 * time.Hour
+	report := collectCheck(opts)
+	if !report.OK {
+		t.Fatalf("fresh backup report has failures: %+v", report.Checks)
+	}
+	assertCheckStatus(t, report, "backups", checkPass)
+	if report.Summary.Backup == nil {
+		t.Fatal("backup summary missing")
+	}
+	got := report.Summary.Backup
+	if got.Archives != 2 || got.LatestFile != "certwarden-new.tar.gz.age" || !got.Fresh || got.LatestAt == "" {
+		t.Fatalf("backup summary = %+v", got)
+	}
+	if got.AgeSeconds != 7200 {
+		t.Fatalf("age_seconds = %d, want 7200", got.AgeSeconds)
+	}
+}
+
+func TestCheckBackupStaleAndMissingWarn(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dir := seedCheckDB(t, now, []checkSeedCertificate{
+		{id: "cert_ok", domain: "ok.example", notAfter: now.Add(60 * 24 * time.Hour)},
+	}, nil, nil)
+
+	staleDir := filepath.Join(t.TempDir(), "stale")
+	writeCheckBackupArchive(t, staleDir, "certwarden-old.tar.gz", now.Add(-96*time.Hour))
+	opts := checkTestOptions(dir, now)
+	opts.BackupDir = staleDir
+	opts.BackupMaxAge = 24 * time.Hour
+	report := collectCheck(opts)
+	if !report.OK {
+		t.Fatalf("stale backup should only warn: %+v", report.Checks)
+	}
+	assertCheckStatus(t, report, "backups", checkWarn)
+	if report.Summary.Backup == nil || report.Summary.Backup.Fresh || report.Summary.Backup.Archives != 1 {
+		t.Fatalf("stale backup summary = %+v", report.Summary.Backup)
+	}
+
+	emptyDir := filepath.Join(t.TempDir(), "empty")
+	if err := os.MkdirAll(emptyDir, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	opts = checkTestOptions(dir, now)
+	opts.BackupDir = emptyDir
+	report = collectCheck(opts)
+	if !report.OK {
+		t.Fatalf("empty backup dir should only warn: %+v", report.Checks)
+	}
+	assertCheckStatus(t, report, "backups", checkWarn)
+	if report.Summary.Backup == nil || report.Summary.Backup.Archives != 0 || report.Summary.Backup.Fresh {
+		t.Fatalf("empty backup summary = %+v", report.Summary.Backup)
+	}
+
+	opts = checkTestOptions(dir, now)
+	opts.BackupDir = filepath.Join(t.TempDir(), "does-not-exist")
+	report = collectCheck(opts)
+	if !report.OK {
+		t.Fatalf("unreadable backup dir should only warn: %+v", report.Checks)
+	}
+	assertCheckStatus(t, report, "backups", checkWarn)
+}
+
+func TestCheckBackupDisabledByDefaultAndRunsWithoutDatabase(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dir := seedCheckDB(t, now, []checkSeedCertificate{
+		{id: "cert_ok", domain: "ok.example", notAfter: now.Add(60 * 24 * time.Hour)},
+	}, nil, nil)
+	report := collectCheck(checkTestOptions(dir, now))
+	if report.Summary.Backup != nil {
+		t.Fatalf("backup summary should be omitted without --backup-dir: %+v", report.Summary.Backup)
+	}
+	for _, item := range report.Checks {
+		if item.Name == "backups" {
+			t.Fatalf("backups check should be omitted without --backup-dir: %+v", item)
+		}
+	}
+
+	missingData := t.TempDir()
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	writeCheckBackupArchive(t, backupDir, "certwarden-now.tar.gz", now.Add(-time.Hour))
+	opts := checkTestOptions(missingData, now)
+	opts.BackupDir = backupDir
+	report = collectCheck(opts)
+	if report.OK {
+		t.Fatal("missing database should still fail")
+	}
+	assertCheckStatus(t, report, "database", checkFail)
+	assertCheckStatus(t, report, "backups", checkPass)
+}
+
+func TestCheckCommandBackupFlagsJSONAndValidation(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	dir := seedCheckDB(t, now, []checkSeedCertificate{
+		{id: "cert_ok", domain: "ok.example", notAfter: now.Add(60 * 24 * time.Hour)},
+	}, nil, nil)
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	writeCheckBackupArchive(t, backupDir, "certwarden-now.tar.gz", time.Now().UTC().Add(-time.Minute))
+
+	ui, out, _ := newTestUI()
+	err := runCheckUI(ui, []string{
+		"--data-dir", dir, "--json",
+		"--disk-min-free", "1", "--disk-warn-free", "2",
+		"--backup-dir", backupDir, "--backup-max-age", "48h",
+	})
+	if err != nil {
+		t.Fatalf("check with fresh backup failed: %v", err)
+	}
+	var report checkReport
+	if decodeErr := json.Unmarshal(out.Bytes(), &report); decodeErr != nil {
+		t.Fatalf("decode check report: %v\n%s", decodeErr, out.String())
+	}
+	if report.Summary.Backup == nil || !report.Summary.Backup.Fresh || report.Summary.Backup.Archives != 1 {
+		t.Fatalf("backup summary = %+v", report.Summary.Backup)
+	}
+
+	ui, _, _ = newTestUI()
+	err = runCheckUI(ui, []string{"--backup-max-age", "0s"})
+	var usage *usageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("invalid backup max age = %v, want usageError", err)
 	}
 }

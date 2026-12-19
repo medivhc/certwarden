@@ -190,12 +190,14 @@ var serverCommandSpecs = map[string]commandSpec{
 			"                    [--renewal-window DURATION]",
 			"                    [--stale-agent DURATION] [--overdue-grace DURATION]",
 			"                    [--disk-min-free SIZE] [--disk-warn-free SIZE]",
+			"                    [--backup-dir DIR] [--backup-max-age DURATION]",
 		},
 		description: []string{
 			"Read the SQLite data directory and print an on-call health report: database",
 			"integrity, certificate expiry buckets, recent renewal results, overdue",
-			"renewals, stale agents, and free disk space.",
-			"Unlike doctor, check needs no master key or backup directory and does not",
+			"renewals, stale agents, free disk space, and optionally backup archive",
+			"freshness.",
+			"Unlike doctor, check needs no master key or backup directory by default and does not",
 			"write application data; it is the read-only companion for daily inspection",
 			"and incident triage.",
 		},
@@ -213,11 +215,17 @@ var serverCommandSpecs = map[string]commandSpec{
 				Comment: "tighter expiry window before a release freeze",
 				Command: "sudo warden-server check --warn-days 30 --critical-days 7",
 			},
+			{
+				Comment: "include backup archive recency in the daily inspection",
+				Command: "sudo warden-server check --data-dir /var/lib/certwarden \\\n" +
+					"  --backup-dir /var/backups/certwarden --backup-max-age 48h",
+			},
 		},
 		notes: []string{
 			"[FAIL] rows cause exit code 1; [WARN] rows are advisory.",
 			"Thresholds default to the 14d/3d Prometheus ladder.",
 			"--rules-file reads the same YAML as alerts.rules_file: the widest non-critical tier becomes --warn-days and the widest critical tier becomes --critical-days; explicit flags win.",
+			"--backup-dir enables an advisory backups check (newest .tar.gz/.tar.gz.age vs --backup-max-age, default 48h); missing or stale archives WARN only.",
 		},
 	},
 	"dashboard": {

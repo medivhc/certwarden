@@ -32,6 +32,7 @@ const (
 	defaultCheckStaleAgent     = 15 * time.Minute
 	defaultCheckOverdueGrace   = time.Hour
 	defaultCheckRepeatedFailed = 3
+	defaultCheckBackupMaxAge   = 48 * time.Hour
 )
 
 type checkItem struct {
@@ -68,10 +69,21 @@ type checkAgentSummary struct {
 	Revoked int `json:"revoked"`
 }
 
+type checkBackupSummary struct {
+	Directory  string `json:"directory"`
+	Archives   int    `json:"archives"`
+	LatestFile string `json:"latest_file,omitempty"`
+	LatestAt   string `json:"latest_at,omitempty"`
+	AgeSeconds int64  `json:"age_seconds,omitempty"`
+	MaxAge     string `json:"max_age"`
+	Fresh      bool   `json:"fresh"`
+}
+
 type checkSummary struct {
 	Certificates checkCertificateSummary `json:"certificates"`
 	Renewals     checkRenewalSummary     `json:"renewals"`
 	Agents       checkAgentSummary       `json:"agents"`
+	Backup       *checkBackupSummary     `json:"backup,omitempty"`
 }
 
 type checkReport struct {
@@ -92,6 +104,8 @@ type checkOptions struct {
 	OverdueGrace    time.Duration
 	DiskMinFree     uint64
 	DiskWarnFree    uint64
+	BackupDir       string
+	BackupMaxAge    time.Duration
 	Now             func() time.Time
 }
 
@@ -107,6 +121,8 @@ func runCheckUI(ui *cliui.UI, args []string) error {
 	overdueGrace := fs.Duration("overdue-grace", defaultCheckOverdueGrace, "grace period before a due renewal is reported as overdue")
 	diskMinFree := fs.String("disk-min-free", "512MiB", "free disk space below this size causes FAIL (e.g. 512MiB)")
 	diskWarnFree := fs.String("disk-warn-free", "2GiB", "free disk space below this size causes WARN (e.g. 2GiB)")
+	backupDir := fs.String("backup-dir", "", "optional backup directory to check for recent .tar.gz/.tar.gz.age archives")
+	backupMaxAge := fs.Duration("backup-max-age", defaultCheckBackupMaxAge, "warn when the newest backup archive is older than this duration")
 	jsonOut := fs.Bool("json", false, "write a machine-readable JSON report")
 	if err := cliui.Parse(fs, args); err != nil {
 		return commandParseError("check", err)
@@ -133,6 +149,10 @@ func runCheckUI(ui *cliui.UI, args []string) error {
 		return usageErrHint("durations must not be negative",
 			"check: --renewal-window, --stale-agent and --overdue-grace must be >= 0")
 	}
+	if *backupMaxAge <= 0 {
+		return usageErrHint("use a positive duration, for example --backup-max-age 24h",
+			"check: --backup-max-age must be > 0")
+	}
 	minFree, err := parseByteSize(*diskMinFree)
 	if err != nil {
 		return usageErrHint("use sizes like 512MiB or 2GiB", "check: invalid --disk-min-free %q: %v", *diskMinFree, err)
@@ -155,6 +175,8 @@ func runCheckUI(ui *cliui.UI, args []string) error {
 		OverdueGrace:    *overdueGrace,
 		DiskMinFree:     minFree,
 		DiskWarnFree:    warnFree,
+		BackupDir:       strings.TrimSpace(*backupDir),
+		BackupMaxAge:    *backupMaxAge,
 	})
 	if *jsonOut {
 		if err := writeJSON(ui.Out, report); err != nil {
@@ -260,6 +282,9 @@ func collectCheck(opts checkOptions) *checkReport {
 	if opts.DiskWarnFree == 0 {
 		opts.DiskWarnFree = defaultDiskWarnFree
 	}
+	if opts.BackupMaxAge == 0 {
+		opts.BackupMaxAge = defaultCheckBackupMaxAge
+	}
 
 	path := strings.TrimSpace(opts.DBPath)
 	if path == "" {
@@ -293,35 +318,46 @@ func collectCheck(opts checkOptions) *checkReport {
 		}
 	}
 
+	checkBackup := func() {
+		if opts.BackupDir == "" {
+			return
+		}
+		report.checkBackupHealth(opts.BackupDir, opts.BackupMaxAge, now)
+	}
+	finishAux := func() {
+		checkDisk()
+		checkBackup()
+	}
+
 	if path != ":memory:" {
 		if _, err := os.Stat(path); err != nil {
 			report.fail("database", "未找到 %s；先运行 warden-server migrate 或 install.sh install", path)
-			checkDisk()
+			finishAux()
 			return report
 		}
 	}
 	st, err := store.Open(path)
 	if err != nil {
 		report.fail("database", "无法打开 %s: %v", path, err)
-		checkDisk()
+		finishAux()
 		return report
 	}
 	defer func() { _ = st.Close() }()
 
 	if err := st.Ping(context.Background()); err != nil {
 		report.fail("database", "连接失败: %v", err)
-		checkDisk()
+		finishAux()
 		return report
 	}
 	if err := st.IntegrityCheck(context.Background()); err != nil {
 		report.fail("database", "%v", err)
-		checkDisk()
+		finishAux()
 		return report
 	}
 	schema, err := st.SchemaVersion(context.Background())
 	if err != nil {
 		report.fail("database", "读取 schema 版本失败: %v", err)
-		checkDisk()
+		finishAux()
 		return report
 	}
 	report.pass("database", "schema %d，integrity ok", schema)
@@ -353,7 +389,7 @@ func collectCheck(opts checkOptions) *checkReport {
 		report.checkAgentHealth()
 	}
 
-	checkDisk()
+	finishAux()
 	return report
 }
 
@@ -499,6 +535,56 @@ func (r *checkReport) checkAgentHealth() {
 	default:
 		r.pass("agents", "active=%d revoked=%d，全部在线上报", s.Active, s.Revoked)
 	}
+}
+
+// checkBackupHealth reports the age of the newest backup archive. It mirrors
+// doctor's backup recency rule but is opt-in in check so the read-only triage
+// command stays usable without access to the backup directory. Missing or
+// stale archives are advisory WARNs rather than FAILs, matching doctor.
+func (r *checkReport) checkBackupHealth(dir string, maxAge time.Duration, now time.Time) {
+	summary := &checkBackupSummary{Directory: dir, MaxAge: maxAge.String()}
+	r.Summary.Backup = summary
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		r.warn("backups", "无法读取 %s: %v", dir, err)
+		return
+	}
+	var newest time.Time
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".tar.gz") && !strings.HasSuffix(name, ".tar.gz.age") {
+			continue
+		}
+		summary.Archives++
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().After(newest) || (info.ModTime().Equal(newest) && (summary.LatestFile == "" || name > summary.LatestFile)) {
+			newest = info.ModTime().UTC()
+			summary.LatestFile = name
+		}
+	}
+	if summary.Archives == 0 || summary.LatestFile == "" {
+		r.warn("backups", "%s 中没有备份归档；确认 certwarden-backup.timer 已启用", dir)
+		return
+	}
+	age := now.Sub(newest)
+	if age < 0 {
+		age = 0
+	}
+	summary.LatestAt = newest.Format(time.RFC3339)
+	summary.AgeSeconds = int64(age / time.Second)
+	summary.Fresh = age <= maxAge
+	if !summary.Fresh {
+		r.warn("backups", "最新归档 %s 为 %s 前（%d 份，阈值 %s）；检查备份 timer",
+			summary.LatestFile, roundDuration(age), summary.Archives, maxAge)
+		return
+	}
+	r.pass("backups", "%d 份归档，最新 %s（%s 前）", summary.Archives, summary.LatestFile, roundDuration(age))
 }
 
 func (r *checkReport) pass(name, format string, args ...any) {

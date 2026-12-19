@@ -61,6 +61,10 @@ sudo deploy/install.sh doctor
 # 巡检第一屏：数据库、到期分级、续期异常、agent 失联、磁盘
 sudo warden-server check --data-dir /var/lib/certwarden
 
+# 可选：把最近备份归档的新鲜度也纳入同一份巡检（缺失/超过 48h 仅 WARN）
+sudo warden-server check --data-dir /var/lib/certwarden \
+  --backup-dir /var/backups/certwarden --backup-max-age 48h
+
 # 数据库/证书/私钥/链/有效期
 sudo warden-server verify \
   --data-dir /var/lib/certwarden \
