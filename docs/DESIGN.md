@@ -1251,6 +1251,12 @@ POST /v1/agent/reports
 }
 ```
 
+- 服务端校验所有契约必填字段：`certificate_id` 非空、`version > 0`、`fingerprint_sha256`
+  非空、`installed_at` 非零、`reload_status ∈ {ok, failed, skipped, pending}`；缺失或
+  非法返回 400 `bad_request`。
+- `version` 必须对应该证书已存储的版本，且规范化后的 `fingerprint_sha256` 必须与该版本
+  指纹一致，否则返回 400 并且不写入报告、不更新 agent 的 last_seen / 状态。
+
 **催续期**
 
 ```http

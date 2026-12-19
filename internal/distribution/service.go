@@ -231,20 +231,42 @@ func (s *Service) RecordReport(ctx context.Context, agentID string, report proto
 	if !protocol.ValidReloadStatus(report.ReloadStatus) {
 		return fmt.Errorf("%w: unsupported reload_status %q", ErrBadRequest, report.ReloadStatus)
 	}
+	if report.Version <= 0 {
+		return fmt.Errorf("%w: version must be positive", ErrBadRequest)
+	}
+	fingerprint := strings.ToLower(strings.TrimSpace(report.FingerprintSHA256))
+	if fingerprint == "" {
+		return fmt.Errorf("%w: fingerprint_sha256 is required", ErrBadRequest)
+	}
+	if report.InstalledAt.IsZero() {
+		return fmt.Errorf("%w: installed_at is required", ErrBadRequest)
+	}
 	if _, _, err := s.authorizedCertificate(ctx, agentID, report.CertificateID); err != nil {
 		return err
 	}
-	if report.InstalledAt.IsZero() {
-		report.InstalledAt = now
+	versions, err := s.store.ListVersions(ctx, report.CertificateID)
+	if err != nil {
+		return fmt.Errorf("distribution: list versions: %w", err)
 	}
-	if report.Version <= 0 {
-		return fmt.Errorf("%w: version must be positive", ErrBadRequest)
+	matched := false
+	for _, version := range versions {
+		if version.Version != report.Version {
+			continue
+		}
+		matched = true
+		if !strings.EqualFold(version.FingerprintSHA256, fingerprint) {
+			return fmt.Errorf("%w: fingerprint_sha256 does not match certificate version %d", ErrBadRequest, report.Version)
+		}
+		break
+	}
+	if !matched {
+		return fmt.Errorf("%w: certificate version %d is unknown", ErrBadRequest, report.Version)
 	}
 	if err := s.store.RecordReport(ctx, &model.AgentReport{
 		AgentID:           agentID,
 		CertificateID:     report.CertificateID,
 		Version:           report.Version,
-		FingerprintSHA256: report.FingerprintSHA256,
+		FingerprintSHA256: fingerprint,
 		InstalledAt:       report.InstalledAt.UTC(),
 		LastSeenAt:        now,
 		ReloadStatus:      report.ReloadStatus,

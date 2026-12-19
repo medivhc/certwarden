@@ -224,6 +224,7 @@ func TestDistributionEnrollListFetchReportAndRevoke(t *testing.T) {
 		CertificateID:     env.fixture.cert.ID,
 		Version:           certs[0].CurrentVersion,
 		FingerprintSHA256: certs[0].FingerprintSHA256,
+		InstalledAt:       env.fixture.now,
 		ReloadStatus:      "ok",
 	}); err != nil {
 		t.Fatalf("Report: %v", err)

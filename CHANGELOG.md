@@ -35,6 +35,14 @@
 
 ### Added
 
+- agent 上报契约服务端校验（p63-next）：关闭 `docs/contract-audit.md` R5。`distribution.RecordReport`
+  现在要求 `fingerprint_sha256` 非空、`installed_at` 非零（不再静默使用当前时间），并校验
+  上报的 `version` 必须是该证书已存版本、规范化（trim + 小写）后的指纹必须与该版本指纹一致；
+  任一失败返回 400 `bad_request` 且不落库、不更新 agent last_seen。合法上报仍写入规范化
+  小写指纹，`POST /v1/agent/reports` 成功路径不变。同步 `docs/contract-audit.md` R5 与
+  `docs/DESIGN.md` 上报说明；同时为 `check` 增加可选时钟入口 `runCheckUIAt` 修复固定日期
+  演练漂移，并在 `RELEASE-CHECKLIST.md` 补全 p61/p63 验收索引。验收记录见
+  [`docs/acceptance/p63-next.md`](docs/acceptance/p63-next.md)。
 - 上游 CA/DNS 可用性错误码闭环（p61-next）：`writeServiceError` 现在用 `errors.Is` 映射
   `acme.ErrCAUnavailable` → 503 `ca_unavailable`、`dns.ErrProviderNotFound` → 503
   `dns_unavailable`（含 `fmt.Errorf("%w")` 包装）；admin 订单创建/继续、证书续期与吊销
