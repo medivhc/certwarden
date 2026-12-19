@@ -35,6 +35,14 @@
 
 ### Added
 
+- API 兜底错误与请求体上限契约闭环（p65-next）：关闭 `docs/contract-audit.md` R1 与 R3。
+  路由器未知路径/错误方法不再返回标准库纯文本，统一输出 JSON `ErrorEnvelope`：404
+  `not_found`、405 `method_not_allowed` 并保留 `Allow` 头与 `X-Request-ID` 回显；新增稳定
+  错误码 `method_not_allowed` 并同步 `pkg/protocol`、OpenAPI 枚举与设计文档。请求体 1 MiB
+  上限在全部 12 个带 `requestBody` 的 OpenAPI 操作上以 `x-max-body-bytes: 1048576`
+  声明，`decodeJSON` 对声明的超限 `Content-Length` 在读取前拒绝。同步 `docs/contract-audit.md`
+  R1/R3、`docs/DESIGN.md`、OpenAPI 快照与发布清单，并恢复清单中 p64-next 索引。验收记录见
+  [`docs/acceptance/p65-next.md`](docs/acceptance/p65-next.md)。
 - JSON 请求 Content-Type 契约强制（p64-next）：关闭 `docs/contract-audit.md` R4。`decodeJSON`
   在读取/解码前通过 `mime.ParseMediaType` 要求 `Content-Type` 媒体类型为 `application/json`
   （接受 `charset` 参数与大小写差异）；缺失、`text/plain`、表单类型或畸形头返回 400

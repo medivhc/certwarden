@@ -12,8 +12,14 @@ info:
       bound to a network address. The CLI talks to the same socket.
 
     All error responses use the `ErrorEnvelope` schema with a stable
-    machine-readable `code`. Agent-authenticated endpoints require a bearer
-    access token plus the matching `X-CW-Agent` header.
+    machine-readable `code`, including router fallbacks for unknown paths
+    (404 `not_found`) and wrong methods (405 `method_not_allowed` with `Allow`).
+    Agent-authenticated endpoints require a bearer access token plus the
+    matching `X-CW-Agent` header.
+
+    Operations that accept a JSON request body declare
+    `x-max-body-bytes: 1048576`; bodies over 1 MiB are rejected with 400
+    `bad_request` before decoding.
 
     This document is checked against the handler route tables by
     `internal/api/openapi_test.go`; adding or removing a route without updating
@@ -65,6 +71,7 @@ paths:
       operationId: adminCreateAgent
       tags: [admin]
       summary: Create an agent and mint a one-time enrollment token.
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -153,6 +160,7 @@ paths:
       operationId: adminAddDNSProvider
       tags: [admin]
       summary: Add or update an encrypted DNS provider configuration and refresh the live factory.
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -192,6 +200,7 @@ paths:
       operationId: adminAddDomain
       tags: [admin]
       summary: Bind a domain/zone to a configured DNS provider.
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -218,6 +227,7 @@ paths:
       summary: Replace the domain grants for an agent.
       parameters:
         - $ref: "#/components/parameters/AdminID"
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -256,6 +266,7 @@ paths:
       operationId: adminCreateOrder
       tags: [admin]
       summary: Start an ACME order and return its initial state.
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -302,6 +313,7 @@ paths:
       summary: Continue or cancel a manual DNS-01 order.
       parameters:
         - $ref: "#/components/parameters/AdminID"
+      x-max-body-bytes: 1048576
       requestBody:
         required: false
         content:
@@ -368,6 +380,7 @@ paths:
       summary: Revoke a certificate with the configured ACME issuer.
       parameters:
         - $ref: "#/components/parameters/AdminID"
+      x-max-body-bytes: 1048576
       requestBody:
         required: false
         content:
@@ -428,6 +441,7 @@ paths:
       operationId: adminVerify
       tags: [admin]
       summary: Verify a restored data directory using the configured master key.
+      x-max-body-bytes: 1048576
       requestBody:
         required: false
         content:
@@ -451,6 +465,7 @@ paths:
       tags: [agent]
       summary: Exchange a one-time enrollment token for access and refresh tokens.
       security: []
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -478,6 +493,7 @@ paths:
       tags: [agent]
       summary: Rotate the refresh token and issue a fresh access token.
       security: []
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -611,6 +627,7 @@ paths:
       security:
         - agentBearer: []
           agentHeader: []
+      x-max-body-bytes: 1048576
       requestBody:
         required: true
         content:
@@ -644,6 +661,7 @@ paths:
           agentHeader: []
       parameters:
         - $ref: "#/components/parameters/CertID"
+      x-max-body-bytes: 1048576
       requestBody:
         required: false
         content:
@@ -817,6 +835,7 @@ components:
             - domain_not_granted
             - agent_revoked
             - not_found
+            - method_not_allowed
             - conflict
             - certificate_invalid
             - rate_limited

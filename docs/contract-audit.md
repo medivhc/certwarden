@@ -8,7 +8,8 @@
   字段契约断言；发现并修复 8 项文档或实现偏差，未发现需要修改路由面的缺口。p59 将四个
   预留 501 的管理端点（providers/domains/backup/verify）升级为真实契约；p60 新增四个
   只读管理端点（GET providers/domains/orders/{id}/certificates）并同步到本清单；
-  p64 在解码层强制 `Content-Type: application/json`。残留风险见 §6。
+  p64 在解码层强制 `Content-Type: application/json`；p65 把路由器 404/405 兜底改为
+  JSON `ErrorEnvelope` 并用 `x-max-body-bytes` 声明 1 MiB 请求体上限。残留风险见 §6。
 
 ## 1. 范围与方法
 
@@ -227,16 +228,26 @@ OpenAPI 只写 `type: string`。`AgentRow.last_reload_status` 在 agent 首次�
 
 ## 6. 残留风险
 
-- **R1 自动 405/404 未入契约**：`http.ServeMux` 对错误方法/未知路径自动返回
-  405/404，OpenAPI 未逐操作声明；这是标准库行为，客户端应按通用 HTTP 语义处理。
+- **R1（p65 已修复）自动 405/404 未入契约**：`newMux` 现在用 `jsonErrorMux` 包装
+  `http.ServeMux`；未匹配路径与错误方法不再回退到标准库纯文本，而是返回统一
+  `ErrorEnvelope`：404 `not_found: not found`、405 `method_not_allowed: method not
+  allowed`，并保留标准库计算的 `Allow` 头与请求 `X-Request-ID` 回显。匹配到路由的请求
+  仍走 `ServeMux.ServeHTTP`，路径参数与鉴权行为不变。OpenAPI `info.description` 与
+  `APIError.code` 枚举补充 `method_not_allowed`，`TestRouterFallbackErrorsUseErrorEnvelope`
+  覆盖 admin/agent 两侧未知路径与错误方法（含未鉴权 agent 端点先得 405）。
 - **R2（p61 已修复）预留错误码未发射**：`ca_unavailable`/`dns_unavailable` 现在由
   `writeServiceError` 映射 `acme.ErrCAUnavailable` 与 `dns.ErrProviderNotFound`（支持
   `errors.Is` 包装链），并由 admin 订单创建/继续、续期、吊销处理器在返回 503 时复用；
   `TestWriteServiceErrorMapsUpstreamAvailability` 与
   `TestAdminCreateAndContinueOrderMapUpstreamErrors` / `TestAdminRenewAndRevokeMapUpstreamErrors`
   锁定状态码与 code。503 仍同时用于未配置子系统。
-- **R3 请求体大小未入契约**：1 MiB 上限由中间件/解码器实现，OpenAPI 无法用
-  普通 object schema 表达；超限返回 400。
+- **R3（p65 已修复）请求体大小未入契约**：OpenAPI 所有带 `requestBody` 的 12 个操作
+  现在显式声明 `x-max-body-bytes: 1048576`，与 `internal/api.maxJSONBody` 一致；
+  `decodeJSON` 在读取前先按 `Content-Length` 拒绝超限请求，未知长度/分块请求仍走
+  1 MiB+1 有界读取，超限返回 400 `bad_request: request body is too large` 且不读入内存。
+  `TestOpenAPIBodyLimitContract` 锁定扩展值与无请求体操作不得声明该扩展；
+  `TestDecodeJSONEnforcesBodySizeLimit` 覆盖恰好 1 MiB、超 1 字节、分块与声明
+  Content-Length 提前拒绝。
 - **R4（p64 已修复）请求 Content-Type 强制**：`decodeJSON` 在读取/解码请求体前用
   `mime.ParseMediaType` 校验 `Content-Type`，要求媒体类型为 `application/json`（允许
   `charset` 等参数，媒体类型大小写不敏感）；缺失、`text/plain`、

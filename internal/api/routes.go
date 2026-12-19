@@ -6,6 +6,7 @@ import (
 
 	"github.com/medivhc/certwarden/internal/health"
 	"github.com/medivhc/certwarden/internal/telemetry"
+	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
 // route is one method + path pattern served by an API mux. Keeping the
@@ -30,12 +31,56 @@ func agentRoute(method, pattern string, handler http.Handler) route {
 	return route{method: method, pattern: pattern, handler: handler, agentAuth: true}
 }
 
-func newMux(routes []route) *http.ServeMux {
+// jsonErrorMux keeps the ServeMux route table while replacing its plain-text
+// 404/405 fallbacks with the documented JSON ErrorEnvelope. Matched requests
+// still go through ServeMux.ServeHTTP so r.PathValue works unchanged.
+type jsonErrorMux struct {
+	mux *http.ServeMux
+}
+
+func newMux(routes []route) http.Handler {
 	mux := http.NewServeMux()
 	for _, rt := range routes {
 		mux.Handle(rt.method+" "+rt.pattern, rt.handler)
 	}
-	return mux
+	return &jsonErrorMux{mux: mux}
+}
+
+func (m *jsonErrorMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h, pattern := m.mux.Handler(r)
+	if pattern != "" {
+		m.mux.ServeHTTP(w, r)
+		return
+	}
+	// ServeMux.Handler returns an empty pattern for both its 404 and 405
+	// fallbacks. Probe the built-in handler to keep its Allow header decision
+	// (including HEAD-on-GET semantics) without emitting its plain-text body.
+	probe := &statusProbe{header: make(http.Header)}
+	h.ServeHTTP(probe, r)
+	if probe.status == http.StatusMethodNotAllowed {
+		if allow := probe.header.Get("Allow"); allow != "" {
+			w.Header().Set("Allow", allow)
+		}
+		writeError(w, r, http.StatusMethodNotAllowed, protocol.CodeMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeError(w, r, http.StatusNotFound, protocol.CodeNotFound, "not found")
+}
+
+type statusProbe struct {
+	header http.Header
+	status int
+}
+
+func (p *statusProbe) Header() http.Header { return p.header }
+
+func (p *statusProbe) WriteHeader(status int) { p.status = status }
+
+func (p *statusProbe) Write(b []byte) (int, error) {
+	if p.status == 0 {
+		p.status = http.StatusOK
+	}
+	return len(b), nil
 }
 
 // adminRouteTable is the authoritative list of admin socket endpoints.

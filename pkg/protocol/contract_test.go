@@ -30,6 +30,7 @@ func TestErrorCodeCoverage(t *testing.T) {
 		{"domain not granted", protocol.CodeDomainNotGranted, "domain_not_granted"},
 		{"agent revoked", protocol.CodeAgentRevoked, "agent_revoked"},
 		{"not found", protocol.CodeNotFound, "not_found"},
+		{"method not allowed", protocol.CodeMethodNotAllowed, "method_not_allowed"},
 		{"conflict", protocol.CodeConflict, "conflict"},
 		{"certificate invalid", protocol.CodeCertificateInvalid, "certificate_invalid"},
 		{"rate limited", protocol.CodeRateLimited, "rate_limited"},

@@ -379,9 +379,15 @@ restore: ______________________________
       R5 契约关闭已记录，并与本清单、CHANGELOG 一致。
 - [ ] `docs/acceptance/p63-par-ops.md`：`make rollback-drill` 升级/回滚演练、v1→v2 预备份、
       failed upgrade auto-rollback、`rollback --to v2` 显式回滚与基准刷新已记录，并与本清单一致。
+- [ ] `docs/acceptance/p64-next.md`：JSON 请求 `Content-Type: application/json` 强制、缺失/
+      非 JSON 拒绝与可选空体兼容、失败 enroll 不消耗 token 及契约/设计文档更新已记录，
+      并与本清单一致。
 - [ ] `docs/acceptance/p64-par-ops.md`：`make alert-escalation-drill` 告警升级 CLI 演练
       （ack/静默/转义 key resolve/护栏、JSON/Markdown 报告）、转义 key 文档与 2026-12-19
       基准刷新已记录，并与本清单一致。
+- [ ] `docs/acceptance/p65-next.md`：未知路径/错误方法 JSON `ErrorEnvelope`（404/405 +
+      `Allow`）、`method_not_allowed` 错误码与 1 MiB 请求体上限 `x-max-body-bytes` 契约及
+      OpenAPI 快照更新已记录，并与本清单、CHANGELOG 一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

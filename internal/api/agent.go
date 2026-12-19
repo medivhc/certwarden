@@ -362,6 +362,9 @@ func decodeJSON(r *http.Request, out any) error {
 	if r == nil || r.Body == nil {
 		return errors.New("request body is required")
 	}
+	if r.ContentLength > maxJSONBody {
+		return errors.New("request body is too large")
+	}
 	contentType := r.Header.Get("Content-Type")
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType != "application/json" {

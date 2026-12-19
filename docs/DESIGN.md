@@ -465,7 +465,10 @@ provider 配置使用 `MasterKey.EncryptConfig` 以 `provider name` + `kind` 作
 
 所有携带 JSON 请求体的端点要求 `Content-Type: application/json`（允许 `charset` 等参数）；
 缺失或非 JSON 媒体类型在解码前返回 400 `bad_request: Content-Type must be application/json`，
-且不会写入数据或消耗一次性 token。无请求体的可选空体 POST 仍保持可用。
+且不会写入数据或消耗一次性 token。无请求体的可选空体 POST 仍保持可用。请求体上限为
+1 MiB（OpenAPI `x-max-body-bytes: 1048576`），声明 `Content-Length` 超限时在读取前拒绝。
+未知路径或方法不匹配时路由器同样返回 JSON `ErrorEnvelope`（404 `not_found` / 405
+`method_not_allowed`，405 带 `Allow`），不再返回标准库纯文本错误。
 
 #### 4.3.3 错误模型
 
@@ -484,7 +487,8 @@ provider 配置使用 `MasterKey.EncryptConfig` 以 `provider name` + `kind` 作
 | 400 | `bad_request` | 参数/请求体格式错误 |
 | 401 | `unauthenticated` / `token_expired` / `bad_signature` | token/PoP 失败 |
 | 403 | `domain_not_granted` / `agent_revoked` | 授权不足 |
-| 404 | `not_found` | 证书/订单不存在（不泄露是否存在） |
+| 404 | `not_found` | 证书/订单不存在（不泄露是否存在）；亦用于未知路由 |
+| 405 | `method_not_allowed` | 路径存在但方法不匹配；响应带 `Allow` 头 |
 | 409 | `conflict` | 幂等/状态冲突 |
 | 410 | `certificate_invalid` | 证书已吊销或过期 |
 | 429 | `rate_limited` | 续期/请求过频 |
@@ -1843,6 +1847,7 @@ const (
     CodeDomainNotGranted  ErrorCode = "domain_not_granted"
     CodeAgentRevoked      ErrorCode = "agent_revoked"
     CodeNotFound          ErrorCode = "not_found"
+    CodeMethodNotAllowed  ErrorCode = "method_not_allowed"
     CodeConflict          ErrorCode = "conflict"
     CodeCertificateInvalid ErrorCode = "certificate_invalid"
     CodeRateLimited       ErrorCode = "rate_limited"

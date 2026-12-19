@@ -241,6 +241,7 @@ const (
 	CodeDomainNotGranted   ErrorCode = "domain_not_granted"
 	CodeAgentRevoked       ErrorCode = "agent_revoked"
 	CodeNotFound           ErrorCode = "not_found"
+	CodeMethodNotAllowed   ErrorCode = "method_not_allowed"
 	CodeConflict           ErrorCode = "conflict"
 	CodeCertificateInvalid ErrorCode = "certificate_invalid"
 	CodeRateLimited        ErrorCode = "rate_limited"
