@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -98,6 +99,9 @@ func buildACMERuntime(
 		}); err != nil {
 			return nil, fmt.Errorf("serve: dns provider %s: %w", name, err)
 		}
+	}
+	if err := registerStoredDNSProviders(ctx, st, master, factory); err != nil {
+		return nil, err
 	}
 	defaultProvider := cfg.DNS.DefaultProvider
 	if defaultProvider == "" && len(cfg.DNS.Providers) == 1 {
@@ -274,6 +278,37 @@ func buildACMERuntime(
 		renewals:         scheduler,
 		orders:           worker,
 	}, nil
+}
+
+// registerStoredDNSProviders loads DB-managed providers added through the
+// admin API, decrypts their config in memory, and registers them in the live
+// factory so orders can resolve them without restarting serve.
+func registerStoredDNSProviders(ctx context.Context, st store.Store, master *cryptox.MasterKey, factory *dns.Factory) error {
+	providers, err := st.ListDNSProviders(ctx)
+	if err != nil {
+		return fmt.Errorf("serve: list stored dns providers: %w", err)
+	}
+	for _, provider := range providers {
+		plain, err := master.DecryptConfig(provider.Name, provider.Kind, provider.ConfigEnc)
+		if err != nil {
+			return fmt.Errorf("serve: decrypt dns provider %s: %w", provider.Name, err)
+		}
+		var cfg dns.ManagedConfig
+		if err := json.Unmarshal(plain, &cfg); err != nil {
+			return fmt.Errorf("serve: decode dns provider %s: %w", provider.Name, err)
+		}
+		if cfg.Name != provider.Name || cfg.Kind != provider.Kind {
+			return fmt.Errorf("serve: dns provider %s config identity does not match its row", provider.Name)
+		}
+		providerCfg, err := dns.ManagedProviderConfig(cfg)
+		if err != nil {
+			return fmt.Errorf("serve: dns provider %s: %w", provider.Name, err)
+		}
+		if err := factory.Register(providerCfg); err != nil {
+			return fmt.Errorf("serve: dns provider %s: %w", provider.Name, err)
+		}
+	}
+	return nil
 }
 
 func acmeRetryPolicy(c config.ACMERetryConfig) (acme.RetryPolicy, error) {

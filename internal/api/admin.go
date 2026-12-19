@@ -6,15 +6,23 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/medivhc/certwarden/internal/acme"
+	"github.com/medivhc/certwarden/internal/backup"
+	"github.com/medivhc/certwarden/internal/certutil"
+	"github.com/medivhc/certwarden/internal/cryptox"
+	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/orders"
+	"github.com/medivhc/certwarden/internal/recovery"
 	"github.com/medivhc/certwarden/internal/store"
 	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
@@ -55,6 +63,13 @@ type AdminAPI struct {
 	Renewals  RenewalManager
 	Issuer    CertificateRevoker
 	Dashboard DashboardPublisher
+	// DataDir, BackupDir, and MasterKey wire the DB-managed control plane:
+	// provider configs are encrypted with MasterKey, backups snapshot DataDir
+	// into BackupDir, and verify defaults to DataDir when no dir is supplied.
+	DataDir    string
+	BackupDir  string
+	MasterKey  *cryptox.MasterKey
+	DNSFactory *dns.Factory
 }
 
 // EnrollmentTokenIssuer mints one-time enrollment tokens.
@@ -395,14 +410,267 @@ func (a *AdminAPI) RevokeAgent(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// AddDNSProvider implements POST /v1/admin/providers.
-func (a *AdminAPI) AddDNSProvider(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+// addProviderRequest is the wire contract for POST /v1/admin/providers.
+type addProviderRequest dns.ManagedConfig
+
+// dnsProviderResponse deliberately omits credential material; only metadata
+// and non-secret routing fields are returned.
+type dnsProviderResponse struct {
+	Name      string    `json:"name"`
+	Kind      string    `json:"kind"`
+	Zone      string    `json:"zone"`
+	Timeout   string    `json:"timeout"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// AddDomain implements POST /v1/admin/domains.
+func normalizeProviderName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", errors.New("name is required")
+	}
+	if len(name) > 64 {
+		return "", errors.New("name is too long")
+	}
+	for i, ch := range name {
+		alnum := ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9'
+		if i == 0 && !alnum {
+			return "", errors.New("name must start with a letter or digit")
+		}
+		if !alnum && ch != '.' && ch != '_' && ch != '-' {
+			return "", errors.New("name contains unsupported characters")
+		}
+	}
+	return name, nil
+}
+
+// AddDNSProvider implements POST /v1/admin/providers. It validates the
+// provider configuration, encrypts it with the master key, upserts the row,
+// and refreshes the live DNS factory when one is wired.
+func (a *AdminAPI) AddDNSProvider(w http.ResponseWriter, r *http.Request) {
+	if a.Store == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "store is not configured")
+		return
+	}
+	if a.MasterKey == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "master key is not configured")
+		return
+	}
+	var req addProviderRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	cfg := dns.ManagedConfig(req)
+	name, err := normalizeProviderName(cfg.Name)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	kind := dns.ProviderKind(strings.ToLower(strings.TrimSpace(cfg.Kind)))
+	validKind := false
+	for _, candidate := range dns.ProviderKinds {
+		if kind == candidate {
+			validKind = true
+			break
+		}
+	}
+	if !validKind {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "kind must be one of manual, cloudflare, rfc2136, acmedns, exec")
+		return
+	}
+	cfg.Name = name
+	cfg.Kind = string(kind)
+	cfg.Zone = strings.TrimSpace(cfg.Zone)
+	cfg.Timeout = strings.TrimSpace(cfg.Timeout)
+	providerCfg, err := dns.ManagedProviderConfig(cfg)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	// Constructing the provider validates provider-specific credentials and
+	// options before anything is encrypted or persisted.
+	if _, err := dns.NewFactory().NewProvider(r.Context(), providerCfg); err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	plain, err := json.Marshal(cfg)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "encode provider configuration failed")
+		return
+	}
+	encrypted, err := a.MasterKey.EncryptConfig(cfg.Name, cfg.Kind, plain)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "encrypt provider configuration failed")
+		return
+	}
+	existing, err := a.Store.GetDNSProvider(r.Context(), cfg.Name)
+	created := false
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound):
+		created = true
+		existing = nil
+	default:
+		writeServiceError(w, r, err)
+		return
+	}
+	now := a.now().UTC()
+	provider := &model.DNSProvider{
+		Name:      cfg.Name,
+		Kind:      cfg.Kind,
+		ConfigEnc: encrypted,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if existing != nil {
+		provider.CreatedAt = existing.CreatedAt
+	}
+	if err := a.Store.UpsertDNSProvider(r.Context(), provider); err != nil {
+		if errors.Is(err, store.ErrInvalid) {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	if a.DNSFactory != nil {
+		if err := a.DNSFactory.Register(providerCfg); err != nil {
+			writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "register DNS provider failed")
+			return
+		}
+	}
+	a.audit(r, "provider.upsert", cfg.Name, map[string]any{
+		"kind":    cfg.Kind,
+		"zone":    cfg.Zone,
+		"created": created,
+	})
+	writeJSON(w, http.StatusOK, dnsProviderResponse{
+		Name:      cfg.Name,
+		Kind:      cfg.Kind,
+		Zone:      cfg.Zone,
+		Timeout:   cfg.Timeout,
+		CreatedAt: provider.CreatedAt,
+		UpdatedAt: provider.UpdatedAt,
+	})
+}
+
+type addDomainRequest struct {
+	Name        string `json:"name"`
+	Zone        string `json:"zone"`
+	DNSProvider string `json:"dns_provider"`
+	Notes       string `json:"notes"`
+}
+
+type domainResponse struct {
+	Name        string    `json:"name"`
+	Zone        string    `json:"zone"`
+	DNSProvider string    `json:"dns_provider"`
+	Notes       string    `json:"notes"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// AddDomain implements POST /v1/admin/domains. The domain must resolve inside
+// the supplied zone (defaulting to the normalized name) and reference an
+// already-configured DNS provider.
 func (a *AdminAPI) AddDomain(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+	if a.Store == nil {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "store is not configured")
+		return
+	}
+	var req addDomainRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	names, err := certutil.NormalizeNames([]string{req.Name})
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+		return
+	}
+	name := names[0]
+	zone := strings.TrimSpace(req.Zone)
+	if zone == "" {
+		zone = name
+	}
+	zones, err := certutil.NormalizeNames([]string{zone})
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "invalid zone: "+err.Error())
+		return
+	}
+	zone = zones[0]
+	if strings.HasPrefix(zone, "*.") {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "zone must not be a wildcard")
+		return
+	}
+	if name != zone && !strings.HasSuffix(name, "."+zone) {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "name must be inside zone")
+		return
+	}
+	provider := strings.TrimSpace(req.DNSProvider)
+	if provider == "" {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "dns_provider is required")
+		return
+	}
+	if len(provider) > 64 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "dns_provider is too long")
+		return
+	}
+	notes := strings.TrimSpace(req.Notes)
+	if len(notes) > 1024 {
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "notes is too long")
+		return
+	}
+	if _, err := a.Store.GetDNSProvider(r.Context(), provider); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, "dns_provider is not configured")
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	existing, err := a.Store.GetDomain(r.Context(), name)
+	created := false
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound):
+		created = true
+		existing = nil
+	default:
+		writeServiceError(w, r, err)
+		return
+	}
+	now := a.now().UTC()
+	domain := &model.Domain{
+		Name:        name,
+		Zone:        zone,
+		DNSProvider: provider,
+		CreatedAt:   now,
+		Notes:       notes,
+	}
+	if existing != nil {
+		domain.CreatedAt = existing.CreatedAt
+	}
+	if err := a.Store.UpsertDomain(r.Context(), domain); err != nil {
+		if errors.Is(err, store.ErrInvalid) {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+			return
+		}
+		writeServiceError(w, r, err)
+		return
+	}
+	a.audit(r, "domain.upsert", name, map[string]any{
+		"zone":         zone,
+		"dns_provider": provider,
+		"created":      created,
+	})
+	writeJSON(w, http.StatusOK, domainResponse{
+		Name:        name,
+		Zone:        zone,
+		DNSProvider: provider,
+		Notes:       notes,
+		CreatedAt:   domain.CreatedAt,
+	})
 }
 
 // challengeTypes are the challenge types the admin API accepts and publishes.
@@ -668,14 +936,134 @@ func (a *AdminAPI) PublishDashboard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
-// Backup implements POST /v1/admin/backup.
-func (a *AdminAPI) Backup(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+type backupResponse struct {
+	Out           string    `json:"out"`
+	Format        string    `json:"format"`
+	CreatedAt     time.Time `json:"created_at"`
+	SchemaVersion int       `json:"schema_version"`
+	DataDir       string    `json:"data_dir"`
+	Files         int       `json:"files"`
+	SizeBytes     int64     `json:"size_bytes"`
 }
 
-// Verify implements POST /v1/admin/verify.
+func nextBackupPath(dir string, now time.Time) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	base := "certwarden-" + now.UTC().Format("20060102T150405Z")
+	for i := 0; i < 1000; i++ {
+		name := base + ".tar.gz"
+		if i > 0 {
+			name = fmt.Sprintf("%s-%d.tar.gz", base, i)
+		}
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return path, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", errors.New("backup: could not allocate a unique output filename")
+}
+
+// Backup implements POST /v1/admin/backup. It writes a new archive into the
+// configured backup directory using the same backup.Create path as the CLI.
+func (a *AdminAPI) Backup(w http.ResponseWriter, r *http.Request) {
+	if a.Store == nil || strings.TrimSpace(a.DataDir) == "" {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "backup is not configured; set data_dir and restart serve")
+		return
+	}
+	snapshotter, ok := a.Store.(backup.Snapshotter)
+	if !ok {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "backup snapshotter is not configured")
+		return
+	}
+	backupDir := strings.TrimSpace(a.BackupDir)
+	if backupDir == "" {
+		backupDir = filepath.Join(a.DataDir, "backups")
+	}
+	out, err := nextBackupPath(backupDir, a.now().UTC())
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "prepare backup output failed")
+		return
+	}
+	manifest, err := backup.Create(r.Context(), snapshotter, a.DataDir, out)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "backup failed: "+err.Error())
+		return
+	}
+	info, err := os.Stat(out)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, protocol.CodeInternal, "stat backup output failed")
+		return
+	}
+	response := backupResponse{
+		Out:           out,
+		Format:        manifest.Format,
+		CreatedAt:     manifest.CreatedAt,
+		SchemaVersion: manifest.SchemaVersion,
+		DataDir:       manifest.DataDir,
+		Files:         len(manifest.Files),
+		SizeBytes:     info.Size(),
+	}
+	a.audit(r, "backup.create", out, map[string]any{
+		"out":        out,
+		"files":      response.Files,
+		"size_bytes": response.SizeBytes,
+	})
+	writeJSON(w, http.StatusOK, response)
+}
+
+type verifyRequest struct {
+	Dir                   string `json:"dir"`
+	AllowExpired          bool   `json:"allow_expired"`
+	AllowMissingMasterKey bool   `json:"allow_missing_master_key"`
+}
+
+// Verify implements POST /v1/admin/verify. It reuses recovery.Verify and
+// supplies the configured master key when available; 200 carries ok=false with
+// the detailed report when recovery checks fail.
 func (a *AdminAPI) Verify(w http.ResponseWriter, r *http.Request) {
-	writeNotImplemented(w, r)
+	var req verifyRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, err.Error())
+			return
+		}
+	}
+	dir := strings.TrimSpace(req.Dir)
+	if dir == "" {
+		dir = strings.TrimSpace(a.DataDir)
+	}
+	if dir == "" {
+		writeError(w, r, http.StatusServiceUnavailable, protocol.CodeBadRequest, "verify is not configured; pass dir or set data_dir")
+		return
+	}
+	opts := recovery.VerifyOptions{
+		MasterKey:             a.MasterKey,
+		AllowMissingMasterKey: req.AllowMissingMasterKey,
+		AllowExpired:          req.AllowExpired,
+		Now:                   a.now,
+	}
+	report, err := recovery.Verify(r.Context(), dir, opts)
+	if report == nil {
+		message := "verify failed"
+		if err != nil {
+			message = "verify failed: " + err.Error()
+		}
+		writeError(w, r, http.StatusBadRequest, protocol.CodeBadRequest, message)
+		return
+	}
+	if report.Certificates == nil {
+		report.Certificates = []recovery.CertificateResult{}
+	}
+	a.audit(r, "verify.run", report.Dir, map[string]any{
+		"ok":           report.OK,
+		"certificates": len(report.Certificates),
+		"warnings":     len(report.Warnings),
+		"errors":       len(report.Errors),
+	})
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (a *AdminAPI) now() time.Time {

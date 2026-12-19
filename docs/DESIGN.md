@@ -306,6 +306,7 @@ internal/server/
 listen: "127.0.0.1:8443"          # 由 Caddy/nginx 反代；Nexus 模式可监听 overlay IP
 public_url: "https://warden.example.com"
 data_dir: "/var/lib/certwarden"
+backup_dir: "/var/lib/certwarden/backups"   # 默认 <data_dir>/backups
 admin_socket: "/run/certwarden/admin.sock"
 
 tls:
@@ -434,8 +435,8 @@ X-CW-Signature: <base64url Ed25519(canonical)>
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | GET | `/v1/admin/status` | 版本、队列、DB、CA 状态 |
-| POST | `/v1/admin/dns-providers` | 新增/更新 provider（凭据加密） |
-| POST | `/v1/admin/domains` | 绑定域名/zone 到 provider |
+| POST | `/v1/admin/providers` | 新增/更新 DNS provider（AES-GCM 加密配置，刷新 live factory） |
+| POST | `/v1/admin/domains` | 绑定域名/zone 到已配置的 provider |
 | POST | `/v1/admin/agents` | 创建 agent + 一次性 enroll token + grants |
 | POST | `/v1/admin/agents/{id}/grants` | 追加/替换域名授权 |
 | POST | `/v1/admin/agents/{id}/revoke` | 撤销 agent 与全部 token |
@@ -447,9 +448,15 @@ X-CW-Signature: <base64url Ed25519(canonical)>
 | GET | `/v1/admin/audit` | 审计查询 |
 | GET | `/v1/admin/dashboard/status.json` | 看板 JSON |
 | POST | `/v1/admin/dashboard/publish` | 立即发布静态页 |
-| POST | `/v1/admin/backup` | 生成一致性备份包（不含 master key） |
+| POST | `/v1/admin/backup` | 写入一致性备份包到 `backup_dir`（不含 master key 与 live DB） |
+| POST | `/v1/admin/verify` | 注入服务端 master key 校验数据目录，返回结构化报告 |
 
 Admin API 不注册到公网 listener；`warden-server` CLI 通过 Unix socket 调用，便于脚本化。
+provider 配置使用 `MasterKey.EncryptConfig` 以 `provider name` + `kind` 作为 AAD 加密后
+持久化，API 响应只返回 name/kind/zone/timeout 与时间戳，从不回显凭据；DOM/域名绑定必须
+引用已配置 provider，且域名必须位于声明的 zone 内。`backup` 复用 `backup.Create`，默认
+输出到 `<data_dir>/backups`；`verify` 复用 `recovery.Verify`，即使 `ok=false` 也返回 200
+报告，便于调用方读取逐证书错误/警告。
 
 #### 4.3.3 错误模型
 

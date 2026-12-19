@@ -10,6 +10,7 @@
 listen: "0.0.0.0:8443"
 public_url: "https://warden.example.com"
 data_dir: "/var/lib/certwarden"
+backup_dir: "/var/lib/certwarden/backups"
 admin_socket: "/var/lib/certwarden/admin.sock"
 
 tls:

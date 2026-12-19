@@ -34,7 +34,7 @@ type execProvider struct {
 
 func newExec(cfg ProviderConfig) (DNSProvider, error) {
 	var creds execCredentials
-	if err := loadJSONFile(cfg.CredentialsFile, &creds); err != nil {
+	if err := loadJSONCredentials(cfg, &creds); err != nil {
 		return nil, err
 	}
 	if len(creds.Present) == 0 {

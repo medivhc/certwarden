@@ -411,8 +411,16 @@ var openAPIContracts = map[string]operationContract{
 		responses: []string{"200", "400", "500", "503"},
 		success:   successContract{code: "200", mediaType: "application/json", schema: "AuditList"},
 	},
-	"POST /v1/admin/providers": {responses: []string{"501"}},
-	"POST /v1/admin/domains":   {responses: []string{"501"}},
+	"POST /v1/admin/providers": {
+		responses: []string{"200", "400", "500", "503"},
+		request:   &requestContract{schema: "CreateDNSProviderRequest", required: true},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "DNSProviderResponse"},
+	},
+	"POST /v1/admin/domains": {
+		responses: []string{"200", "400", "500", "503"},
+		request:   &requestContract{schema: "CreateDomainRequest", required: true},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "DomainResponse"},
+	},
 	"POST /v1/admin/agents/{id}/grants": {
 		responses: []string{"200", "400", "404", "500"},
 		request:   &requestContract{schema: "GrantsRequest", required: true},
@@ -445,8 +453,15 @@ var openAPIContracts = map[string]operationContract{
 		responses: []string{"200", "500", "503"},
 		success:   successContract{code: "200", mediaType: "application/json", schema: "Snapshot"},
 	},
-	"POST /v1/admin/backup": {responses: []string{"501"}},
-	"POST /v1/admin/verify": {responses: []string{"501"}},
+	"POST /v1/admin/backup": {
+		responses: []string{"200", "500", "503"},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "BackupResponse"},
+	},
+	"POST /v1/admin/verify": {
+		responses: []string{"200", "400", "503"},
+		request:   &requestContract{schema: "VerifyRequest", required: false},
+		success:   successContract{code: "200", mediaType: "application/json", schema: "VerifyReport"},
+	},
 
 	"POST /v1/agent/enroll": {
 		responses: []string{"201", "400", "401", "500", "503"},

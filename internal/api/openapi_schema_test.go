@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/medivhc/certwarden/internal/dashboard"
+	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/health"
 	"github.com/medivhc/certwarden/internal/model"
+	"github.com/medivhc/certwarden/internal/recovery"
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
@@ -36,6 +38,14 @@ var openAPISchemaTypes = map[string]reflect.Type{
 	"CreateAgentResponse":      reflect.TypeOf(createAgentResponse{}),
 	"GrantsRequest":            reflect.TypeOf(grantsRequest{}),
 	"GrantsResponse":           reflect.TypeOf(grantsResponse{}),
+	"CreateDNSProviderRequest": reflect.TypeOf(addProviderRequest{}),
+	"DNSProviderResponse":      reflect.TypeOf(dnsProviderResponse{}),
+	"CreateDomainRequest":      reflect.TypeOf(addDomainRequest{}),
+	"DomainResponse":           reflect.TypeOf(domainResponse{}),
+	"BackupResponse":           reflect.TypeOf(backupResponse{}),
+	"VerifyRequest":            reflect.TypeOf(verifyRequest{}),
+	"VerifyReport":             reflect.TypeOf(recovery.VerifyReport{}),
+	"CertificateResult":        reflect.TypeOf(recovery.CertificateResult{}),
 	"CreateOrderRequest":       reflect.TypeOf(createOrderRequest{}),
 	"OrderAccepted":            reflect.TypeOf(orderAccepted{}),
 	"ContinueOrderRequest":     reflect.TypeOf(continueOrderRequest{}),
@@ -77,6 +87,14 @@ var openAPIRequiredFields = map[string][]string{
 	"CreateAgentResponse":      {"agent_id", "name", "enroll_token", "enroll_expires_at", "grants"},
 	"GrantsRequest":            {"grants"},
 	"GrantsResponse":           {"agent_id", "grants"},
+	"CreateDNSProviderRequest": {"name", "kind"},
+	"DNSProviderResponse":      {"name", "kind", "zone", "timeout", "created_at", "updated_at"},
+	"CreateDomainRequest":      {"name", "dns_provider"},
+	"DomainResponse":           {"name", "zone", "dns_provider", "notes", "created_at"},
+	"BackupResponse":           {"out", "format", "created_at", "schema_version", "data_dir", "files", "size_bytes"},
+	"VerifyRequest":            {},
+	"VerifyReport":             {"ok", "dir", "database_path", "schema_version", "certificates", "signing_keys"},
+	"CertificateResult":        {"id", "primary_domain", "version", "not_after", "days_left", "status"},
 	"CreateOrderRequest":       {},
 	"OrderAccepted":            {"order_id", "status", "names", "challenge_type", "trigger"},
 	"ContinueOrderRequest":     {},
@@ -108,6 +126,12 @@ var openAPIEnums = map[string]map[string][]string{
 	},
 	"AdminAgent": {
 		"status": enumStrings(model.AgentStatuses),
+	},
+	"CreateDNSProviderRequest": {
+		"kind": enumStrings(dns.ProviderKinds),
+	},
+	"DNSProviderResponse": {
+		"kind": enumStrings(dns.ProviderKinds),
 	},
 	"CreateOrderRequest": {
 		"challenge": enumStrings(challengeTypes),
