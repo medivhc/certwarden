@@ -359,10 +359,14 @@ restore: ______________________________
       OpenAPI/契约测试与验收证据已记录，并与本清单、CHANGELOG、GA 说明一致。
 - [ ] `docs/acceptance/p60-par-release-index.md`：管理面控制平面在 `CHANGELOG.md`、
       `docs/RELEASE-NOTES-GA.md` 与发布清单中的索引恢复与契约测试已记录。
+- [ ] `docs/acceptance/p61-next.md`：上游 CA/DNS 可用性错误码（`ca_unavailable`/`dns_unavailable`）
+      503 发射闭环、API 测试与 OpenAPI 契约同步已记录，并与本清单一致。
 - [ ] `docs/acceptance/p61-par-ops.md`：告警阈值单页对账表、`make alert-threshold-drill` 边界
       演练、Prometheus/Alertmanager 契约与 2026-12-19 基准复跑已记录，并与本清单一致。
 - [ ] `docs/acceptance/p62-par-ops.md`：`make release-preflight` 发布预检演练、验收归档/清单
       全量索引与基准刷新已记录，且 `make release-preflight` 通过。
+- [ ] `docs/acceptance/p63-next.md`：agent 上报 `AgentReport` 必填字段与已存版本指纹一致性校验、
+      拒绝路径不落库测试及契约/设计文档更新已记录，并与本清单一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。

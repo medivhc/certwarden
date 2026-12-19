@@ -96,6 +96,12 @@ type checkOptions struct {
 }
 
 func runCheckUI(ui *cliui.UI, args []string) error {
+	return runCheckUIAt(ui, args, nil)
+}
+
+// runCheckUIAt is runCheckUI with an optional clock for deterministic boundary
+// drills; production callers pass nil and use time.Now inside collectCheck.
+func runCheckUIAt(ui *cliui.UI, args []string, now func() time.Time) error {
 	fs := newFlagSet(ui, "check")
 	dataDir := fs.String("data-dir", "/var/lib/certwarden", "certwarden data directory")
 	dbPath := fs.String("db", "", "explicit database path (default: <data-dir>/certwarden.db)")
@@ -155,6 +161,7 @@ func runCheckUI(ui *cliui.UI, args []string) error {
 		OverdueGrace:    *overdueGrace,
 		DiskMinFree:     minFree,
 		DiskWarnFree:    warnFree,
+		Now:             now,
 	})
 	if *jsonOut {
 		if err := writeJSON(ui.Out, report); err != nil {

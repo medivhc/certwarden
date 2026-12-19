@@ -238,9 +238,12 @@ OpenAPI 只写 `type: string`。`AgentRow.last_reload_status` 在 agent 首次�
   普通 object schema 表达；超限返回 400。
 - **R4 请求 Content-Type 未强制**：处理器只按 JSON 解码，不校验
   `Content-Type: application/json`；契约声明了媒体类型，但服务端更宽松。
-- **R5 `AgentReport` 服务端较宽松**：schema 要求 `fingerprint_sha256` 与
-  `installed_at`，服务端接受缺失 `installed_at`（默认当前时间），也未校验
-  `fingerprint_sha256` 非空。契约是客户端义务，当前不构成路由缺口。
+- **R5（p63 已修复）`AgentReport` 服务端校验缺失**：schema 要求的字段现在由
+  `distribution.RecordReport` 强制校验——空/空白 `fingerprint_sha256` 与非零
+  `installed_at` 缺失返回 400 `bad_request`（不再默认当前时间）；`version` 必须命中
+  该证书已存版本，且规范化（trim + 小写）后的指纹必须与该版本指纹一致，否则 400 且
+  不写入报告/不更新 agent last_seen。`TestAgentReportRequiresContractFieldsAndVersionFingerprintMatch`
+  覆盖字段缺失、未知版本、指纹不匹配、非法版本/状态与合法上报落库。
 - **R6 无真实 ACME/DNS 契约测试**：本次为静态契约 + 单元/集成测试审计，未启动
   真实 CA 验证所有 4xx/5xx 上游路径。
 

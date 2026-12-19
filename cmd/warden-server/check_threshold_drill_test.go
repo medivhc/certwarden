@@ -48,10 +48,10 @@ func TestP61AlertThresholdDrill(t *testing.T) {
 		}, nil, nil)
 
 		ui, out, _ := newTestUI()
-		err := runCheckUI(ui, []string{
+		err := runCheckUIAt(ui, []string{
 			"--data-dir", dir, "--json", "--rules-file", rulesPath,
 			"--disk-min-free", "1", "--disk-warn-free", "2",
-		})
+		}, func() time.Time { return now })
 		var usage *usageError
 		if errors.As(err, &usage) {
 			t.Fatalf("check rejected bundled rules file: %v", err)
@@ -79,11 +79,11 @@ func TestP61AlertThresholdDrill(t *testing.T) {
 		}, nil, nil)
 
 		ui, out, _ := newTestUI()
-		err := runCheckUI(ui, []string{
+		err := runCheckUIAt(ui, []string{
 			"--data-dir", dir, "--json", "--rules-file", rulesPath,
 			"--warn-days", "10", "--critical-days", "5",
 			"--disk-min-free", "1", "--disk-warn-free", "2",
-		})
+		}, func() time.Time { return now })
 		if err == nil {
 			t.Fatal("check with critical certificates returned nil")
 		}
@@ -97,10 +97,10 @@ func TestP61AlertThresholdDrill(t *testing.T) {
 		}
 
 		ui, _, _ = newTestUI()
-		err = runCheckUI(ui, []string{
+		err = runCheckUIAt(ui, []string{
 			"--data-dir", dir, "--warn-days", "3", "--critical-days", "7",
 			"--disk-min-free", "1", "--disk-warn-free", "2",
-		})
+		}, func() time.Time { return now })
 		var usage *usageError
 		if !errors.As(err, &usage) {
 			t.Fatalf("critical > warn error = %v, want usageError", err)
