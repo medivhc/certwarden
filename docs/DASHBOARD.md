@@ -81,6 +81,11 @@ sudo warden-server dashboard --out ./dashboard --warning 336h --critical 72h
 要求 `--out` 或 `--json` 至少一个；`--warning`/`--critical` 必须为正且 critical 不大于
 warning。CLI 不需要 master key，也不要求 `serve` 正在运行。
 
+可运行的发布/对账演练：`make dashboard-drill`（`deploy/tests/dashboard-drill.sh`）在隔离
+SQLite 数据目录中预置五种派生状态、多 SAN、续期记录与 agent 漂移，验证 `--json` 快照不变量、
+`--out` 的 4 文件原子发布与 `status.json` 对账、`336h/72h` 阈值重分类以及缺参数/非法阈值/
+缺失数据库拒绝，报告写入 `dist/dashboard-drill-<UTC>/dashboard-drill.{json,md}`。
+
 ### 3.2 serve 周期发布
 
 `serve` 启动后立即发布一次，之后每个 `refresh_interval` 重建页面。发布失败只记录日志与
@@ -261,6 +266,7 @@ inventory gauge 必须来自同一 `dashboard.Evaluate`。
 | `internal/api/admin_dashboard_test.go` | 200/503/500 与 Snapshot 响应 |
 | `internal/inventory` 与 `internal/integration` | 看板 summary、到期序列、agent 生命周期与 `/metrics` 对账 |
 | `deploy/tests/p49_*` | 本文、指标清单与发布文档不漂移 |
+| `make dashboard-drill` / `deploy/tests/p65_*` | 真实 `warden-server dashboard` 快照、原子发布、阈值与护栏 |
 | `make docs-consistency` | OpenAPI、CLI 与运维文档契约 |
 
 修改 `Snapshot` 字段时必须同步 `pkg/protocol`、OpenAPI（如涉及 admin 响应）、本页和

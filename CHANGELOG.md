@@ -35,6 +35,16 @@
 
 ### Added
 
+- 看板发布 CLI 演练与基准刷新（p65-par-ops）：新增可执行 `deploy/tests/dashboard-drill.sh` 与
+  `make dashboard-drill`，在隔离 SQLite 数据目录中预置五种派生状态、多 SAN、续期记录、agent
+  与漂移报告，使用真实 `warden-server dashboard --json`/`--out` 验证 summary、状态优先级、
+  到期排序、`days_left` 向上取整、续期选择、逐证书漂移去重、4 文件原子发布与 `status.json`
+  对账、`336h/72h` 阈值重分类以及缺参数/非法阈值/缺失数据库/多余参数的失败闭合，并输出
+  JSON/Markdown 报告；新增 `TestP65DashboardDrillContract` / `TestP65DashboardDrillRuns`；
+  同步 `docs/DASHBOARD.md`、`docs/RUNBOOK.md`、`docs/RELEASE.md`、`README.md`、
+  `deploy/README.md` 与 `RELEASE-CHECKLIST.md`；补记 `docs/acceptance/p64-next.md` 的发布
+  清单索引；刷新 2026-12-19 基于 `ede1552` 的基准数据到 `docs/benchmarks.md`。验收记录见
+  [`docs/acceptance/p65-par-ops.md`](docs/acceptance/p65-par-ops.md)。
 - JSON 请求 Content-Type 契约强制（p64-next）：关闭 `docs/contract-audit.md` R4。`decodeJSON`
   在读取/解码前通过 `mime.ParseMediaType` 要求 `Content-Type` 媒体类型为 `application/json`
   （接受 `charset` 参数与大小写差异）；缺失、`text/plain`、表单类型或畸形头返回 400

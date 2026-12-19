@@ -5,7 +5,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || git describe --tags --always --dir
 BIN_DIR ?= bin
 LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
-.PHONY: agent alert-escalation-drill alert-scenarios alert-selftest alert-threshold-drill all backup-corruption-drill backup-corruption-drill-cron bench bench-agent-lifecycle bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough ops-regression p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-preflight release-verify rollback-drill rotation-drill security-scan server test tools verify-deployment vet
+.PHONY: agent alert-escalation-drill alert-scenarios dashboard-drill alert-selftest alert-threshold-drill all backup-corruption-drill backup-corruption-drill-cron bench bench-agent-lifecycle bench-alerts bench-issue bench-multica bench-reconcile bench-rotation bench-storm build check clean clean-install-smoke cli-ux-smoke cross-check deploy-check docker e2e-acceptance fmt fmt-check ga-acceptance install-test lint monitoring-integration openapi-snapshot-update ops-drill ops-drill-walkthrough ops-regression p8-acceptance pebble-integration post-install-acceptance post-merge-regression pre-release-check product-drill prometheus-check prometheus-verify race recovery-drill release release-platforms release-preflight release-verify rollback-drill rotation-drill security-scan server test tools verify-deployment vet
 
 all: check build
 
@@ -240,6 +240,18 @@ alert-escalation-drill:
 		args=""; \
 		[ -n "$(ALERT_ESCALATION_REPORT_DIR)" ] && args="$$args --report-dir $(ALERT_ESCALATION_REPORT_DIR)"; \
 		GO="$(GO)" bash deploy/tests/alert-escalation-drill.sh $$args $(ALERT_ESCALATION_FLAGS)
+
+# Runnable dashboard drill: real warden-server dashboard CLI against an
+# isolated SQLite fixture (states, ordering, days_left, renewals, drift,
+# atomic 4-file publish, custom thresholds, guardrails), with JSON/Markdown
+# report. Needs no root, network, or systemd.
+DASHBOARD_DRILL_REPORT_DIR ?=
+DASHBOARD_DRILL_FLAGS ?=
+dashboard-drill:
+	@set -eu; \
+		args=""; \
+		[ -n "$(DASHBOARD_DRILL_REPORT_DIR)" ] && args="$$args --report-dir $(DASHBOARD_DRILL_REPORT_DIR)"; \
+		GO="$(GO)" bash deploy/tests/dashboard-drill.sh $$args $(DASHBOARD_DRILL_FLAGS)
 
 # Alert lifecycle end-to-end: real SQLite state, config templates, HTTP
 # webhook delivery, acknowledgement, silence, escalation, recovery, repeat and

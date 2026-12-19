@@ -43,6 +43,7 @@ make alert-scenarios      # alert-test 全部场景、并发风暴与不可达 w
 make alert-selftest       # 三级告警矩阵、payload 与指标契约
 make alert-threshold-drill # 到期/续期/服务阈值边界、规则推导与文档对账
 make alert-escalation-drill # 告警升级 CLI 演练：ack/静默/转义 key resolve/护栏 + 报告
+make dashboard-drill      # 看板发布 CLI 演练：状态/漂移/阈值/原子发布/护栏 + 报告
 make alert-lifecycle-e2e  # 告警 ack/静默/恢复/重复 + 真实 SQLite 与 HTTP webhook
 make docs-consistency     # OpenAPI 与 CLI/发布清单/告警文档一致性
 make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
