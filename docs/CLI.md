@@ -742,6 +742,9 @@ sudo warden-server dashboard --data-dir /var/lib/certwarden --json
 
 # 收紧视觉告警边界（默认 warning=720h、critical=168h）
 sudo warden-server dashboard --out ./dashboard --warning 336h --critical 72h
+
+# 共享页面时仅发布域名稳定哈希（sha256:<16-hex>；不加盐，可被字典穷举）
+sudo warden-server dashboard --out ./dashboard --redact-domains
 ```
 
 `serve` 在 `dashboard.enabled: true` 时按 `dashboard.refresh_interval` 周期性重建页面，
@@ -755,7 +758,10 @@ curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
 成功返回本次 `Snapshot` JSON；未配置 dashboard 时返回 503，发布失败返回 500。
 `dashboard.publish.mode` 支持 `dir` 和 `nexus-page-dir`（`anchor` + 可选
 `commit_command`）。页面只读，不包含私钥，但包含域名和 agent 名称；发布目录按部署文档
-限制访问权限。
+限制访问权限。设置 `dashboard.redact_domains: true` 或 CLI `--redact-domains` 后，
+`primary_domain` 与 `names` 只输出 `sha256:` + 16 位十六进制稳定哈希（去空白/小写后的
+SHA-256 前缀），`status.json`、页面、`--json` 与 admin publish 响应同步生效；哈希不加盐，
+仅避免共享页面直接暴露明文域名，issuer、agent 名称与 `/metrics` 计数标签不变。
 
 `serve` 还用同一 `dashboard.Evaluate` 与 `dashboard.thresholds` 刷新
 `certwarden_certificate_expiry_seconds`、`certwarden_dashboard_certificates_total{state}` 和

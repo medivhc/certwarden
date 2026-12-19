@@ -1613,7 +1613,9 @@ dashboard:
 
 - page-dir 不含密钥；访问控制继承 Nexus 工作区 ACL。
 - 若用公网反向代理托管：加 basic auth / IP allowlist；不要与 agent API 同域暴露管理信息。
-- `status.json` 可公开给监控；如需隐藏域名，提供 `dashboard.redact_domains`（仅显示哈希）选项（后续）。
+- `status.json` 可公开给监控；`dashboard.redact_domains: true`（或 CLI `--redact-domains`）会把
+  `primary_domain`/`names` 替换为 `sha256:` + 16 位十六进制稳定哈希（去空白、转小写后取
+  SHA-256 前缀；不加盐，可被字典穷举，仅避免直接暴露明文），不改变 issuer、agent 与指标标签。
 
 ---
 

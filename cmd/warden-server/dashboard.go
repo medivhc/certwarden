@@ -24,6 +24,7 @@ func runDashboardUI(ui *cliui.UI, args []string) error {
 	outDir := fs.String("out", "", "write index.html, styles.css, app.js and status.json to this directory")
 	warning := fs.Duration("warning", dashboard.DefaultWarning, "warn when a certificate expires within this window")
 	critical := fs.Duration("critical", dashboard.DefaultCritical, "mark critical when a certificate expires within this window")
+	redactDomains := fs.Bool("redact-domains", false, "replace certificate domains with stable sha256 hashes")
 	jsonOut := fs.Bool("json", false, "write the snapshot JSON to stdout")
 	if err := cliui.Parse(fs, args); err != nil {
 		return commandParseError("dashboard", err)
@@ -62,6 +63,7 @@ func runDashboardUI(ui *cliui.UI, args []string) error {
 
 	service := dashboard.NewService(st)
 	service.SetThresholds(*warning, *critical)
+	service.SetRedactDomains(*redactDomains)
 	now := time.Now().UTC()
 	snapshot, err := service.Build(context.Background(), now)
 	if err != nil {

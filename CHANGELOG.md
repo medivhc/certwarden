@@ -35,6 +35,19 @@
 
 ### Added
 
+- 看板域名隐私脱敏（p66-next）：实现 `docs/DESIGN.md` §8.5 预留的 `dashboard.redact_domains`
+  选项与 CLI `--redact-domains`。启用后 `dashboard.Service.Build` 把每张证书的
+  `primary_domain` 与 `names` 替换为 `sha256:` + 16 位十六进制稳定哈希（输入先去首尾空白
+  并转小写，取 SHA-256 前缀），使 `status.json`、静态页面、`--json` 与 admin publish 响应
+  不再包含明文域名，同时保留跨刷新稳定对账能力；默认关闭、行为不变。同步
+  `deploy/examples/server.yaml`、`docs/DASHBOARD.md`、`docs/CLI.md`、`docs/DESIGN.md`
+  与帮助文本，并恢复发布清单/CHANGELOG 中缺失的 `p65-next` 索引、去重 `p64-next` 条目。
+  验收记录见 [`docs/acceptance/p66-next.md`](docs/acceptance/p66-next.md)。
+- API 兜底错误与请求体上限契约闭环（p65-next）：关闭 `docs/contract-audit.md` R1 与 R3。
+  路由器未知路径/错误方法统一输出 JSON `ErrorEnvelope`（404 `not_found`、405
+  `method_not_allowed` 并保留 `Allow` 头），1 MiB 请求体上限在 OpenAPI 以
+  `x-max-body-bytes` 声明并在读取前按 `Content-Length` 拒绝超限请求；验收记录见
+  [`docs/acceptance/p65-next.md`](docs/acceptance/p65-next.md)。
 - 看板发布 CLI 演练与基准刷新（p65-par-ops）：新增可执行 `deploy/tests/dashboard-drill.sh` 与
   `make dashboard-drill`，在隔离 SQLite 数据目录中预置五种派生状态、多 SAN、续期记录、agent
   与漂移报告，使用真实 `warden-server dashboard --json`/`--out` 验证 summary、状态优先级、

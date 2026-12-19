@@ -134,6 +134,9 @@ type DashboardConfig struct {
 	RefreshInterval string          `yaml:"refresh_interval"`
 	Thresholds      ThresholdConfig `yaml:"thresholds"`
 	Publish         PublishConfig   `yaml:"publish"`
+	// RedactDomains replaces certificate primary domains and SANs in the
+	// published snapshot with stable, unsalted SHA-256 hashes.
+	RedactDomains bool `yaml:"redact_domains"`
 }
 
 // ThresholdConfig sets warning/critical expiry thresholds.
