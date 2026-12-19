@@ -35,6 +35,18 @@
 
 ### Added
 
+- 管理面控制平面四个预留端点落地（p59-admin-control-plane）：把 `POST /v1/admin/providers`、
+  `POST /v1/admin/domains`、`POST /v1/admin/backup`、`POST /v1/admin/verify` 从 501 占位
+  升级为真实实现。新增 `store.UpsertDNSProvider`/`GetDNSProvider`/`ListDNSProviders` 与
+  `store.UpsertDomain`/`GetDomain`/`ListDomains`；`MasterKey.EncryptConfig`/`DecryptConfig`
+  使用 AES-GCM 与 provider name/kind AAD 加密配置（`CC1.<key_id>.<nonce>.<ciphertext>`），
+  响应不含凭据；`dns.ManagedConfig` 支持内存态内联凭据并可在启动时由
+  `registerStoredDNSProviders` 注册到 live factory；admin provider 更新同时刷新 factory。
+  `backup` 复用 `backup.Create` 写入 `backup_dir`（默认 `<data_dir>/backups`，不含 master key
+  与 live DB），`verify` 复用 `recovery.Verify` 并注入服务端 master key，检查失败仍返回
+  200 结构化报告。新增审计动作 `provider.upsert`、`domain.upsert`、`backup.create`、
+  `verify.run`；OpenAPI/契约测试/CLI/设计文档同步。验收记录见
+  [`docs/acceptance/p59-admin-control-plane.md`](docs/acceptance/p59-admin-control-plane.md)。
 - 管理审计归档导出与保留清理（p58-audit-retention）：在 append-only 管理审计日志上补齐
   `docs/ACCEPTANCE-AUDIT.md` R3 缺口。存储层新增 `ExportAudit`（按时间正序流式回调、
   忽略列表 limit）、`CountAuditBefore` 与 `PruneAudit`（`at < cutoff`，等于截止时间保留）；
@@ -396,6 +408,12 @@
   要求全部 `docs/acceptance/*.md` 都被 CHANGELOG 引用，并锁定 p58 审计归档与发布说明、
   清单、部署文档的一致性。本项不改生产行为；验收记录见
   [`docs/acceptance/p59-par-release-audit.md`](docs/acceptance/p59-par-release-audit.md)。
+- 发布索引与管理面控制平面文档对账（p60-par-release-index）：恢复 p59-admin-control-plane
+  合并时覆盖丢失的 CHANGELOG 条目；将 p59 管理面控制平面（provider/domain upsert、
+  AES-GCM 凭据、在线备份与数据校验、`backup_dir`、启动注册）补入 `docs/RELEASE-NOTES-GA.md`
+  的覆盖范围、验收链接、发布亮点、变更摘要、已知限制与验证叙述，并在 `RELEASE-CHECKLIST.md`
+  补齐验收项；新增发布索引契约测试。不改生产行为。验收记录见
+  [`docs/acceptance/p60-par-release-index.md`](docs/acceptance/p60-par-release-index.md)。
 - 发布与运维文档状态对账（p58-par-release-status）：移除 `README.md`、`docs/DEPLOY.md`、
   `docs/MONITORING.md` 与 `docs/RELEASE.md` 中“dashboard 发布待接线”“订单/DNS 指标尚未
   由生产产生”等过期表述；`docs/RELEASE-NOTES-GA.md` 覆盖范围、验收链接与变更摘要补齐

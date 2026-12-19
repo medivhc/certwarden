@@ -62,7 +62,7 @@ func TestP59ReleaseDocsCoverAuditRetention(t *testing.T) {
 		"| p58 | 管理审计",
 		"**审计归档**",
 		"未加密、未签名的 JSON Lines 明文",
-		"p48–p58 的遥测、容量、跨平台、RFC 2136 DNS-01、审计归档保留与",
+		"p48–p59 的遥测、容量、跨平台、RFC 2136 DNS-01、审计归档保留、",
 	} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("docs/RELEASE-NOTES-GA.md is missing %q", want)

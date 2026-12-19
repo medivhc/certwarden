@@ -16,7 +16,8 @@
   定时器；p55 的 readiness、告警生命周期与续期耗时/超时遥测；p56 的 distribution/DNS-01
   预留指标接线与三平台矩阵补齐；p57 的 RFC 2136 DNS-01 provider 与审计四动作专项发射
   测试；p58 的管理审计 JSONL 归档导出与 dry-run 保留清理，以及发布/运维文档状态对账与
-  发布说明补齐。
+  发布说明补齐；p59 的管理面控制平面四端点（providers/domains/backup/verify）与
+  admin socket 审计。
   `CHANGELOG.md` 的 `[Unreleased]` 是逐条事实来源，正式
   tag 时由发布负责人按 [`docs/RELEASE.md`](RELEASE.md) 提取 GitHub Release notes；
   本文是面向升级与值班的合并说明。
@@ -52,7 +53,8 @@
   [`acceptance/p57-par-audit-emit.md`](acceptance/p57-par-audit-emit.md)、
   [`acceptance/cw-next-sec.md`](acceptance/cw-next-sec.md)、
   [`acceptance/p58-audit-retention.md`](acceptance/p58-audit-retention.md)、
-  [`acceptance/p58-par-release-status.md`](acceptance/p58-par-release-status.md)；
+  [`acceptance/p58-par-release-status.md`](acceptance/p58-par-release-status.md)、
+  [`acceptance/p59-admin-control-plane.md`](acceptance/p59-admin-control-plane.md)；
   逐项签字见 [`RELEASE-CHECKLIST.md`](../RELEASE-CHECKLIST.md)。
 
 本文是面向升级与值班的发布说明。命令、配置和 API 的完整定义仍以
@@ -68,10 +70,10 @@
 | 告警闭环 | 三级到期/续期/可用性告警；新增 **ack / silence / recovery** 生命周期，状态落在 SQLite，重启与升级不丢值班状态 |
 | 运维看板 | `serve` 按刷新周期从 SQLite 构建并原子发布静态看板；`warden-server dashboard` 与 admin publish 可立即重建；页面 summary 与 `/metrics` 共用同一 `dashboard.Evaluate`，可直接对账 |
 | 安全加固 | agent 的 `days_left` 只作提示，冷却与严重度一律按服务端证书行计算；证书行不可读或失败终态写库失败时，`renewal.failed` 仍写指标、trace 与告警 |
-| 灾备与审计 | 备份损坏演练覆盖截断、位翻转与解压超限归档，完好备份仍可恢复；同一演练可用 `make backup-corruption-drill-cron` 或安装后的 cron 包装脚本定期运行；管理审计支持 `audit export --out FILE` 导出 JSON Lines 归档（0600、原子替换、SHA-256 回执）与 `audit prune --older-than` 干跑保留清理（仅 `--apply` 删除）；OpenAPI 端点做运行时契约抽查与全量快照防漂移 |
+| 灾备与审计 | 备份损坏演练覆盖截断、位翻转与解压超限归档，完好备份仍可恢复；同一演练可用 `make backup-corruption-drill-cron` 或安装后的 cron 包装脚本定期运行；管理审计支持 `audit export --out FILE` 导出 JSON Lines 归档（0600、原子替换、SHA-256 回执）与 `audit prune --older-than` 干跑保留清理（仅 `--apply` 删除）；管理面控制平面支持通过 admin socket 持久化 DNS provider/域名、在线备份与数据校验，provider 凭据以 AES-GCM 入库；OpenAPI 端点做运行时契约抽查与全量快照防漂移 |
 | 发布门禁 | `make ga-acceptance` 串联告警生命周期 e2e、OpenAPI/文档一致性、轮换演练、监控接入与部署验证；p46 另提供 `make post-merge-regression`，p47 增加 `make backup-corruption-drill-cron`，p52 增加 `make ops-regression`，p54 增加可选的月度 ops-drill timer |
 | 契约与可观测 | OpenAPI 3.1 契约与路由/响应码由测试锁定，完整文档另由 `TestOpenAPIContractSnapshot` 快照锁定；Prometheus 指标、规则与 Alertmanager 路由可直接启动；p48-next 把 agent 生命周期真正接入 `/metrics`：`certwarden_agents_total{status}` 与 `certwarden_agent_last_seen_seconds{agent}` 由 `serve` 按看板刷新周期从 SQLite 投影，已吊销 agent 不进入失联序列；p49 把这些 family 收进 `internal/telemetry/catalog.go`，并提供 `TELEMETRY.md` / `DASHBOARD.md` 与 agent 生命周期基准；p50 把 `Wired` 标记与生产调用点、看板发布结果值域变成可执行契约；p55 接通 readiness、告警生命周期与续期耗时/超时指标；p56 接通最后的 distribution/DNS-01 预留 family，catalog 不再有预留指标；tracekit 事件作为第三条告警通道 |
-| 运维入口 | `check` 只读巡检、`audit` 管理审计（含 `audit export` 归档导出与 `audit prune` 保留清理）、`alerts` 生命周期命令、容量/轮换/告警风暴基准与 RUNBOOK 演练 |
+| 运维入口 | `check` 只读巡检、`audit` 管理审计（含 `audit export` 归档导出与 `audit prune` 保留清理）、`admin` 控制平面（providers/domains/backup/verify）、`alerts` 生命周期命令、容量/轮换/告警风暴基准与 RUNBOOK 演练 |
 
 ## 2. 升级须知
 
@@ -96,6 +98,7 @@
    warden-server dashboard --out /tmp/certwarden-dashboard --json
    warden-server audit export --out /tmp/certwarden-audit.jsonl --json
    warden-server audit prune --older-than 90d --json
+   warden-server admin ... # providers/domains/backup/verify 通过 admin socket
    ```
 
    并按 §6 跑一遍发布门禁。
@@ -275,6 +278,7 @@ warden-server alerts unsilence --id sil_...
 | p56 | 分发 API 与 DNS-01 的最后三个预留指标接线；三平台共享逻辑可测，`fallback_url` 仅用于 GET/HEAD |
 | p57 | RFC 2136 DNS-01 provider（TSIG 动态更新）落地；管理员审计四类动作补齐专项发射测试 |
 | p58 | 管理审计 `audit export` JSONL 归档与 `audit prune` 干跑保留清理（仅 `--apply` 删除，校验非法截止时间）；发布/运维文档状态对账：移除 dashboard/遥测“待接线”残留，发布说明与 CHANGELOG 补齐 p52–p57 |
+| p59 | 管理面控制平面四个预留端点落地：DNS provider/域名持久化（AES-GCM）、在线备份与数据校验，`backup_dir` 默认 `<data_dir>/backups`；新增 provider/domain/backup/verify 审计动作与 OpenAPI/契约 |
 
 逐条变更与文档链接见 [`CHANGELOG.md`](../CHANGELOG.md) 的 `[Unreleased]` 段。
 
@@ -295,6 +299,7 @@ warden-server alerts unsilence --id sil_...
 - **审计归档**：`audit export` 输出未加密、未签名的 JSON Lines 明文，需按敏感备份保护并
   核对 SHA-256 回执；`audit prune` 默认干跑、不会自动执行，必须由运维先导出再显式
   `--apply`，且清理不会删除或轮转已导出的归档文件。
+- **管理面控制平面**：四个端点仅通过本地 admin Unix socket 访问，不暴露公网 listener；`backup` 不做异地加密/轮转，`verify` 只报告不修复；provider 凭据按 name/kind 绑定 AES-GCM，master key 不匹配时启动失败。
 - **定时演练**：生命周期与备份损坏演练默认只使用本地 CA 和隔离目录；cron 包装脚本要求
   已安装 `warden-server`、`flock`、`timeout`，并需要 cron/systemd 调度器实际运行。它证明
   坏归档会被拒绝，不替代真实 staging 备份恢复或公网 ACME/DNS 验收。
@@ -320,9 +325,11 @@ GA 候选的通过记录、门禁输出与已知限制见
 安全、合并后回归与契约快照记录见
 [`acceptance/p46-post-merge-regression.md`](acceptance/p46-post-merge-regression.md)、
 [`acceptance/p47-contract-snapshot.md`](acceptance/p47-contract-snapshot.md)
-及其引用的 p40–p45 报告；p48–p58 的遥测、容量、跨平台、RFC 2136 DNS-01、审计归档保留与
-发布文档对账记录见 [`acceptance/p58-audit-retention.md`](acceptance/p58-audit-retention.md) 与
-[`acceptance/p58-par-release-status.md`](acceptance/p58-par-release-status.md)
+及其引用的 p40–p45 报告；p48–p59 的遥测、容量、跨平台、RFC 2136 DNS-01、审计归档保留、
+发布文档对账与管理面控制平面记录见
+[`acceptance/p58-audit-retention.md`](acceptance/p58-audit-retention.md)、
+[`acceptance/p58-par-release-status.md`](acceptance/p58-par-release-status.md) 与
+[`acceptance/p59-admin-control-plane.md`](acceptance/p59-admin-control-plane.md)
 及其引用的各迭代验收报告。发布包的校验方式：
 
 ```bash
