@@ -16,6 +16,7 @@ import (
 	"github.com/go-acme/lego/v4/challenge/http01"
 	"github.com/go-acme/lego/v4/lego"
 	"github.com/go-acme/lego/v4/registration"
+	"github.com/medivhc/certwarden/internal/dns"
 	"github.com/medivhc/certwarden/internal/model"
 	"github.com/medivhc/certwarden/internal/tracing"
 	"github.com/medivhc/certwarden/pkg/protocol"
@@ -537,6 +538,24 @@ func (l *LegoIssuer) revokeAccount(ctx context.Context, cert *model.Certificate)
 	return l.defaultAccount(ctx)
 }
 
+// newDNS01Adapter builds the lego DNS-01 adapter and attaches the DNS metrics
+// hook when the configured ACME metrics implement dnsPresentMetrics (as
+// *telemetry.Metrics does). Custom ACME-only hooks remain valid.
+func (l *LegoIssuer) newDNS01Adapter(ctx context.Context, providerName string, provider dns.DNSProvider) *legoDNSProvider {
+	var metrics dnsPresentMetrics
+	if m, ok := l.cfg.Metrics.(dnsPresentMetrics); ok {
+		metrics = m
+	}
+	return &legoDNSProvider{
+		ctx:          ctx,
+		provider:     provider,
+		providerName: providerName,
+		metrics:      metrics,
+		timeout:      l.cfg.DNSPropagationTimeout,
+		interval:     l.cfg.DNSPropagationInterval,
+	}
+}
+
 func (l *LegoIssuer) configureChallenge(ctx context.Context, client *lego.Client, challengeType protocol.ChallengeType, providerName string) error {
 	switch challengeType {
 	case protocol.ChallengeDNS01:
@@ -550,12 +569,7 @@ func (l *LegoIssuer) configureChallenge(ctx context.Context, client *lego.Client
 		if provider == nil {
 			return fmt.Errorf("%w: %q", ErrNoDNSProvider, providerName)
 		}
-		adapter := &legoDNSProvider{
-			ctx:      ctx,
-			provider: provider,
-			timeout:  l.cfg.DNSPropagationTimeout,
-			interval: l.cfg.DNSPropagationInterval,
-		}
+		adapter := l.newDNS01Adapter(ctx, providerName, provider)
 		opts := []dns01.ChallengeOption{dns01.AddDNSTimeout(l.cfg.DNSPropagationTimeout)}
 		if l.cfg.SkipDNSPropagationCheck {
 			// PropagationWait(0, true) replaces lego's DNS pre-check with an

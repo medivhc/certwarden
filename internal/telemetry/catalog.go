@@ -93,19 +93,19 @@ var metricCatalog = []MetricDoc{
 		Name: "certwarden_distribution_requests_total", Type: "counter",
 		Help:     "Agent distribution API requests by response code.",
 		Labels:   []string{"code"},
-		Producer: "distribution API", Cadence: "per request", Wired: false,
+		Producer: "distribution API", Cadence: "per request", Wired: true,
 	},
 	{
 		Name: "certwarden_dns_present_seconds", Type: "gauge",
 		Help:     "Last DNS-01 present operation duration in seconds.",
 		Labels:   []string{"provider", "result"},
-		Producer: "DNS-01 solver", Cadence: "per challenge", Wired: false,
+		Producer: "DNS-01 solver", Cadence: "per challenge", Wired: true,
 	},
 	{
 		Name: "certwarden_dns_present_total", Type: "counter",
 		Help:     "DNS-01 present operations by provider and result.",
 		Labels:   []string{"provider", "result"},
-		Producer: "DNS-01 solver", Cadence: "per challenge", Wired: false,
+		Producer: "DNS-01 solver", Cadence: "per challenge", Wired: true,
 	},
 	{
 		Name: "certwarden_health_checks_total", Type: "counter",

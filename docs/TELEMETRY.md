@@ -35,8 +35,9 @@
 
 ## 2. 指标清单
 
-“接线”一列表示当前生产 `serve` 路径是否实际产生样本。预留指标可以安全地出现在规则和
-看板查询里，但在对应子系统接线前不会触发告警。
+“接线”一列表示当前生产 `serve` 路径是否实际产生样本。p56 起 catalog 中的全部 family
+均已接线，不再有预留指标；若将来新增预留 family，它可以安全地出现在规则和看板查询里，
+但在对应子系统接线前不会触发告警。
 
 | 指标 | 类型 | 标签 | 生产者 | 更新时机 | 接线 |
 | --- | --- | --- | --- | --- | --- |
@@ -51,9 +52,9 @@
 | `certwarden_dashboard_certificates_total` | gauge | `state` | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
 | `certwarden_dashboard_drift_total` | gauge | — | serve inventory | `dashboard.refresh_interval` | ✅ 生产 |
 | `certwarden_dashboard_publish_total` | counter | `result` | dashboard publisher | 每次发布 | ✅ 生产 |
-| `certwarden_distribution_requests_total` | counter | `code` | distribution API | 每次请求 | ⏳ 预留 |
-| `certwarden_dns_present_seconds` | gauge | `provider`、`result` | DNS-01 solver | 每次 challenge | ⏳ 预留 |
-| `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 solver | 每次 challenge | ⏳ 预留 |
+| `certwarden_distribution_requests_total` | counter | `code` | distribution API | 每次 agent API 请求 | ✅ 生产 |
+| `certwarden_dns_present_seconds` | gauge | `provider`、`result` | DNS-01 solver | 每次 challenge | ✅ 生产 |
+| `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 solver | 每次 challenge | ✅ 生产 |
 | `certwarden_health_checks_total` | counter | `status` | readiness endpoint | 每次探针 | ✅ 生产 |
 | `certwarden_http_request_duration_seconds` | gauge | `code`、`method` | HTTP middleware | 每次请求 | ✅ 生产 |
 | `certwarden_http_requests_total` | counter | `code`、`method` | HTTP middleware | 每次请求 | ✅ 生产 |
@@ -74,6 +75,8 @@
 | `certwarden_dashboard_certificates_total` | `ok`、`warning`、`critical`、`expired`、`revoked` |
 | `certwarden_dashboard_publish_total` | `ok`、`error` |
 | `certwarden_acme_attempts_total` | `success`、`retryable_error`、`permanent_error`、`circuit_open` |
+| `certwarden_distribution_requests_total` | 三位 HTTP `code`（仅 `/v1/agent/` 分发路由） |
+| `certwarden_dns_present_total` / `_seconds` | `result`：`success`、`error`；`provider` 为配置的 DNS provider 名称 |
 | `certwarden_http_requests_total` / `_duration_seconds` | HTTP `method` 与三位 `code` |
 
 标签集合是契约的一部分；新增或重命名标签必须同步 catalog、告警规则和本页。
@@ -243,21 +246,24 @@ P49 在 12th Gen Intel i7-12700、共享 Linux 主机上的中位数（`-count=3
   缩短 scrape timeout；容量复测方法见 [`benchmarks.md`](benchmarks.md)。
 - 基准是内存 CPU 工作，绝对值受共享主机影响，但相对趋势与 allocs/op 可复用。
 
-## 7. 预留指标与接线检查单
+## 7. 接线状态与检查单
 
-以下 family 已在 catalog、规则契约和文档中定义，但当前生产路径尚未写入样本：
+p56 起 catalog 中不再有预留 family，最后三个占位指标已接入真实生产路径：
 
-- `certwarden_distribution_requests_total`
-- `certwarden_dns_present_total`
-- `certwarden_dns_present_seconds`
-
-在接线前，依赖这些指标的告警可能永远不触发；值班排障应以 HTTP 状态码、服务日志和现有
-`certwarden_http_*` 指标为准。
+- `certwarden_distribution_requests_total`：`AgentAPI` 的 `/v1/agent/` 路由经
+  `Metrics.DistributionMiddleware` 记录最终响应 `code`（含认证失败的 401/503 与
+  handler 的 5xx）；`/healthz`、`/readyz`、`/metrics` 不进入该 family。
+  `CertwardenDistributionErrors` 因此可以真正触发。
+- `certwarden_dns_present_total` / `certwarden_dns_present_seconds`：DNS-01
+  `legoDNSProvider.Present` 在 `provider.Present` 返回后按配置的 `provider` 名称记录
+  `result="success|error"` 与耗时；`*telemetry.Metrics` 通过可选接口
+  `dnsPresentMetrics` 注入，ACME-only 的测试 hook 无需实现 DNS 方法。
+  `CertwardenDNSFailures` 因此可以真正触发。
 
 catalog 的 `Wired` 标记由 `deploy/tests/p50_telemetry_impl_contract_test.go` 校验：每个
-标记为已接线的 family 必须在 `internal/` 或 `cmd/` 的非测试代码里存在对应调用点，预留
-family 则不得存在。这不能证明调用频率，但能防止“文档/规则已上线、生产从未写入”的漂移。
-接线时必须同时：
+标记为已接线的 family 必须在 `internal/` 或 `cmd/` 的非测试代码里存在对应调用点；若
+将来新增预留 family（`Wired=false`），则不得出现生产调用点。这不能证明调用频率，但能
+防止“文档/规则已上线、生产从未写入”的漂移。接线时必须同时：
 
 1. 在真实生产路径调用对应 `Observe*` 方法，而不是只在测试或 CLI 中调用；
 2. 保留 catalog 中的名称、类型、HELP 与标签；

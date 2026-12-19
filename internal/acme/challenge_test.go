@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-acme/lego/v4/challenge/dns01"
 	"github.com/medivhc/certwarden/pkg/protocol"
@@ -66,6 +67,87 @@ func TestLegoDNSProviderPresentError(t *testing.T) {
 	provider := &legoDNSProvider{ctx: context.Background(), provider: &fakeDNSProvider{presentErr: sentinel}}
 	if err := provider.Present("example.com", "t", "k"); !errors.Is(err, sentinel) {
 		t.Fatalf("error = %v, want wrapped sentinel", err)
+	}
+}
+
+type fakeDNSMetrics struct {
+	providers []string
+	results   []string
+	durations []time.Duration
+}
+
+func (f *fakeDNSMetrics) ObserveDNS(provider, result string, duration time.Duration) {
+	f.providers = append(f.providers, provider)
+	f.results = append(f.results, result)
+	f.durations = append(f.durations, duration)
+}
+
+func (f *fakeDNSMetrics) ObserveACMEAttempt(ca, result string) {}
+func (f *fakeDNSMetrics) ObserveACMFallback(from, to string)   {}
+
+func TestLegoDNSProviderPresentRecordsMetrics(t *testing.T) {
+	t.Setenv("LEGO_DISABLE_CNAME_SUPPORT", "true")
+	metrics := &fakeDNSMetrics{}
+	sentinel := errors.New("boom")
+
+	ok := &legoDNSProvider{
+		ctx:          context.Background(),
+		provider:     &fakeDNSProvider{},
+		providerName: "cloudflare",
+		metrics:      metrics,
+	}
+	if err := ok.Present("example.com", "t", "k"); err != nil {
+		t.Fatalf("Present: %v", err)
+	}
+
+	failing := &legoDNSProvider{
+		ctx:          context.Background(),
+		provider:     &fakeDNSProvider{presentErr: sentinel},
+		providerName: "route53",
+		metrics:      metrics,
+	}
+	if err := failing.Present("example.com", "t", "k"); !errors.Is(err, sentinel) {
+		t.Fatalf("Present error = %v, want wrapped sentinel", err)
+	}
+
+	if len(metrics.results) != 2 {
+		t.Fatalf("observed %d samples, want 2", len(metrics.results))
+	}
+	if metrics.providers[0] != "cloudflare" || metrics.results[0] != "success" {
+		t.Fatalf("success sample = %s/%s", metrics.providers[0], metrics.results[0])
+	}
+	if metrics.providers[1] != "route53" || metrics.results[1] != "error" {
+		t.Fatalf("error sample = %s/%s", metrics.providers[1], metrics.results[1])
+	}
+	for i, d := range metrics.durations {
+		if d < 0 {
+			t.Fatalf("sample %d duration = %v, want non-negative", i, d)
+		}
+	}
+}
+
+func TestNewDNS01AdapterAttachesMetricsHook(t *testing.T) {
+	metrics := &fakeDNSMetrics{}
+	issuer := &LegoIssuer{cfg: Config{
+		Metrics:                metrics,
+		DNSPropagationTimeout:  45 * time.Second,
+		DNSPropagationInterval: 3 * time.Second,
+	}}
+	adapter := issuer.newDNS01Adapter(context.Background(), "cloudflare", &fakeDNSProvider{})
+	if adapter.metrics != metrics {
+		t.Fatal("adapter did not attach DNS metrics hook")
+	}
+	if adapter.providerName != "cloudflare" {
+		t.Fatalf("providerName = %q, want cloudflare", adapter.providerName)
+	}
+	if adapter.timeout != 45*time.Second || adapter.interval != 3*time.Second {
+		t.Fatalf("timeout/interval = %v/%v", adapter.timeout, adapter.interval)
+	}
+
+	// An ACME-only metrics implementation must not break adapter construction.
+	acmeOnly := &LegoIssuer{cfg: Config{Metrics: &fakeACMEmetrics{}}}
+	if got := acmeOnly.newDNS01Adapter(context.Background(), "cloudflare", &fakeDNSProvider{}); got.metrics != nil {
+		t.Fatal("ACME-only metrics unexpectedly attached as DNS metrics")
 	}
 }
 

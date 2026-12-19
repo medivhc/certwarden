@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/medivhc/certwarden/internal/health"
 	"github.com/medivhc/certwarden/internal/telemetry"
@@ -90,6 +91,22 @@ func (a *AgentAPI) wrapAgentAuth(routes []route) []route {
 	for _, rt := range routes {
 		if rt.agentAuth {
 			rt.handler = a.authenticate(rt.handler)
+		}
+		wrapped = append(wrapped, rt)
+	}
+	return wrapped
+}
+
+// wrapDistributionMetrics records the response code of every /v1/agent/ route
+// in certwarden_distribution_requests_total. Health, readiness, and /metrics
+// are operational endpoints rather than distribution traffic, so they stay
+// outside this family. Apply it after wrapAgentAuth so rejected tokens are
+// counted too.
+func (a *AgentAPI) wrapDistributionMetrics(routes []route) []route {
+	wrapped := make([]route, 0, len(routes))
+	for _, rt := range routes {
+		if strings.HasPrefix(rt.pattern, "/v1/agent/") {
+			rt.handler = a.Metrics.DistributionMiddleware(rt.handler)
 		}
 		wrapped = append(wrapped, rt)
 	}

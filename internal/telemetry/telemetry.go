@@ -354,6 +354,21 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// DistributionMiddleware records the response code of agent distribution API
+// requests. It complements Middleware, which aggregates all HTTP traffic; the
+// narrower family backs CertwardenDistributionErrors. It is safe on a nil
+// registry.
+func (m *Metrics) DistributionMiddleware(next http.Handler) http.Handler {
+	if next == nil {
+		next = http.NotFoundHandler()
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		m.ObserveDistributionRequest(strconv.Itoa(rec.status))
+	})
+}
+
 // Handler exposes the metrics endpoint in Prometheus text format.
 func (m *Metrics) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
