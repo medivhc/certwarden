@@ -463,6 +463,10 @@ provider 配置使用 `MasterKey.EncryptConfig` 以 `provider name` + `kind` 作
 输出到 `<data_dir>/backups`；`verify` 复用 `recovery.Verify`，即使 `ok=false` 也返回 200
 报告，便于调用方读取逐证书错误/警告。
 
+所有携带 JSON 请求体的端点要求 `Content-Type: application/json`（允许 `charset` 等参数）；
+缺失或非 JSON 媒体类型在解码前返回 400 `bad_request: Content-Type must be application/json`，
+且不会写入数据或消耗一次性 token。无请求体的可选空体 POST 仍保持可用。
+
 #### 4.3.3 错误模型
 
 ```json

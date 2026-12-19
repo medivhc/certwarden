@@ -42,7 +42,9 @@ func TestDistributionRoutesFeedDistributionMetrics(t *testing.T) {
 	// The open enrollment route is also part of the distribution surface; with
 	// no enrollment service it returns 503 as well.
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/agent/enroll", strings.NewReader("{}")))
+	req := httptest.NewRequest(http.MethodPost, "/v1/agent/enroll", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("enroll status = %d, want 503", rec.Code)
 	}

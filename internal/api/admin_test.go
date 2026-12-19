@@ -69,6 +69,7 @@ func TestAdminCreateOrder(t *testing.T) {
 	body := `{"names":["example.com"],"challenge":"http-01","trigger":"agent","idempotency_key":"idem"}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
@@ -93,6 +94,7 @@ func TestAdminCreateOrderRejectsBadChallenge(t *testing.T) {
 	a.Orders = &fakeOrderManager{}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(`{"names":["example.com"],"challenge":"tls-alpn-01"}`))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d", rec.Code)
@@ -106,6 +108,7 @@ func TestAdminCreateOrderDefaultsAndNormalizesEnums(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(`{"names":["example.com"]}`))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("defaults: status = %d body=%s", rec.Code, rec.Body.String())
@@ -117,6 +120,7 @@ func TestAdminCreateOrderDefaultsAndNormalizesEnums(t *testing.T) {
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/v1/admin/orders",
 		strings.NewReader(`{"names":["example.com"],"challenge":" HTTP-01 ","trigger":"ARI"}`))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("normalize: status = %d body=%s", rec.Code, rec.Body.String())
@@ -128,6 +132,7 @@ func TestAdminCreateOrderDefaultsAndNormalizesEnums(t *testing.T) {
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/v1/admin/orders",
 		strings.NewReader(`{"names":["example.com"],"trigger":"cron"}`))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad trigger: status = %d, want 400", rec.Code)
@@ -150,6 +155,7 @@ func TestAdminACMEUnavailableExplainsConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
 			a.Routes().ServeHTTP(rec, req)
 			if rec.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())

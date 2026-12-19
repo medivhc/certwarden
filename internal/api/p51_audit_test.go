@@ -18,6 +18,7 @@ func TestAdminCreateOrderRejectsOversizedBody(t *testing.T) {
 	body := `{"names":["example.com"],"account_id":"` + strings.Repeat("a", maxJSONBody) + `"}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
@@ -37,6 +38,7 @@ func TestAdminCreateOrderRejectsTrailingJSON(t *testing.T) {
 	body := `{"names":["example.com"]}{"names":["evil.example"]}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
@@ -52,6 +54,7 @@ func TestAdminCreateOrderDoesNotLeakInternalErrors(t *testing.T) {
 	a.Orders = manager
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(`{"names":["example.com"]}`))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
@@ -69,6 +72,7 @@ func TestAdminCreateOrderKeepsValidationErrorsClientFacing(t *testing.T) {
 	a.Orders = manager
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(`{"names":["example.com"]}`))
+	req.Header.Set("Content-Type", "application/json")
 	a.Routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
@@ -93,6 +97,7 @@ func TestAdminCreateOrderRejectsOverlongFields(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/v1/admin/orders", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
 			a.Routes().ServeHTTP(rec, req)
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())

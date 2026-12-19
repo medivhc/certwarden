@@ -369,6 +369,7 @@ func TestAdminVerifyReportsAndAudits(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/verify", bytes.NewBufferString(`{"allow_missing_master_key":false}`))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Admin-Actor", "alice")
 	req.Header.Set("X-Request-ID", "req-verify")
 	a.Routes().ServeHTTP(rec, req)
