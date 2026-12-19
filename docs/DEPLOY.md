@@ -1030,6 +1030,9 @@ catalog 中全部指标 family 均已接线（订单/ACME/DNS 样本依赖 `acme
 - 归档为未加密、未签名的明文，需与备份同等级保护，并在清理/交接前保存 SHA-256 回执；
   建议先 `audit export` 留存归档，再执行 `prune --apply`。
 - 日志中不得出现私钥、token、DNS 凭据；发现后立即轮换。
+- 隔离演练：`make audit-drill` 在临时 SQLite 数据目录中用真实 `warden-server audit` 复跑
+  过滤/时间边界、JSONL 归档导出（`0600`/原子替换/`sha256` 回执）、`prune` 干跑与 `--apply`
+  清理以及护栏拒绝；报告写入 `dist/audit-drill-<UTC>/audit-drill.{json,md}`，不读取生产库。
 
 ### 6.5 一键升级与回滚
 

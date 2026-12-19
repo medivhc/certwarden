@@ -44,6 +44,7 @@ make alert-selftest       # 三级告警矩阵、payload 与指标契约
 make alert-threshold-drill # 到期/续期/服务阈值边界、规则推导与文档对账
 make alert-escalation-drill # 告警升级 CLI 演练：ack/静默/转义 key resolve/护栏 + 报告
 make dashboard-drill      # 看板发布 CLI 演练：状态/漂移/阈值/原子发布/护栏 + 报告
+make audit-drill          # 审计归档/保留演练：过滤/边界/导出/干跑/清理/护栏 + 报告
 make alert-lifecycle-e2e  # 告警 ack/静默/恢复/重复 + 真实 SQLite 与 HTTP webhook
 make docs-consistency     # OpenAPI 与 CLI/发布清单/告警文档一致性
 make p8-acceptance  # P8 验收：版本/演练/告警/发布包/staging 安装
@@ -152,6 +153,9 @@ warden-server check --data-dir /var/lib/certwarden
 # 管理审计归档导出与保留清理（先导出留存；prune 默认干跑，加 --apply 才删除）
 warden-server audit export --out /var/backups/certwarden/audit.jsonl --json
 warden-server audit prune --older-than 90d --json
+
+# 隔离审计归档/保留演练（过滤、边界、原子导出、干跑/清理、护栏 + 报告）
+make audit-drill
 
 # 全链路演练（不碰生产数据）
 warden-server drill

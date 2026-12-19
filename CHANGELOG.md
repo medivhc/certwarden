@@ -35,6 +35,18 @@
 
 ### Added
 
+- 审计归档/保留 CLI 演练与基准刷新（p66-par-ops）：新增可执行 `deploy/tests/audit-drill.sh` 与
+  `make audit-drill`，在隔离 SQLite 数据目录中预置跨 90 天保留边界的审计记录，使用真实
+  `warden-server audit` 验证默认 24h、`7d`/`all`、动作/actor/target 过滤、`--since` 包含与
+  `--until` 排除边界、`--limit`、长 `detail_json` 文本截断，`audit export --out` 的 JSON Lines
+  正序、`0600`/目录 `0700`、原子替换、过滤导出与 `bytes`/`sha256` 回执，`audit prune` 默认干跑
+  不改库、`--apply` 仅删除早于截止时间的记录且幂等，以及非法窗口/limit/导出参数/保留值/缺失
+  数据库护栏，输出 JSON/Markdown 报告；新增 `TestP66AuditDrillContract` /
+  `TestP66AuditDrillRuns`；同步 `docs/CLI.md`、`docs/DEPLOY.md`、`docs/RUNBOOK.md`、
+  `docs/RELEASE.md`、`README.md`、`deploy/README.md` 与 `RELEASE-CHECKLIST.md`；补记
+  `docs/acceptance/p65-next.md` 的 CHANGELOG 与发布清单索引；刷新 2026-12-19 基于 `daadceb`
+  的基准数据到 `docs/benchmarks.md`。验收记录见
+  [`docs/acceptance/p66-par-ops.md`](docs/acceptance/p66-par-ops.md)。
 - 看板发布 CLI 演练与基准刷新（p65-par-ops）：新增可执行 `deploy/tests/dashboard-drill.sh` 与
   `make dashboard-drill`，在隔离 SQLite 数据目录中预置五种派生状态、多 SAN、续期记录、agent
   与漂移报告，使用真实 `warden-server dashboard --json`/`--out` 验证 summary、状态优先级、
@@ -45,6 +57,15 @@
   `deploy/README.md` 与 `RELEASE-CHECKLIST.md`；补记 `docs/acceptance/p64-next.md` 的发布
   清单索引；刷新 2026-12-19 基于 `ede1552` 的基准数据到 `docs/benchmarks.md`。验收记录见
   [`docs/acceptance/p65-par-ops.md`](docs/acceptance/p65-par-ops.md)。
+- API 兜底错误与请求体上限契约闭环（p65-next）：关闭 `docs/contract-audit.md` §6 R1 与 R3。
+  新增 `jsonErrorMux` 包装路由器，未匹配的 405 返回 JSON `method_not_allowed`（保留 `Allow`），
+  其余兜底返回 JSON `not_found`，不再输出纯文本；`decodeJSON` 在读取前按 `Content-Length`
+  提前拒绝超过 1 MiB 的请求体，未知长度仍走有界读取；OpenAPI 12 个带 `requestBody` 操作声明
+  `x-max-body-bytes: 1048576`，补齐 `method_not_allowed` 错误码枚举与设计/契约审计口径；
+  新增 `TestRouterFallbackErrorsUseErrorEnvelope`、`TestDecodeJSONEnforcesBodySizeLimit`、
+  `TestOpenAPIBodyLimitContract` 与 `TestP65NextContract`；恢复 `p65-par-ops` 合并时丢失的
+  `docs/acceptance/p65-next.md` 索引。验收记录见
+  [`docs/acceptance/p65-next.md`](docs/acceptance/p65-next.md)。
 - JSON 请求 Content-Type 契约强制（p64-next）：关闭 `docs/contract-audit.md` R4。`decodeJSON`
   在读取/解码前通过 `mime.ParseMediaType` 要求 `Content-Type` 媒体类型为 `application/json`
   （接受 `charset` 参数与大小写差异）；缺失、`text/plain`、表单类型或畸形头返回 400

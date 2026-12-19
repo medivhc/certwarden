@@ -123,6 +123,7 @@ make alert-selftest
 make alert-threshold-drill
 make alert-escalation-drill
 make dashboard-drill
+make audit-drill
 make release-preflight
 make rollback-drill
 make alert-lifecycle-e2e
@@ -156,6 +157,12 @@ make clean-install-smoke
       `--json` 快照（五种状态、优先级、排序、`days_left`、续期、漂移去重）与 `dashboard --out`
       的 4 文件原子发布、`status.json` 对账、`336h/72h` 阈值重分类及护栏拒绝；报告写入
       `dist/dashboard-drill-<UTC>/dashboard-drill.json`。
+- [ ] `make audit-drill` 通过：隔离数据目录中真实 `warden-server audit` 的默认/相对/全量
+      过滤与动作/actor/target 过滤、`--since` 包含/`--until` 排除边界、`--limit`、长详情
+      截断，`audit export --out` JSONL 正序、`0600`/目录 `0700`、原子替换与 `bytes`/`sha256`
+      回执，`audit prune` 干跑不改库、`--apply` 仅删除早于截止时间记录且幂等，以及非法
+      since/limit/窗口/导出参数/保留值/缺失库护栏；报告写入
+      `dist/audit-drill-<UTC>/audit-drill.json`。
 - [ ] `make release-preflight` 通过：版本/CHANGELOG/OpenAPI/release notes、全部
       `docs/acceptance/*.md` 在 CHANGELOG 与清单中的索引、必需发布资产、`pre-release-check`
       元数据、阈值演练与 `docs-consistency`；报告写入
@@ -392,9 +399,15 @@ restore: ______________________________
       基准刷新已记录，并与本清单一致。
 - [ ] `docs/acceptance/p64-next.md`：JSON 请求 Content-Type 契约（非 JSON 头返回 400
       `bad_request`、空体可选 POST 兼容与 R4 关闭）已记录，并与本清单、CHANGELOG 一致。
+- [ ] `docs/acceptance/p65-next.md`：JSON 404/405 兜底（`method_not_allowed`/`not_found`）、
+      1 MiB `x-max-body-bytes` 契约、`decodeJSON` 提前拒绝与 R1/R3 关闭已记录，并与本清单、
+      CHANGELOG 一致。
 - [ ] `docs/acceptance/p65-par-ops.md`：`make dashboard-drill` 看板发布 CLI 演练
       （五种状态/漂移、原子发布与 `status.json` 对账、阈值重分类、护栏）、DASHBOARD/RUNBOOK
       接线与基准刷新已记录，并与本清单一致。
+- [ ] `docs/acceptance/p66-par-ops.md`：`make audit-drill` 审计归档/保留 CLI 演练
+      （过滤/边界、JSONL 导出校验和与原子替换、prune 干跑/`--apply`、护栏）、CLI/DEPLOY/
+      RUNBOOK/RELEASE 接线与基准刷新已记录，并与本清单一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
