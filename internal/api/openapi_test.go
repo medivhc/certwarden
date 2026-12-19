@@ -68,12 +68,13 @@ func (s openAPISchema) resolve(doc *openAPIDoc) (openAPISchema, bool) {
 }
 
 type openAPIOperation struct {
-	OperationID string                     `yaml:"operationId"`
-	Summary     string                     `yaml:"summary"`
-	Security    []map[string][]string      `yaml:"security"`
-	Parameters  []openAPIParameter         `yaml:"parameters"`
-	RequestBody *openAPIRequestBody        `yaml:"requestBody"`
-	Responses   map[string]openAPIResponse `yaml:"responses"`
+	OperationID  string                     `yaml:"operationId"`
+	Summary      string                     `yaml:"summary"`
+	Security     []map[string][]string      `yaml:"security"`
+	Parameters   []openAPIParameter         `yaml:"parameters"`
+	RequestBody  *openAPIRequestBody        `yaml:"requestBody"`
+	MaxBodyBytes *int64                     `yaml:"x-max-body-bytes"`
+	Responses    map[string]openAPIResponse `yaml:"responses"`
 }
 
 type openAPIRequestBody struct {

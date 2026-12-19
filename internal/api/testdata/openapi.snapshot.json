@@ -1,6 +1,6 @@
 {
   "comment": "Generated from docs/openapi.yaml by TestOpenAPIContractSnapshot -update. Do not edit by hand.",
-  "sha256": "3fd1de458e68cb3827e73699cb192941cfc227adbd02f4116b533f9947be02bb",
+  "sha256": "2ad9d8aaf180ed9953d477d3bd6762f39b2c4079a92b11e3d362c30af2513be3",
   "document": {
     "components": {
       "parameters": {
@@ -127,6 +127,7 @@
                 "domain_not_granted",
                 "agent_revoked",
                 "not_found",
+                "method_not_allowed",
                 "conflict",
                 "certificate_invalid",
                 "rate_limited",
@@ -1675,7 +1676,7 @@
       }
     },
     "info": {
-      "description": "Certwarden exposes two HTTP surfaces:\n\n- **Agent API** on the configured network listener. Agents enroll with a\n  one-time token, refresh access tokens, fetch authorized certificate\n  metadata/bundles, and report install/reload results.\n- **Admin API** on a local Unix socket only (`admin_socket`). It is never\n  bound to a network address. The CLI talks to the same socket.\n\nAll error responses use the `ErrorEnvelope` schema with a stable\nmachine-readable `code`. Agent-authenticated endpoints require a bearer\naccess token plus the matching `X-CW-Agent` header.\n\nThis document is checked against the handler route tables by\n`internal/api/openapi_test.go`; adding or removing a route without updating\nthe contract fails `go test ./internal/api`. `info.version` tracks the\nrelease `VERSION` file and is verified by the release bundle checks.\n",
+      "description": "Certwarden exposes two HTTP surfaces:\n\n- **Agent API** on the configured network listener. Agents enroll with a\n  one-time token, refresh access tokens, fetch authorized certificate\n  metadata/bundles, and report install/reload results.\n- **Admin API** on a local Unix socket only (`admin_socket`). It is never\n  bound to a network address. The CLI talks to the same socket.\n\nAll error responses use the `ErrorEnvelope` schema with a stable\nmachine-readable `code`, including router fallbacks for unknown paths\n(404 `not_found`) and wrong methods (405 `method_not_allowed` with `Allow`).\nAgent-authenticated endpoints require a bearer access token plus the\nmatching `X-CW-Agent` header.\n\nOperations that accept a JSON request body declare\n`x-max-body-bytes: 1048576`; bodies over 1 MiB are rejected with 400\n`bad_request` before decoding.\n\nThis document is checked against the handler route tables by\n`internal/api/openapi_test.go`; adding or removing a route without updating\nthe contract fails `go test ./internal/api`. `info.version` tracks the\nrelease `VERSION` file and is verified by the release bundle checks.\n",
       "title": "Certwarden HTTP API",
       "version": "v1.0.0"
     },
@@ -1820,7 +1821,8 @@
           "summary": "Create an agent and mint a one-time enrollment token.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/admin/agents/{id}/grants": {
@@ -1865,7 +1867,8 @@
           "summary": "Replace the domain grants for an agent.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/admin/agents/{id}/revoke": {
@@ -2130,7 +2133,8 @@
           "summary": "Revoke a certificate with the configured ACME issuer.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/admin/dashboard/publish": {
@@ -2222,7 +2226,8 @@
           "summary": "Bind a domain/zone to a configured DNS provider.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/admin/orders": {
@@ -2262,7 +2267,8 @@
           "summary": "Start an ACME order and return its initial state.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/admin/orders/{id}": {
@@ -2335,7 +2341,8 @@
           "summary": "Continue or cancel a manual DNS-01 order.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/admin/providers": {
@@ -2400,7 +2407,8 @@
           "summary": "Add or update an encrypted DNS provider configuration and refresh the live factory.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/admin/status": {
@@ -2461,7 +2469,8 @@
           "summary": "Verify a restored data directory using the configured master key.",
           "tags": [
             "admin"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/agent/certificates": {
@@ -2712,7 +2721,8 @@
           "summary": "Request an early renewal for an authorized certificate.",
           "tags": [
             "agent"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/agent/enroll": {
@@ -2756,7 +2766,8 @@
           "summary": "Exchange a one-time enrollment token for access and refresh tokens.",
           "tags": [
             "agent"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/agent/reports": {
@@ -2807,7 +2818,8 @@
           "summary": "Record an install/reload result for a certificate version.",
           "tags": [
             "agent"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       },
       "/v1/agent/token/refresh": {
@@ -2851,7 +2863,8 @@
           "summary": "Rotate the refresh token and issue a fresh access token.",
           "tags": [
             "agent"
-          ]
+          ],
+          "x-max-body-bytes": 1048576
         }
       }
     },

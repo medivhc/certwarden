@@ -206,6 +206,7 @@ func protocolErrorCodes() []string {
 		string(protocol.CodeDomainNotGranted),
 		string(protocol.CodeAgentRevoked),
 		string(protocol.CodeNotFound),
+		string(protocol.CodeMethodNotAllowed),
 		string(protocol.CodeConflict),
 		string(protocol.CodeCertificateInvalid),
 		string(protocol.CodeRateLimited),
