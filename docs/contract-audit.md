@@ -7,7 +7,8 @@
 - **结论**：**通过**。26 条路径 / 29 个操作 / 47 个 component schema 全部有逐端点与逐
   字段契约断言；发现并修复 8 项文档或实现偏差，未发现需要修改路由面的缺口。p59 将四个
   预留 501 的管理端点（providers/domains/backup/verify）升级为真实契约；p60 新增四个
-  只读管理端点（GET providers/domains/orders/{id}/certificates）并同步到本清单。残留风险见 §6。
+  只读管理端点（GET providers/domains/orders/{id}/certificates）并同步到本清单；
+  p64 在解码层强制 `Content-Type: application/json`。残留风险见 §6。
 
 ## 1. 范围与方法
 
@@ -236,8 +237,14 @@ OpenAPI 只写 `type: string`。`AgentRow.last_reload_status` 在 agent 首次�
   锁定状态码与 code。503 仍同时用于未配置子系统。
 - **R3 请求体大小未入契约**：1 MiB 上限由中间件/解码器实现，OpenAPI 无法用
   普通 object schema 表达；超限返回 400。
-- **R4 请求 Content-Type 未强制**：处理器只按 JSON 解码，不校验
-  `Content-Type: application/json`；契约声明了媒体类型，但服务端更宽松。
+- **R4（p64 已修复）请求 Content-Type 强制**：`decodeJSON` 在读取/解码请求体前用
+  `mime.ParseMediaType` 校验 `Content-Type`，要求媒体类型为 `application/json`（允许
+  `charset` 等参数，媒体类型大小写不敏感）；缺失、`text/plain`、
+  `application/x-www-form-urlencoded` 或畸形头均返回 400 `bad_request:
+  Content-Type must be application/json`，且不消费业务状态。无请求体的可选空体 POST
+  （订单继续/取消、证书吊销、verify、agent 续期请求）保持可用。`TestDecodeJSONRequiresJSONContentType`、
+  `TestJSONEndpointsRejectNonJSONContentType` 与 `TestAgentEnrollRejectsNonJSONContentType`
+  锁定通过路径、拒绝路径与 enroll token 不被失败请求消耗。
 - **R5（p63 已修复）`AgentReport` 服务端校验缺失**：schema 要求的字段现在由
   `distribution.RecordReport` 强制校验——空/空白 `fingerprint_sha256` 与非零
   `installed_at` 缺失返回 400 `bad_request`（不再默认当前时间）；`version` 必须命中

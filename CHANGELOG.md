@@ -35,6 +35,13 @@
 
 ### Added
 
+- JSON 请求 Content-Type 契约强制（p64-next）：关闭 `docs/contract-audit.md` R4。`decodeJSON`
+  在读取/解码前通过 `mime.ParseMediaType` 要求 `Content-Type` 媒体类型为 `application/json`
+  （接受 `charset` 参数与大小写差异）；缺失、`text/plain`、表单类型或畸形头返回 400
+  `bad_request: Content-Type must be application/json`，不消费业务状态，失败 enroll 不会
+  烧掉一次性 token；无请求体的可选空体 POST 保持兼容。同步 `docs/contract-audit.md` R4、
+  `docs/DESIGN.md` API 说明，并恢复发布清单中 p63-next 索引、补入 p64-next 索引。验收记录见
+  [`docs/acceptance/p64-next.md`](docs/acceptance/p64-next.md)。
 - agent 上报契约服务端校验（p63-next）：关闭 `docs/contract-audit.md` R5。`distribution.RecordReport`
   现在要求 `fingerprint_sha256` 非空、`installed_at` 非零（不再静默使用当前时间），并校验
   上报的 `version` 必须是该证书已存版本、规范化（trim + 小写）后的指纹必须与该版本指纹一致；

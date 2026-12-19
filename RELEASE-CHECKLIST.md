@@ -370,8 +370,13 @@ restore: ______________________________
       演练、Prometheus/Alertmanager 契约与 2026-12-19 基准复跑已记录，并与本清单一致。
 - [ ] `docs/acceptance/p62-par-ops.md`：`make release-preflight` 发布预检演练、验收归档/清单
       全量索引与基准刷新已记录，且 `make release-preflight` 通过。
+- [ ] `docs/acceptance/p63-next.md`：agent 上报 `AgentReport` 必填字段与已存版本指纹一致性校验、
+      拒绝路径不落库测试及契约/设计文档更新已记录，并与本清单一致。
 - [ ] `docs/acceptance/p63-par-ops.md`：`make rollback-drill` 升级/回滚演练、v1→v2 预备份、
       failed upgrade auto-rollback、`rollback --to v2` 显式回滚与基准刷新已记录，并与本清单一致。
+- [ ] `docs/acceptance/p64-next.md`：JSON 请求 `Content-Type: application/json` 强制、缺失/
+      非 JSON 拒绝与可选空体兼容、失败 enroll 不消耗 token 及契约/设计文档更新已记录，
+      并与本清单一致。
 - [ ] `docs/DEPLOY.md`、`docs/RUNBOOK.md`、`docs/MONITORING.md`：受影响的部署、巡检、告警步骤已更新。
 - [ ] `deploy/README.md` 与示例配置与当前 CLI 行为一致。
 - [ ] 本检查清单已纳入发布流程，并在 `README.md`、`docs/RELEASE.md`、`docs/CLI.md` 中被引用。
