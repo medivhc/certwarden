@@ -10,19 +10,36 @@ import (
 	"github.com/medivhc/certwarden/pkg/protocol"
 )
 
+// dnsPresentMetrics is the subset of the telemetry hook used by the DNS-01
+// adapter. *telemetry.Metrics implements it; tests can supply a fake.
+type dnsPresentMetrics interface {
+	ObserveDNS(provider, result string, duration time.Duration)
+}
+
 // legoDNSProvider adapts certwarden's DNSProvider to lego's synchronous
 // challenge.Provider. lego performs the authoritative-NS propagation check;
 // certwarden's CheckPropagation remains available for the manual order flow.
 type legoDNSProvider struct {
-	ctx      context.Context
-	provider dns.DNSProvider
-	timeout  time.Duration
-	interval time.Duration
+	ctx          context.Context
+	provider     dns.DNSProvider
+	providerName string
+	metrics      dnsPresentMetrics
+	timeout      time.Duration
+	interval     time.Duration
 }
 
 func (p *legoDNSProvider) Present(domain, token, keyAuth string) error {
+	start := time.Now()
 	info := dns01.GetChallengeInfo(domain, keyAuth)
-	if err := p.provider.Present(p.ctx, info.FQDN, info.Value); err != nil {
+	err := p.provider.Present(p.ctx, info.FQDN, info.Value)
+	if p.metrics != nil {
+		result := "success"
+		if err != nil {
+			result = "error"
+		}
+		p.metrics.ObserveDNS(p.providerName, result, time.Since(start))
+	}
+	if err != nil {
 		return fmt.Errorf("dns present %s: %w", info.FQDN, err)
 	}
 	return nil

@@ -63,19 +63,22 @@ curl -fsS http://127.0.0.1:8443/metrics | head
 | `certwarden_certificate_expiry_seconds` | gauge | `domain` | 当前证书剩余秒数 | 是（`serve` 按 `dashboard.refresh_interval` 刷新；已吊销证书不产生序列） |
 | `certwarden_renewals_total` | counter | `result` | 续期尝试次数（`succeeded` / `failed`） | 是（续期调度器） |
 | `certwarden_scheduler_tick_seconds` | gauge | — | 最近一次续期扫描耗时（秒） | 是（续期调度器） |
-| `certwarden_orders_total` | counter | `status`、`challenge` | ACME 订单状态 | 待订单 worker 接线 |
+| `certwarden_orders_total` | counter | `status`、`challenge` | ACME 订单状态 | 是（ACME 订单 worker） |
 | `certwarden_acme_attempts_total` | counter | `ca`、`result` | 每次 CA 签发尝试（含重试/熔断） | 是（ACME 签发器） |
 | `certwarden_acme_fallbacks_total` | counter | `from`、`to` | 主 CA 到备用 CA 的切换 | 是（ACME 签发器） |
-| `certwarden_distribution_requests_total` | counter | `code` | agent 分发 API 响应码 | 待分发 API 接线 |
-| `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 present 结果 | 待 DNS 接线 |
-| `certwarden_dns_present_seconds` | gauge | `provider`、`result` | 最近一次 DNS-01 耗时 | 待 DNS 接线 |
+| `certwarden_distribution_requests_total` | counter | `code` | agent 分发 API 响应码 | 是（`/v1/agent/` 路由，含认证失败） |
+| `certwarden_dns_present_total` | counter | `provider`、`result` | DNS-01 present 结果 | 是（ACME DNS-01 solver） |
+| `certwarden_dns_present_seconds` | gauge | `provider`、`result` | 最近一次 DNS-01 耗时 | 是（ACME DNS-01 solver） |
 | `certwarden_dashboard_publish_total` | counter | `result` | 看板发布结果 | 是（dashboard 发布器） |
 | `certwarden_dashboard_certificates_total` | gauge | `state` | 看板派生状态计数（`ok`/`warning`/`critical`/`expired`/`revoked`） | 是（`serve` 按 refresh_interval 刷新） |
 | `certwarden_dashboard_drift_total` | gauge | — | 至少一个 agent 版本/指纹漂移的证书数 | 是（`serve` 按 refresh_interval 刷新） |
 | `certwarden_certificates_total` | gauge | `status` | 按生命周期统计的证书数 | 是（`serve` 按 refresh_interval 统计） |
 | `certwarden_agents_total` | gauge | `status` | 按生命周期统计的 agent 数（`active` / `revoked`） | 是（`serve` 按 refresh_interval 从 SQLite 统计） |
 | `certwarden_agent_last_seen_seconds` | gauge | `agent` | agent 最后上报 Unix 时间（取最近一次 sync/report，缺失时回退到注册时间） | 是（`serve` 按 refresh_interval 刷新；已吊销/删除 agent 不产生序列） |
-| `certwarden_health_checks_total` | counter | `status` | `/readyz` 聚合结果 | 待 `serve` 接线 |
+| `certwarden_health_checks_total` | counter | `status` | `/readyz` 聚合结果 | 是（每次 readiness 探针） |
+| `certwarden_alerts_total` | gauge | `status` | 告警生命周期状态计数（`firing` / `acknowledged` / `resolved`） | 是（`serve` 按 refresh_interval 从 SQLite 投影） |
+| `certwarden_alert_silences_total` | gauge | — | 当前生效的告警 silence 数 | 是（`serve` 按 refresh_interval 从 SQLite 投影） |
+| `certwarden_renewal_duration_seconds` | gauge | `result` | 最近一次续期尝试耗时（秒，`result` 含 `timeout`） | 是（续期调度器） |
 | `certwarden_http_requests_total` | counter | `method`、`code` | HTTP 请求数 | 是（API 中间件） |
 | `certwarden_http_request_duration_seconds` | gauge | `method`、`code` | 最近一次请求耗时 | 是（API 中间件） |
 

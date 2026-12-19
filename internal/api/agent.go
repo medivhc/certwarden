@@ -109,7 +109,9 @@ func (a *AgentAPI) Routes() http.Handler {
 	local.Health = checker
 	local.Metrics = metrics
 
-	var handler http.Handler = newMux(local.wrapAgentAuth(local.agentRouteTable()))
+	table := local.wrapAgentAuth(local.agentRouteTable())
+	table = local.wrapDistributionMetrics(table)
+	var handler http.Handler = newMux(table)
 	handler = metrics.Middleware(handler)
 	return tracing.Middleware(handler)
 }

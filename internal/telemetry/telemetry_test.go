@@ -82,6 +82,43 @@ func TestMetricsHandlerAndMiddleware(t *testing.T) {
 	}
 }
 
+func TestDistributionMiddlewareRecordsResponseCode(t *testing.T) {
+	m := NewMetrics()
+	h := m.DistributionMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agent/certificates", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	out := m.Render()
+	for _, want := range []string{
+		"# HELP certwarden_distribution_requests_total Agent distribution API requests by response code.",
+		"# TYPE certwarden_distribution_requests_total counter",
+		`certwarden_distribution_requests_total{code="503"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("Render missing %q\n%s", want, out)
+		}
+	}
+
+	// A handler that never calls WriteHeader defaults to 200.
+	h = m.DistributionMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/agent/certificates", nil))
+	if got := m.Render(); !strings.Contains(got, `certwarden_distribution_requests_total{code="200"} 1`) {
+		t.Fatalf("implicit 200 not recorded:\n%s", got)
+	}
+
+	// A nil registry must not panic.
+	var nilMetrics *Metrics
+	nilMetrics.DistributionMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+}
+
 func TestMetricsLabelEscaping(t *testing.T) {
 	m := NewMetrics()
 	m.SetAgentLastSeen(`edge"1\west`, time.Unix(1700000000, 0))

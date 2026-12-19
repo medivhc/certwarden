@@ -26,7 +26,7 @@ var productionWiring = map[string]string{
 	"certwarden_dashboard_certificates_total":  "SetDashboardCertificateState(",
 	"certwarden_dashboard_drift_total":         "SetDashboardDrift(",
 	"certwarden_dashboard_publish_total":       "ObserveDashboardPublish(",
-	"certwarden_distribution_requests_total":   "ObserveDistributionRequest(",
+	"certwarden_distribution_requests_total":   "DistributionMiddleware(",
 	"certwarden_dns_present_seconds":           "ObserveDNS(",
 	"certwarden_dns_present_total":             "ObserveDNS(",
 	"certwarden_health_checks_total":           "ObserveHealth(",
@@ -41,8 +41,9 @@ var productionWiring = map[string]string{
 // TestP50TelemetryWiringMatchesCatalog closes the manual gap called out in the
 // p49 acceptance report: every Wired=true family must have a real call site in
 // internal/ or cmd/ (excluding tests and the telemetry package itself), and
-// every reserved family must not. The HTTP families are wired through the
-// middleware constructor, which in turn calls ObserveHTTP.
+// every reserved family must not. The HTTP and distribution families are wired
+// through their middleware constructors, which in turn call ObserveHTTP and
+// ObserveDistributionRequest.
 func TestP50TelemetryWiringMatchesCatalog(t *testing.T) {
 	source := readProductionGo(t)
 	seen := make(map[string]bool, len(productionWiring))

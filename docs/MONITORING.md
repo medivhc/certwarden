@@ -13,7 +13,7 @@ certwarden 有三条**互相独立**的告警通道，生产建议同时启用�
 |---|---|---|---|
 | 服务端 webhook / SMTP | 到期规则或续期失败时 `renewal.Scheduler` 直接推送 | 秒级、带证书/续期/剩余天数上下文 | 接收端故障需自行发现 |
 | tracekit NDJSON | 到期规则、续期失败、drill 结果直接写结构化事件 | 无外部依赖、可查询、含档位/版本/模拟时间上下文 | 需要日志采集和查询；不是实时通知 |
-| Prometheus + Alertmanager | 抓取 `/metrics` 后按规则计算 | 覆盖可用性、证书、ACME、DNS、分发、看板 | 依赖抓取；部分指标待 `serve` 接线 |
+| Prometheus + Alertmanager | 抓取 `/metrics` 后按规则计算 | 覆盖可用性、证书、ACME、DNS、分发、看板 | 依赖抓取；DNS/ACME 指标需配置 `acme.cas` 后由 worker 产生 |
 
 tracekit 事件（`alert.certificate.expiring`、`alert.renewal.failed`、`drill.result`）在
 未配置任何通知渠道时仍会产生，事件名、字段和查询示例见
