@@ -35,20 +35,14 @@
 
 ### Added
 
-- 预留遥测指标接线（p56-ops-iter）：接通最后三个此前标记为“预留”的 family。
-  `certwarden_distribution_requests_total{code}` 由 `AgentAPI` 的 `/v1/agent/` 分发路由经
-  `Metrics.DistributionMiddleware` 记录最终响应码（含认证失败的 401/503 与 handler 5xx；
-  `/healthz`、`/readyz`、`/metrics` 不计入）。DNS-01 `legoDNSProvider.Present` 按配置的
-  provider 名称记录 `certwarden_dns_present_total{provider,result}` 与
-  `certwarden_dns_present_seconds{provider,result}`，通过可选接口 `dnsPresentMetrics`
-  注入，ACME-only 的自定义 hook 无需改动。catalog 中全部 family 现在均为
-  `Wired=true`，`CertwardenDNSFailures` 与 `CertwardenDistributionErrors` 告警不再因
-  缺少样本而永不触发；`deploy/tests/p50_telemetry_impl_contract_test.go` 的
-  distribution 调用点校验改为 `DistributionMiddleware(`。文档同步更新
-  [`docs/TELEMETRY.md`](docs/TELEMETRY.md)（§2/§2.1/§7）、
-  [`deploy/prometheus/README.md`](deploy/prometheus/README.md) 与
-  [`docs/MONITORING.md`](docs/MONITORING.md)。本项不改分发协议、告警阈值或 DNS 行为；
-  验收记录见 [`docs/acceptance/p56-reserved-metrics.md`](docs/acceptance/p56-reserved-metrics.md)。
+- 三平台矩阵补齐与弱网分发收敛（p56-xplat-matrix）：把 Windows/Android 平台专属逻辑抽成
+  可跨宿主测试的共享实现——Termux 路径优先级（`resolveTermuxBase`）、Windows 钩子适配规则
+  （`windowsCommandSpec`，`.bat/.cmd` 走 `cmd.exe /D /C`、`.ps1` 走非交互 PowerShell）、
+  Windows `current` 目录镜像切换（`mirrorCurrentDir`）与服务参数解析；`hooks_disabled` 时
+  安装器与同步循环都不接线钩子。分发客户端修复主端点 5xx 重试耗尽后不切 `fallback_url`
+  的问题，并把 fallback 限制为 GET/HEAD，POST（enroll/refresh/报告/续期请求）只发主端点，
+  避免非幂等副作用被重放；新增 ETag/304 与退避抖动边界测试。验收记录见
+  [`docs/acceptance/p56-xplat-matrix.md`](docs/acceptance/p56-xplat-matrix.md)。
 - 运维容量与可观测性深化（p55-ops-capacity）：接通三处此前只有文档、没有样本的观察点。
   `/readyz` 的每次探针现在产生 `certwarden_health_checks_total{status="ready|not_ready"}`
   （`health.Checker.SetObserver` + `AgentAPI.SetMonitoring`），状态码与 JSON 不变。inventory

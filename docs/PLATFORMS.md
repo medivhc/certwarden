@@ -228,7 +228,7 @@ CERTWARDEN_NO_HOOKS=1 warden-agent run --config ...
 
 1. **幂等 GET 请求**（`/healthz`、证书列表、bundle 拉取）最多尝试 3 次，指数退避 `0.5s → 1s → 2s`，单次上限 5s，并加入最多 25% 抖动。仅对网络错误、HTTP 429 和 5xx 重试。
 2. **POST 不自动重试**：enroll token、refresh token 轮换、安装报告和续期请求都可能有非幂等副作用。失败由下一轮同步重试，避免重复消耗一次性 token。
-3. **fallback**：主 `server_url` 失败后尝试 `fallback_url`，每个端点独立执行上述 GET 重试。
+3. **fallback**：仅幂等 GET/HEAD 请求在主 `server_url` 失败后尝试 `fallback_url`，每个端点独立执行上述重试；POST（enroll/refresh/报告/续期请求）始终只发往主端点，不会因主端点 5xx/超时自动改发 fallback。
 4. **bundle 断点语义**：`If-None-Match`/ETag 命中返回 304，弱网恢复后不会重复下载未变化的大包；已安装版本记录在 `state_dir`，重跑 `once` 是安全的。
 5. **同步循环失败退避**：成功按 `check_interval + jitter` 等待；连续失败按 `30s → 1m → 2m → 4m → 8m → 16m → 32m → 1h` 重试，上限为 1h，且不超过 `check_interval`。恢复后立即回到正常节奏。
 6. **401/403**：401 先刷新一次 token，仍失败则停止高频重试并保留旧证书（避免服务中断）；403 跳过未授权证书，不删除本地文件。
@@ -256,10 +256,10 @@ CERTWARDEN_NO_HOOKS=1 warden-agent run --config ...
 
 ## 7. 验收清单
 
-- [ ] `make cross-check`：windows/amd64 与 android/arm64 构建、vet、测试编译全部通过
-- [ ] Windows：`go test ./...` 全绿；`service install/start/status/stop/uninstall` 可执行
+- [x] `make cross-check`：windows/amd64 与 android/arm64 构建、vet、测试编译全部通过（本地已复跑）
+- [ ] Windows：`go test ./...` 全绿（CI `windows-latest`）；`service install/start/status/stop/uninstall` 可执行
 - [ ] Windows：nginx/IIS/caddy 至少一种 reload 钩子实测；私钥目录 ACL 仅 SYSTEM/Administrators
 - [ ] Termux：`enroll → doctor → once` 成功；证书落盘且 `state.json` 持久化
-- [ ] Termux：`hooks_disabled: true` / `--no-hooks` 下安装成功、报告 `reload_status=ok`
+- [ ] Termux：`hooks_disabled: true` / `--no-hooks` 下安装成功、报告 `reload_status=ok`（接线逻辑已由单元测试覆盖，真机结果待验）
 - [ ] nexus 内网分发：sha256 校验通过，断网重连后 `once` 不重复下载未变化 bundle
-- [ ] 弱网：模拟 5xx/超时，确认 GET 退避、POST 不重试、失败循环退避符合 §5
+- [x] 弱网：模拟 5xx/超时，确认 GET 退避、POST 不重试（含不切换 fallback）、失败循环退避符合 §5（`internal/agent/client_*_test.go`、`runner_backoff_test.go`）

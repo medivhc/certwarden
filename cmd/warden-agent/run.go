@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"time"
@@ -95,16 +96,25 @@ func newRunner(cfg *config.AgentConfig) (*agent.Runner, error) {
 	logger := telemetry.NewLogger("info", "json")
 	client := agent.NewClient(*cfg)
 	installer := agent.NewInstallerWithKey(*cfg, keys.Encryption)
-	var hookRunner agent.HookRunner
-	if !cfg.HooksDisabled {
-		hookRunner = hooks.NewRunner(cfg.Hooks, logger)
-		installer.SetHooks(hookRunner)
-	}
+	hookRunner := wireHooks(cfg, installer, logger)
 	state := agent.NewStateStore(statePath(cfg))
 	runner := agent.NewRunner(*cfg, client, installer, hookRunner, state)
 	runner.SetKeys(keys)
 	runner.SetLogger(logger)
 	return runner, nil
+}
+
+// wireHooks wires the hook runner into both the sync loop and the installer
+// unless hooks are disabled (config hooks_disabled, --no-hooks, or
+// CERTWARDEN_NO_HOOKS). Disabled agents pass a nil runner so no hook is ever
+// executed during install or once.
+func wireHooks(cfg *config.AgentConfig, installer *agent.InstallerService, logger *slog.Logger) agent.HookRunner {
+	if cfg.HooksDisabled {
+		return nil
+	}
+	hookRunner := hooks.NewRunner(cfg.Hooks, logger)
+	installer.SetHooks(hookRunner)
+	return hookRunner
 }
 
 func runStatus(cfg *config.AgentConfig) error {
