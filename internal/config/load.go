@@ -74,6 +74,9 @@ func (c *ServerConfig) applyDefaults() {
 	if c.DataDir == "" {
 		c.DataDir = DefaultDataDir
 	}
+	if c.BackupDir == "" {
+		c.BackupDir = filepath.Join(c.DataDir, "backups")
+	}
 	if c.AdminSocket == "" {
 		c.AdminSocket = filepath.Join(c.DataDir, "admin.sock")
 	}
@@ -209,6 +212,12 @@ func (c *ServerConfig) Validate() error {
 	}
 	if !filepath.IsAbs(c.DataDir) {
 		return fmt.Errorf("data_dir %q must be absolute", c.DataDir)
+	}
+	if c.BackupDir == "" {
+		return fmt.Errorf("backup_dir is required")
+	}
+	if !filepath.IsAbs(c.BackupDir) {
+		return fmt.Errorf("backup_dir %q must be absolute", c.BackupDir)
 	}
 	if c.AdminSocket == "" {
 		return fmt.Errorf("admin_socket is required")

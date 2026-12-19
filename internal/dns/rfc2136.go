@@ -45,7 +45,7 @@ type rfc2136Provider struct {
 
 func newRFC2136(cfg ProviderConfig) (DNSProvider, error) {
 	var creds rfc2136Credentials
-	if err := loadJSONFile(cfg.CredentialsFile, &creds); err != nil {
+	if err := loadJSONCredentials(cfg, &creds); err != nil {
 		return nil, err
 	}
 	nameserver, err := normalizeRFC2136Nameserver(creds.Nameserver)

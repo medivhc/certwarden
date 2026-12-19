@@ -157,10 +157,14 @@ func runServeWithConfig(configPath, masterKeyPath string) error {
 	adminAPI.SetTokens(tokens, enrollTTL)
 	adminAPI.Version = version
 	adminAPI.Started = time.Now().UTC()
+	adminAPI.DataDir = cfg.DataDir
+	adminAPI.BackupDir = cfg.BackupDir
+	adminAPI.MasterKey = master
 	if acmeRuntime != nil {
 		adminAPI.Orders = acmeRuntime.orders
 		adminAPI.Renewals = acmeRuntime.renewals
 		adminAPI.Issuer = acmeRuntime.issuer
+		adminAPI.DNSFactory = acmeRuntime.factory
 	}
 	if cfg.Dashboard.Enabled {
 		publisher, err := dashboardPublisher(cfg.Dashboard.Publish)

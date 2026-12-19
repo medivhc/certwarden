@@ -4,8 +4,9 @@
 - **基线**：`origin/main` @ `ce53917`。
 - **分支**：`w42-contract-audit`。
 - **日期**：2026-12-13。
-- **结论**：**通过**。24 条路径 / 25 个操作全部有逐端点契约断言；发现并修复 8 项
-  文档或实现偏差，未发现需要修改路由面的缺口。残留风险见 §6。
+- **结论**：**通过**。24 条路径 / 25 个操作 / 42 个 component schema 全部有逐端点与逐
+  字段契约断言；发现并修复 8 项文档或实现偏差，未发现需要修改路由面的缺口。p59 将四个
+  预留 501 的管理端点（providers/domains/backup/verify）升级为真实契约。残留风险见 §6。
 
 ## 1. 范围与方法
 
@@ -25,7 +26,7 @@
    - 所有非 2xx/3xx 响应必须是 `ErrorEnvelope`；唯一例外是 `/readyz` 503
      （返回 `Readiness`，便于探针读取每项检查）。
 3. **组件 schema 契约**：`internal/api/openapi_schema_test.go`
-   - 34 个 component schema 与 Go 类型一一映射；按 JSON tag 反射比对属性名、
+   - 42 个 component schema 与 Go 类型一一映射；按 JSON tag 反射比对属性名、
      类型（string/boolean/integer/int64/array/object/date-time）、必填数组与枚举。
    - 请求 schema 必须声明 `additionalProperties: false`，与 `decodeJSON` 的
      `DisallowUnknownFields` 一致。
@@ -57,8 +58,8 @@ go build ./... && go vet ./... && go test ./...
 | GET | `/v1/admin/agents` | socket | — | 200 `AgentList` | 200, 500 |
 | POST | `/v1/admin/agents` | socket | `CreateAgentRequest` | 201 `CreateAgentResponse` | 201, 400, 409, 500, 503 |
 | GET | `/v1/admin/audit` | socket | — | 200 `AuditList` | 200, 400, 500, 503 |
-| POST | `/v1/admin/providers` | socket | — | — | 501 |
-| POST | `/v1/admin/domains` | socket | — | — | 501 |
+| POST | `/v1/admin/providers` | socket | `CreateDNSProviderRequest` | 200 `DNSProviderResponse` | 200, 400, 500, 503 |
+| POST | `/v1/admin/domains` | socket | `CreateDomainRequest` | 200 `DomainResponse` | 200, 400, 500, 503 |
 | POST | `/v1/admin/agents/{id}/grants` | socket | `GrantsRequest` | 200 `GrantsResponse` | 200, 400, 404, 500 |
 | POST | `/v1/admin/agents/{id}/revoke` | socket | — | 204 | 204, 404, 500 |
 | POST | `/v1/admin/orders` | socket | `CreateOrderRequest` | 202 `OrderAccepted` | 202, 400, 409, 503 |
@@ -66,8 +67,8 @@ go build ./... && go vet ./... && go test ./...
 | POST | `/v1/admin/certificates/{id}/renew` | socket | — | 202 `RenewAccepted` | 202, 404, 409, 503 |
 | POST | `/v1/admin/certificates/{id}/revoke` | socket | `RevokeCertificateRequest`（可选） | 204 | 204, 400, 404, 500, 502, 503 |
 | POST | `/v1/admin/dashboard/publish` | socket | — | 200 `Snapshot` | 200, 500, 503 |
-| POST | `/v1/admin/backup` | socket | — | — | 501 |
-| POST | `/v1/admin/verify` | socket | — | — | 501 |
+| POST | `/v1/admin/backup` | socket | — | 200 `BackupResponse` | 200, 500, 503 |
+| POST | `/v1/admin/verify` | socket | `VerifyRequest`（可选） | 200 `VerifyReport` | 200, 400, 503 |
 
 ### 2.2 Agent API（网络监听）
 
@@ -91,11 +92,13 @@ go build ./... && go vet ./... && go test ./...
 
 ## 3. 组件 schema 断言
 
-34 个 schema 全部映射到实际序列化它们的 Go 类型：
+42 个 schema 全部映射到实际序列化它们的 Go 类型：
 
 - 错误：`ErrorEnvelope` → `errorEnvelope`，`APIError` → `protocol.APIError`。
 - Admin：`AdminStatus`、`AgentList`/`AdminAgent`、`AuditList`/`AuditEntry`、
   `CreateAgentRequest`/`CreateAgentResponse`、`GrantsRequest`/`GrantsResponse`、
+  `CreateDNSProviderRequest`/`DNSProviderResponse`、`CreateDomainRequest`/`DomainResponse`、
+  `BackupResponse`、`VerifyRequest`/`VerifyReport`/`CertificateResult`、
   `CreateOrderRequest`/`OrderAccepted`、`ContinueOrderRequest`、`RenewAccepted`、
   `RevokeCertificateRequest`。
 - Agent：`EnrollRequest`/`EnrollResponse`、`RefreshRequest`/`RefreshResponse`、
@@ -162,9 +165,10 @@ OpenAPI 的 304 响应没有任何 header 声明。
 `decodeJSON` 使用 `DisallowUnknownFields`，所有 JSON 请求体都会拒绝未声明字段；
 OpenAPI 默认 `additionalProperties: true`，契约比实现宽松。
 
-修复：9 个请求 schema（`CreateAgentRequest`、`GrantsRequest`、
-`CreateOrderRequest`、`ContinueOrderRequest`、`RevokeCertificateRequest`、
-`EnrollRequest`、`RefreshRequest`、`AgentReport`、`RenewRequest`）补
+修复：12 个请求 schema（`CreateAgentRequest`、`GrantsRequest`、
+`CreateDNSProviderRequest`、`CreateDomainRequest`、`CreateOrderRequest`、
+`ContinueOrderRequest`、`RevokeCertificateRequest`、`VerifyRequest`、`EnrollRequest`、
+`RefreshRequest`、`AgentReport`、`RenewRequest`）补
 `additionalProperties: false`，并由 schema 测试强制。
 
 ### D6（已修复）`docs/DESIGN.md` 错误表与实现漂移
@@ -234,6 +238,6 @@ OpenAPI 只写 `type: string`。`AgentRow.last_reload_status` 在 agent 首次�
 
 ## 7. 结论
 
-OpenAPI 的 24 条路径、25 个操作、34 个 schema 均已建立逐端点与逐字段断言；
+OpenAPI 的 24 条路径、25 个操作、42 个 schema 均已建立逐端点与逐字段断言；
 本次修复的 8 项偏差都带有回归测试或负向验证。`go build ./...`、`go vet ./...`、
 `go test ./...` 全绿，可作为 W-42 的契约基线。

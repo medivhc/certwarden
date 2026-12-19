@@ -37,6 +37,9 @@ const (
 	DefaultMasterKeyID = "v1"
 	// KeyWrapAESGCM identifies the private-key wrapping scheme.
 	KeyWrapAESGCM = "aes-256-gcm"
+	// ConfigEnvelopeFormat identifies an encrypted DNS provider configuration:
+	// CC1.<key_id>.<nonce>.<ciphertext>.
+	ConfigEnvelopeFormat = "CC1"
 )
 
 // Errors returned by the crypto helpers.
@@ -179,6 +182,87 @@ func (m *MasterKey) Decrypt(certID string, version int, envelope []byte) ([]byte
 		return nil, fmt.Errorf("%w: nonce size %d", ErrInvalidEnvelope, len(nonce))
 	}
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, privateKeyAAD(certID, version))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrDecrypt, err)
+	}
+	return plaintext, nil
+}
+
+func providerConfigAAD(name, kind string) []byte {
+	return []byte(fmt.Sprintf("certwarden:v1:dns-provider:%s:%s:config", name, kind))
+}
+
+// EncryptConfig seals a DNS provider configuration with AES-256-GCM. The AAD
+// binds the ciphertext to the provider name and kind so an envelope cannot be
+// swapped between rows or reinterpreted as another provider implementation.
+func (m *MasterKey) EncryptConfig(name, kind string, plaintext []byte) ([]byte, error) {
+	if m == nil {
+		return nil, fmt.Errorf("%w: nil master key", ErrInvalidMasterKey)
+	}
+	if m.ID == "" {
+		return nil, fmt.Errorf("%w: empty key id", ErrInvalidMasterKey)
+	}
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(kind) == "" {
+		return nil, fmt.Errorf("cryptox: encrypt config: provider name and kind are required")
+	}
+	if len(plaintext) == 0 {
+		return nil, fmt.Errorf("cryptox: encrypt config: empty plaintext")
+	}
+	block, err := aes.NewCipher(m.Key[:])
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidMasterKey, err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("cryptox: new gcm: %w", err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, fmt.Errorf("cryptox: nonce: %w", err)
+	}
+	ciphertext := gcm.Seal(nil, nonce, plaintext, providerConfigAAD(name, kind))
+	envelope := strings.Join([]string{
+		ConfigEnvelopeFormat,
+		m.ID,
+		base64.RawURLEncoding.EncodeToString(nonce),
+		base64.RawURLEncoding.EncodeToString(ciphertext),
+	}, ".")
+	return []byte(envelope), nil
+}
+
+// DecryptConfig opens an encrypted DNS provider configuration produced by
+// EncryptConfig for the same provider name and kind.
+func (m *MasterKey) DecryptConfig(name, kind string, envelope []byte) ([]byte, error) {
+	if m == nil {
+		return nil, fmt.Errorf("%w: nil master key", ErrInvalidMasterKey)
+	}
+	parts := strings.Split(string(envelope), ".")
+	if len(parts) != 4 || parts[0] != ConfigEnvelopeFormat {
+		return nil, fmt.Errorf("%w: malformed config envelope", ErrInvalidEnvelope)
+	}
+	if parts[1] != m.ID {
+		return nil, fmt.Errorf("%w: envelope uses key %q, have %q", ErrInvalidEnvelope, parts[1], m.ID)
+	}
+	nonce, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, fmt.Errorf("%w: nonce: %v", ErrInvalidEnvelope, err)
+	}
+	ciphertext, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil {
+		return nil, fmt.Errorf("%w: ciphertext: %v", ErrInvalidEnvelope, err)
+	}
+	block, err := aes.NewCipher(m.Key[:])
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidMasterKey, err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("cryptox: new gcm: %w", err)
+	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("%w: nonce size %d", ErrInvalidEnvelope, len(nonce))
+	}
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, providerConfigAAD(name, kind))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrDecrypt, err)
 	}

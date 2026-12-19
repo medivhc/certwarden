@@ -35,6 +35,26 @@
 
 ### Added
 
+- 管理面控制平面四个预留端点落地（p59-admin-control-plane）：把 `POST /v1/admin/providers`、
+  `POST /v1/admin/domains`、`POST /v1/admin/backup`、`POST /v1/admin/verify` 从 501 占位
+  升级为真实实现。新增 `store.UpsertDNSProvider`/`GetDNSProvider`/`ListDNSProviders` 与
+  `store.UpsertDomain`/`GetDomain`/`ListDomains`；`MasterKey.EncryptConfig`/`DecryptConfig`
+  使用 AES-GCM 与 provider name/kind AAD 加密配置（`CC1.<key_id>.<nonce>.<ciphertext>`），
+  响应不含凭据；`dns.ManagedConfig` 支持内存态内联凭据并可在启动时由
+  `registerStoredDNSProviders` 注册到 live factory；admin provider 更新同时刷新 factory。
+  `backup` 复用 `backup.Create` 写入 `backup_dir`（默认 `<data_dir>/backups`，不含 master key
+  与 live DB），`verify` 复用 `recovery.Verify` 并注入服务端 master key，检查失败仍返回
+  200 结构化报告。新增审计动作 `provider.upsert`、`domain.upsert`、`backup.create`、
+  `verify.run`；OpenAPI/契约测试/CLI/设计文档同步。验收记录见
+  [`docs/acceptance/p59-admin-control-plane.md`](docs/acceptance/p59-admin-control-plane.md)。
+- 管理审计归档导出与保留清理（p58-audit-retention）：在 append-only 管理审计日志上补齐
+  `docs/ACCEPTANCE-AUDIT.md` R3 缺口。存储层新增 `ExportAudit`（按时间正序流式回调、
+  忽略列表 limit）、`CountAuditBefore` 与 `PruneAudit`（`at < cutoff`，等于截止时间保留）；
+  CLI 新增 `warden-server audit export --out FILE`（JSON Lines、自动建目录、0600 临时
+  文件原子替换、回执含 count/bytes/SHA-256）与 `warden-server audit prune --older-than`
+  （默认 dry-run，仅 `--apply` 删除；拒绝 0/负数/`all`/未来时间戳）。`--json` 报告字段与
+  干跑语义写入 `docs/CLI.md`，`help audit` 同步；验收记录见
+  [`docs/acceptance/p58-audit-retention.md`](docs/acceptance/p58-audit-retention.md)。
 - RFC 2136 DNS-01 provider（p57-rfc2136-dns）：`internal/dns` 的 `rfc2136` 从占位实现
   升级为可用 provider，支持 TSIG 认证动态增删 `_acme-challenge` TXT、传播检查、UDP
   截断回退 TCP 与 zone 边界校验；示例凭据与部署说明见 `deploy/examples/rfc2136.json`

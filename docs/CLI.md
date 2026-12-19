@@ -443,8 +443,9 @@ warden-server audit prune --older-than DURATION|TIME [--apply]
 
 `serve` 的 admin API 在每个成功的写操作后向 SQLite `audit_log` 追加一条记录，动作包括
 `agent.create`、`agent.grants`、`agent.revoke`、`order.create`、`order.continue`、
-`order.cancel`、`certificate.renew`、`certificate.revoke`。记录包含 UTC 时间、actor、
-action、target、`detail_json` 与可选的 `X-Request-ID`；表只追加，不更新或删除。
+`order.cancel`、`certificate.renew`、`certificate.revoke`、`provider.upsert`、
+`domain.upsert`、`backup.create`、`verify.run`。记录包含 UTC 时间、actor、action、target、
+`detail_json` 与可选的 `X-Request-ID`；表只追加，不更新或删除。
 
 `audit` 直接读取数据库，不要求 `serve` 正在运行，因此在停机排障或恢复后的主机上仍然可用：
 
@@ -558,6 +559,42 @@ warden-server audit prune --older-than 90d --apply --json
 - `--json` 字段为
   `{"database","dry_run","before","older_than","matched","deleted"}`；干跑时
   `deleted` 为 0。建议先执行 `audit export` 留存归档，再运行 `prune --apply`。
+
+### 10.4 管理面控制平面（providers / domains / backup / verify）
+
+以下端点只存在于 `serve` 的本地 Unix socket（`admin_socket`），没有网络 listener；CLI
+可直接用 `curl --unix-socket` 或脚本调用。错误响应沿用 `ErrorEnvelope`，未配置依赖返回
+`503`，校验失败返回 `400`。
+
+| 方法 | 路径 | 请求 / 行为 | 成功响应与审计 |
+|---|---|---|---|
+| POST | `/v1/admin/providers` | `CreateDNSProviderRequest`：`name`、`kind`（`manual`/`cloudflare`/`rfc2136`/`acmedns`/`exec`）及对应配置/凭据字段；配置用 master key 的 AES-GCM 加密并绑定 `name`+`kind` AAD，upsert 后刷新 live DNS factory（如已配置） | `200` `DNSProviderResponse`（不含任何凭据），审计 `provider.upsert` |
+| POST | `/v1/admin/domains` | `CreateDomainRequest`：`name`、可选 `zone`（默认规范化后的 name）、`dns_provider`（必须已配置）、可选 `notes`；name 必须位于 zone 内且 zone 不得是通配符 | `200` `DomainResponse`，审计 `domain.upsert` |
+| POST | `/v1/admin/backup` | 无请求体；复用 `backup.Create` 把一致性 DB 快照与 `certs`/`acme`/`token-signing` 写入 `backup_dir`（默认 `<data_dir>/backups`），不含 master key 与 live DB；同名时间戳自动追加序号 | `200` `BackupResponse`（`out`/`format`/`created_at`/`schema_version`/`data_dir`/`files`/`size_bytes`），审计 `backup.create` |
+| POST | `/v1/admin/verify` | 可选 `VerifyRequest`：`dir`（默认 `data_dir`）、`allow_expired`、`allow_missing_master_key`；复用 `recovery.Verify` 并注入服务端 master key | `200` `VerifyReport`（即使 `ok=false` 也返回逐证书错误/警告），审计 `verify.run` |
+
+```bash
+# 通过本地 admin socket 添加/更新 provider（凭据只在请求体中出现，不回显）
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/providers -H 'Content-Type: application/json' \
+  -d '{"name":"cf","kind":"cloudflare","zone":"example.com","api_token":"..."}'
+
+# 绑定域名并立即生成备份
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/domains \
+  -d '{"name":"api.example.com","zone":"example.com","dns_provider":"cf"}'
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/backup
+
+# 使用服务端注入的 master key 校验当前数据目录
+curl --unix-socket /run/certwarden/admin.sock -sS -X POST \
+  http://localhost/v1/admin/verify -d '{}'
+```
+
+`serve` 启动时（配置了 `acme.cas` 的 ACME runtime 路径）会解密并注册数据库中已保存的
+provider；若 master key 不匹配或配置已损坏，启动失败而不是静默跳过。`backup` 与
+`verify` 未配置 `data_dir` 时返回 `503`；`verify` 的失败检查通过报告中的 `ok=false`、
+`errors`/`warnings` 与逐证书 `CertificateResult` 呈现，而不是把报告替换成通用错误。
 
 ## 11. 巡检健康报告（check）
 

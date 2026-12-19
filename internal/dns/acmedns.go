@@ -35,7 +35,7 @@ type acmednsCredentials struct {
 
 func newACMEDNS(cfg ProviderConfig) (DNSProvider, error) {
 	var creds acmednsCredentials
-	if err := loadJSONFile(cfg.CredentialsFile, &creds); err != nil {
+	if err := loadJSONCredentials(cfg, &creds); err != nil {
 		return nil, err
 	}
 	if creds.ServerURL == "" || creds.Username == "" || creds.Password == "" || creds.Subdomain == "" {

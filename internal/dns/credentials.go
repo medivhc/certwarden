@@ -22,6 +22,10 @@ func loadEnvFile(path string) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dns: read credentials file: %w", err)
 	}
+	return parseEnvValues(raw), nil
+}
+
+func parseEnvValues(raw []byte) map[string]string {
 	out := make(map[string]string)
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
@@ -44,7 +48,24 @@ func loadEnvFile(path string) (map[string]string, error) {
 			out[key] = value
 		}
 	}
-	return out, nil
+	return out
+}
+
+func loadEnvCredentials(cfg ProviderConfig) (map[string]string, error) {
+	if cfg.Credentials != nil {
+		return parseEnvValues(cfg.Credentials), nil
+	}
+	return loadEnvFile(cfg.CredentialsFile)
+}
+
+func loadJSONCredentials(cfg ProviderConfig, out any) error {
+	if cfg.Credentials != nil {
+		if err := json.Unmarshal(cfg.Credentials, out); err != nil {
+			return fmt.Errorf("dns: parse inline credentials: %w", err)
+		}
+		return nil
+	}
+	return loadJSONFile(cfg.CredentialsFile, out)
 }
 
 func loadJSONFile(path string, out any) error {

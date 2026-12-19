@@ -1,6 +1,6 @@
 {
   "comment": "Generated from docs/openapi.yaml by TestOpenAPIContractSnapshot -update. Do not edit by hand.",
-  "sha256": "ba41065c0823401b4ae6f30d014be9b2bfb4f02f1c446134218b67e7d473f911",
+  "sha256": "c91cbb47f80eea3ea623a8375393120914ce8412e67d7a3005989969d575b6b2",
   "document": {
     "components": {
       "parameters": {
@@ -83,16 +83,6 @@
             }
           },
           "description": "Object not found."
-        },
-        "NotImplemented": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ErrorEnvelope"
-              }
-            }
-          },
-          "description": "Reserved admin endpoint; no implementation is wired yet."
         },
         "ServiceUnavailable": {
           "content": {
@@ -421,6 +411,43 @@
           ],
           "type": "object"
         },
+        "BackupResponse": {
+          "properties": {
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "data_dir": {
+              "type": "string"
+            },
+            "files": {
+              "type": "integer"
+            },
+            "format": {
+              "type": "string"
+            },
+            "out": {
+              "type": "string"
+            },
+            "schema_version": {
+              "type": "integer"
+            },
+            "size_bytes": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "out",
+            "format",
+            "created_at",
+            "schema_version",
+            "data_dir",
+            "files",
+            "size_bytes"
+          ],
+          "type": "object"
+        },
         "Bundle": {
           "properties": {
             "certificate_id": {
@@ -615,6 +642,53 @@
           ],
           "type": "object"
         },
+        "CertificateResult": {
+          "properties": {
+            "days_left": {
+              "type": "integer"
+            },
+            "errors": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "fingerprint_sha256": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "not_after": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "primary_domain": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "primary_domain",
+            "version",
+            "not_after",
+            "days_left",
+            "status"
+          ],
+          "type": "object"
+        },
         "ContinueOrderRequest": {
           "additionalProperties": false,
           "properties": {
@@ -677,6 +751,111 @@
           ],
           "type": "object"
         },
+        "CreateDNSProviderRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "api_email": {
+              "type": "string"
+            },
+            "api_key": {
+              "type": "string"
+            },
+            "api_token": {
+              "type": "string"
+            },
+            "api_url": {
+              "type": "string"
+            },
+            "cleanup": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "fulldomain": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "manual",
+                "cloudflare",
+                "rfc2136",
+                "acmedns",
+                "exec"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "nameserver": {
+              "type": "string"
+            },
+            "password": {
+              "type": "string"
+            },
+            "present": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "server_url": {
+              "type": "string"
+            },
+            "subdomain": {
+              "type": "string"
+            },
+            "timeout": {
+              "type": "string"
+            },
+            "tsig_algorithm": {
+              "type": "string"
+            },
+            "tsig_key_name": {
+              "type": "string"
+            },
+            "tsig_secret": {
+              "type": "string"
+            },
+            "ttl": {
+              "type": "integer"
+            },
+            "username": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "CreateDomainRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "dns_provider": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "dns_provider"
+          ],
+          "type": "object"
+        },
         "CreateOrderRequest": {
           "additionalProperties": false,
           "properties": {
@@ -720,6 +899,74 @@
               "type": "string"
             }
           },
+          "type": "object"
+        },
+        "DNSProviderResponse": {
+          "properties": {
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "manual",
+                "cloudflare",
+                "rfc2136",
+                "acmedns",
+                "exec"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "timeout": {
+              "type": "string"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "zone",
+            "timeout",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "DomainResponse": {
+          "properties": {
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "dns_provider": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "zone",
+            "dns_provider",
+            "notes",
+            "created_at"
+          ],
           "type": "object"
         },
         "EnrollRequest": {
@@ -1158,6 +1405,69 @@
             "drift"
           ],
           "type": "object"
+        },
+        "VerifyReport": {
+          "properties": {
+            "certificates": {
+              "items": {
+                "$ref": "#/components/schemas/CertificateResult"
+              },
+              "type": "array"
+            },
+            "database_path": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "errors": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "schema_version": {
+              "type": "integer"
+            },
+            "signing_keys": {
+              "type": "integer"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "ok",
+            "dir",
+            "database_path",
+            "schema_version",
+            "certificates",
+            "signing_keys"
+          ],
+          "type": "object"
+        },
+        "VerifyRequest": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_expired": {
+              "default": false,
+              "type": "boolean"
+            },
+            "allow_missing_master_key": {
+              "default": false,
+              "type": "boolean"
+            },
+            "dir": {
+              "type": "string"
+            }
+          },
+          "type": "object"
         }
       },
       "securitySchemes": {
@@ -1485,11 +1795,24 @@
         "post": {
           "operationId": "adminBackup",
           "responses": {
-            "501": {
-              "$ref": "#/components/responses/NotImplemented"
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/BackupResponse"
+                  }
+                }
+              },
+              "description": "Backup archive written under the configured backup directory."
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
             }
           },
-          "summary": "Create a consistent backup bundle. Reserved; currently returns 501.",
+          "summary": "Create a consistent backup archive without the master key or live database.",
           "tags": [
             "admin"
           ]
@@ -1611,12 +1934,38 @@
       "/v1/admin/domains": {
         "post": {
           "operationId": "adminAddDomain",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateDomainRequest"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
-            "501": {
-              "$ref": "#/components/responses/NotImplemented"
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/DomainResponse"
+                  }
+                }
+              },
+              "description": "Domain binding stored."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
             }
           },
-          "summary": "Bind a domain/zone to a DNS provider. Reserved; currently returns 501.",
+          "summary": "Bind a domain/zone to a configured DNS provider.",
           "tags": [
             "admin"
           ]
@@ -1703,12 +2052,38 @@
       "/v1/admin/providers": {
         "post": {
           "operationId": "adminAddDNSProvider",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateDNSProviderRequest"
+                }
+              }
+            },
+            "required": true
+          },
           "responses": {
-            "501": {
-              "$ref": "#/components/responses/NotImplemented"
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/DNSProviderResponse"
+                  }
+                }
+              },
+              "description": "DNS provider stored; credentials are never echoed."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "500": {
+              "$ref": "#/components/responses/InternalError"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
             }
           },
-          "summary": "Add or update a DNS provider. Reserved; currently returns 501.",
+          "summary": "Add or update an encrypted DNS provider configuration and refresh the live factory.",
           "tags": [
             "admin"
           ]
@@ -1741,12 +2116,35 @@
       "/v1/admin/verify": {
         "post": {
           "operationId": "adminVerify",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyRequest"
+                }
+              }
+            },
+            "required": false
+          },
           "responses": {
-            "501": {
-              "$ref": "#/components/responses/NotImplemented"
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/VerifyReport"
+                  }
+                }
+              },
+              "description": "Structured recovery drill report; ok may be false when checks fail."
+            },
+            "400": {
+              "$ref": "#/components/responses/BadRequest"
+            },
+            "503": {
+              "$ref": "#/components/responses/ServiceUnavailable"
             }
           },
-          "summary": "Verify a restored data directory. Reserved; currently returns 501.",
+          "summary": "Verify a restored data directory using the configured master key.",
           "tags": [
             "admin"
           ]

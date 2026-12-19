@@ -55,7 +55,7 @@ type cloudflareRecord struct {
 }
 
 func newCloudflare(cfg ProviderConfig) (DNSProvider, error) {
-	values, err := loadEnvFile(cfg.CredentialsFile)
+	values, err := loadEnvCredentials(cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -87,6 +87,17 @@ go test ./cmd/warden-server -run 'Audit' -count=1 PASS
 | `order.cancel` | `POST /v1/admin/orders/{id}/continue` + `{"cancel":true}` | `TestAdminContinueAndCancelOrderWriteDistinctAuditEntries` |
 | `certificate.renew` | `POST /v1/admin/certificates/{id}/renew` | `TestAdminOrderAndRenewalAuditWithNilOptionalManagers` |
 | `certificate.revoke` | `POST /v1/admin/certificates/{id}/revoke` | `TestAdminRevokeCertificateWritesAuditEntry` |
+| `provider.upsert` | `POST /v1/admin/providers` | `TestAdminProviderUpsertEncryptsConfigAndAudits` |
+| `domain.upsert` | `POST /v1/admin/domains` | `TestAdminDomainUpsertValidationAndAudit` |
+| `backup.create` | `POST /v1/admin/backup` | `TestAdminBackupCreatesArchiveAndAudits` |
+| `verify.run` | `POST /v1/admin/verify` | `TestAdminVerifyReportsAndAudits` |
+
+p59 管理面控制平面（providers / domains / backup / verify）的四个动作同样走 best-effort
+审计；记录 detail 不含 provider 凭据或备份内容。`provider.upsert`/`domain.upsert` 保留
+created 标记与 target，`backup.create` 的 target 为归档输出路径，`verify.run` 的 target
+为规范化后的数据目录，报告中的 `ok`/证书数/警告数/错误数写入 detail。相关审计测试同时
+断言 SQLite `audit_log` 中的 actor 与 request id。p59 验收记录见
+[`acceptance/p59-admin-control-plane.md`](acceptance/p59-admin-control-plane.md)。
 
 审计写入是 best-effort：写失败只记录 warn，不回滚已完成的写操作。这与 `docs/CLI.md`
 一致，但不等同于事务性合规审计。
@@ -176,6 +187,11 @@ go test ./deploy/tests -run 'AuditDocsAndOpenAPI|AlertScenarioTables' -count=1
 go test ./internal/store -run 'Audit' -count=1
 go test ./cmd/warden-server -run 'Audit' -count=1
 go test ./deploy/tests -run 'P58AuditRetentionContract|AuditAcceptanceEvidenceReferencesRealTests' -count=1
+
+# p59 管理面控制平面与对应审计（providers/domains/backup/verify）
+go test ./internal/api -run 'AdminProviderUpsert|AdminDomainUpsert|AdminBackupCreates|AdminVerifyReports' -count=1
+go test ./internal/cryptox ./internal/store ./internal/dns -count=1
+go test ./deploy/tests -run 'P59AdminControlPlaneContract|ContractAudit' -count=1
 ```
 
 ## 9. 结论

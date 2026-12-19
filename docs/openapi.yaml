@@ -137,18 +137,50 @@ paths:
     post:
       operationId: adminAddDNSProvider
       tags: [admin]
-      summary: Add or update a DNS provider. Reserved; currently returns 501.
+      summary: Add or update an encrypted DNS provider configuration and refresh the live factory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDNSProviderRequest"
       responses:
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "200":
+          description: DNS provider stored; credentials are never echoed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSProviderResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/domains:
     post:
       operationId: adminAddDomain
       tags: [admin]
-      summary: Bind a domain/zone to a DNS provider. Reserved; currently returns 501.
+      summary: Bind a domain/zone to a configured DNS provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDomainRequest"
       responses:
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "200":
+          description: Domain binding stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/agents/{id}/grants:
     post:
       operationId: adminReplaceAgentGrants
@@ -305,18 +337,40 @@ paths:
     post:
       operationId: adminBackup
       tags: [admin]
-      summary: Create a consistent backup bundle. Reserved; currently returns 501.
+      summary: Create a consistent backup archive without the master key or live database.
       responses:
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "200":
+          description: Backup archive written under the configured backup directory.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/admin/verify:
     post:
       operationId: adminVerify
       tags: [admin]
-      summary: Verify a restored data directory. Reserved; currently returns 501.
+      summary: Verify a restored data directory using the configured master key.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyRequest"
       responses:
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "200":
+          description: Structured recovery drill report; ok may be false when checks fail.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/agent/enroll:
     post:
       operationId: agentEnroll
@@ -668,12 +722,6 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
-    NotImplemented:
-      description: Reserved admin endpoint; no implementation is wired yet.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
     ErrorEnvelope:
       type: object
@@ -793,6 +841,121 @@ components:
       properties:
         agent_id: { type: string }
         grants:
+          type: array
+          items: { type: string }
+    CreateDNSProviderRequest:
+      type: object
+      additionalProperties: false
+      required: [name, kind]
+      properties:
+        name: { type: string }
+        kind:
+          type: string
+          enum: [manual, cloudflare, rfc2136, acmedns, exec]
+        zone: { type: string }
+        timeout: { type: string }
+        api_token: { type: string }
+        api_email: { type: string }
+        api_key: { type: string }
+        api_url: { type: string }
+        nameserver: { type: string }
+        tsig_key_name: { type: string }
+        tsig_secret: { type: string }
+        tsig_algorithm: { type: string }
+        ttl: { type: integer }
+        username: { type: string }
+        password: { type: string }
+        subdomain: { type: string }
+        fulldomain: { type: string }
+        server_url: { type: string }
+        present:
+          type: array
+          items: { type: string }
+        cleanup:
+          type: array
+          items: { type: string }
+    DNSProviderResponse:
+      type: object
+      required: [name, kind, zone, timeout, created_at, updated_at]
+      properties:
+        name: { type: string }
+        kind:
+          type: string
+          enum: [manual, cloudflare, rfc2136, acmedns, exec]
+        zone: { type: string }
+        timeout: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateDomainRequest:
+      type: object
+      additionalProperties: false
+      required: [name, dns_provider]
+      properties:
+        name: { type: string }
+        zone: { type: string }
+        dns_provider: { type: string }
+        notes: { type: string }
+    DomainResponse:
+      type: object
+      required: [name, zone, dns_provider, notes, created_at]
+      properties:
+        name: { type: string }
+        zone: { type: string }
+        dns_provider: { type: string }
+        notes: { type: string }
+        created_at: { type: string, format: date-time }
+    BackupResponse:
+      type: object
+      required: [out, format, created_at, schema_version, data_dir, files, size_bytes]
+      properties:
+        out: { type: string }
+        format: { type: string }
+        created_at: { type: string, format: date-time }
+        schema_version: { type: integer }
+        data_dir: { type: string }
+        files: { type: integer }
+        size_bytes: { type: integer, format: int64 }
+    VerifyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        dir: { type: string }
+        allow_expired: { type: boolean, default: false }
+        allow_missing_master_key: { type: boolean, default: false }
+    VerifyReport:
+      type: object
+      required: [ok, dir, database_path, schema_version, certificates, signing_keys]
+      properties:
+        ok: { type: boolean }
+        dir: { type: string }
+        database_path: { type: string }
+        schema_version: { type: integer }
+        certificates:
+          type: array
+          items:
+            $ref: "#/components/schemas/CertificateResult"
+        signing_keys: { type: integer }
+        warnings:
+          type: array
+          items: { type: string }
+        errors:
+          type: array
+          items: { type: string }
+    CertificateResult:
+      type: object
+      required: [id, primary_domain, version, not_after, days_left, status]
+      properties:
+        id: { type: string }
+        primary_domain: { type: string }
+        version: { type: integer }
+        fingerprint_sha256: { type: string }
+        not_after: { type: string, format: date-time }
+        days_left: { type: integer }
+        status: { type: string }
+        errors:
+          type: array
+          items: { type: string }
+        warnings:
           type: array
           items: { type: string }
     CreateOrderRequest:

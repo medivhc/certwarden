@@ -72,6 +72,14 @@ type Store interface {
 	RecordReport(ctx context.Context, r *model.AgentReport) error
 	ListReports(ctx context.Context, certID string) ([]*model.AgentReport, error)
 
+	// DNS providers and domains
+	UpsertDNSProvider(ctx context.Context, p *model.DNSProvider) error
+	GetDNSProvider(ctx context.Context, name string) (*model.DNSProvider, error)
+	ListDNSProviders(ctx context.Context) ([]*model.DNSProvider, error)
+	UpsertDomain(ctx context.Context, d *model.Domain) error
+	GetDomain(ctx context.Context, name string) (*model.Domain, error)
+	ListDomains(ctx context.Context) ([]*model.Domain, error)
+
 	// Audit
 	RecordAudit(ctx context.Context, e *model.AuditEntry) error
 	ListAudit(ctx context.Context, filter AuditFilter) ([]*model.AuditEntry, error)

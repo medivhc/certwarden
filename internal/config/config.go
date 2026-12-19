@@ -10,6 +10,7 @@ type ServerConfig struct {
 	Listen       string             `yaml:"listen"`
 	PublicURL    string             `yaml:"public_url"`
 	DataDir      string             `yaml:"data_dir"`
+	BackupDir    string             `yaml:"backup_dir"`
 	AdminSocket  string             `yaml:"admin_socket"`
 	TLS          ServerTLSConfig    `yaml:"tls"`
 	ACME         ACMEConfig         `yaml:"acme"`
